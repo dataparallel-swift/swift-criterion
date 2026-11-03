@@ -58,6 +58,21 @@ swift test --configuration release --scratch-path .build/macos/release
 Use a separate scratch directory from Linux. The `build-linux.sh` and
 `test-linux.sh` entry points always select Linux, even on a macOS host.
 
+## Optimizer probes
+
+```sh
+scripts/probe-optimizer.sh
+```
+
+This builds separate support/client modules on Linux, runs lifecycle and async
+checks, and inspects optimized SIL, LLVM IR and assembly. Artifacts and raw
+diagnostic durations go to `.build/optimizer/`; an optional argument chooses
+another artifact directory. The fixtures are outside the production targets.
+See the [experiment report](OPTIMIZER.md) for settings, findings, architecture
+limits and the separate intentionally failing compiler reproducer. Rerun these
+checks when changing operation boundaries or toolchains; they are not part of
+the ordinary package test command.
+
 ## Formatting and preflight
 
 The formatter and linter versions are pinned in `.swiftformat-version` and

@@ -32,8 +32,9 @@ Three layers separate workload definitions from execution and process policy:
   runner. Only the memory executable links allocator instrumentation. SPM builds
   these ordinary targets; a benchmark plugin is not the execution interface.
 
-An internal C support target may provide optimizer controls if the experiments
-justify it. No application package dependency is needed for the measurement core.
+The optimizer experiments select small inline Clang/C helpers as the direction
+for an internal support target. No application package dependency is needed for
+the measurement core.
 
 ## Operation and fixture model
 
@@ -98,11 +99,19 @@ code elimination, folding/hoisting of repeated pure operations, boxing, pointer
 materialization, dispatch and ownership costs. Per-operation observation cost
 is not removed by a regression intercept.
 
-Aim to dispatch heterogeneous registered cases once per batch into a concrete
-specialized operation loop. Validate direct calls, registered cases and grouped
-execution, including ownership-sensitive and async workloads. This is a design
-goal, not an established equivalence. The choice between generic Swift helpers
-and C/assembly barriers remains an experiment.
+The [optimizer experiment report](OPTIMIZER.md) selects a generic opaque input
+load plus borrowed output pointer observation using inline Clang helpers. This
+preserves representative repeated work without existential output containers;
+stack materialization, ownership and per-operation costs remain relevant.
+Immutable captures outside the declared input are not made opaque.
+
+Erase registered execution at the batch boundary while keeping input/output
+types concrete. The experiments find that an ordinary stored operation closure
+still incurs per-operation dispatch. A concrete workload conformer or a batch
+formed at the call site can specialize fully. Preserve the closure-based API
+direction, document its costs and assess a concrete-workload overload before
+freezing the public operation API. Do not claim registered/direct equivalence;
+validate production timer/error/setup integration and consumer kernels again.
 
 ## Failure and persistence
 
