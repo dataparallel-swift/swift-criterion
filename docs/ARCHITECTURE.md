@@ -1,0 +1,127 @@
+# Architecture
+
+This document explains the agreed design for contributors. The library is not
+implemented yet. Component names and responsibilities below are the intended
+architecture; exact API signatures and optimizer mechanisms still require
+implementation and compiler experiments. Public API comments will own exact
+usage contracts as those APIs become available.
+
+## Scope and composition
+
+The first release provides calibrated timing, statistical analysis, structured
+results and a small runner. Separate-process memory instrumentation follows;
+KDE/ECDF visualization and rich reports follow memory measurement. Dedicated
+mutable-input/reset policies, built-in answer validators, additional collection
+modes and native-suite import are deferred until a consumer needs them.
+
+The package starts at Swift 6.3, with Linux as its authoritative development
+environment and native macOS support. See [development and validation](DEVELOPMENT.md).
+
+Three layers separate workload definitions from execution and process policy:
+
+- `Criterion` contains benchmark definitions and groups, library execution,
+  calibration and scheduling, statistics, and result generation.
+- `CriterionCLI` provides the executable interface: argument parsing, selection,
+  rendering/persistence and exit status. Library calls take explicit configuration
+  and return structured results without reading process arguments or requiring
+  files or process exit.
+- A consumer owns its kernels and fixtures in a shared benchmark-definition
+  target. Thin timing and, later, memory executable targets invoke the relevant
+  runner. Only the memory executable links allocator instrumentation. SPM builds
+  these ordinary targets; a benchmark plugin is not the execution interface.
+
+An internal C support target may provide optimizer controls if the experiments
+justify it. No application package dependency is needed for the measurement core.
+
+## Operation and fixture model
+
+A normal declaration describes one synchronous or asynchronous operation and
+its returned output. A deferred setup closure constructs the immutable input
+once for the selected benchmark, before warmup and calibration. Listing or
+filtering benchmarks does not construct fixtures. Input stays alive for the
+selected benchmark's execution; consumers own the semantics of any referenced
+objects. An immutable binding alone does not make an arbitrary object graph
+deeply immutable.
+
+The user defines the unit of work. An operation can perform one update or a
+fixed sequence of 1,000 updates; these can be separate named cases. The harness
+does not inspect that internal count or divide by it in reports. It chooses
+how many complete operations to repeat for measurement. Explicit copying or
+mutation inside an operation is part of its measured work; dedicated reset
+and fresh-state policies are outside the initial API.
+
+Synchronous execution retains its own path. Native async execution awaits each
+operation's completion without a blocking bridge or extra harness-created Task
+per operation. Cases and comparison rounds run sequentially. The supported
+caller isolation context should be preserved; exact signatures must be validated
+without imposing unnecessary Sendable/escaping requirements.
+
+Each output is observed and released within its timed repetition rather than
+collected into an output array. Output destruction therefore belongs to the
+intended timed boundary. The optimizer mechanism and generated ownership behavior
+must be verified before claiming this contract is implemented.
+
+## Measurement and comparisons
+
+An observation stores a batch's operation count and total monotonic elapsed
+time. Explicit configurable warmup is untimed evidence; calibration is bounded,
+and measured batches use balanced, deterministically shuffled repetition levels.
+Persist effective settings, random seeds, calibration/warmup information and
+actual execution order.
+
+The initial absolute estimator is an OLS slope with intercept, with a
+nonparametric pairs-bootstrap interval over complete batch observations.
+Descriptive batch-average statistics and fit diagnostics complement the slope.
+Batch-average ns/op is throughput evidence, not an individual-invocation latency
+distribution. Neither a high R² nor a narrow interval establishes preserved
+work, equivalent kernels or an undisturbed environment.
+
+Ordinary groups organize names. Explicit comparison groups name a baseline and
+request shuffled matched rounds. Paired estimates use median within-round ratios
+and the interval for that estimator, not a ratio of independently fitted slopes.
+Matching round identity and compatible measured boundaries are required;
+consumer tests establish equivalent work. Cross-process campaign coordination
+is outside the initial library scope.
+
+Only calibrated batches are initially collected. A future individual-operation
+collector would have a distinct observation/statistical contract; repeated
+observations with count one cannot identify an OLS slope. Do not synthesize
+future collection/import APIs before a concrete integration requires them.
+
+## Optimizer preservation
+
+Users return outputs without artificial global effects. The harness owns input
+opacity and output observation. Candidate mechanisms must be checked for dead
+code elimination, folding/hoisting of repeated pure operations, boxing, pointer
+materialization, dispatch and ownership costs. Per-operation observation cost
+is not removed by a regression intercept.
+
+Aim to dispatch heterogeneous registered cases once per batch into a concrete
+specialized operation loop. Validate direct calls, registered cases and grouped
+execution, including ownership-sensitive and async workloads. This is a design
+goal, not an established equivalence. The choice between generic Swift helpers
+and C/assembly barriers remains an experiment.
+
+## Failure and persistence
+
+Setup or operation throws abort the suite immediately. Library execution throws
+to its caller with benchmark/phase context; the CLI exits nonzero. An incomplete
+batch is never a successful timing observation. Cooperative cancellation also
+stops execution. No partial-results or continue-after-failure API is required
+initially.
+
+Publish final JSON only after successful execution and refuse overwrite by
+default. Records identify schema version, observation kind, units, estimator,
+configuration and source/toolchain/environment provenance. Initially readers
+accept only the current schema and reject unsupported versions explicitly.
+
+Consumer tests own numerical correctness. The runner's smoke path executes a
+small fixed amount of work without requiring regression analysis; consumer
+tests can use it for integration checks. It does not turn test-runner timings
+into curated performance evidence. Library tests independently check statistics,
+scheduling, failure semantics and work preservation.
+
+## Ownership
+
+Criterion owns reusable measurement and statistical analysis. Consumers own
+application topology, benchmark definitions and numerical correctness.
