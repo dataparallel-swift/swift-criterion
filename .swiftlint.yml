@@ -1,0 +1,15 @@
+# Formatting belongs to SwiftFormat. Keep this list limited to likely bugs
+# and the validity of local lint suppressions.
+only_rules:
+  - duplicate_conditions
+  - duplicated_key_in_dictionary_literal
+  - identical_operands
+  - unused_setter_value
+  - unhandled_throwing_task
+  - invalid_swiftlint_command
+  - superfluous_disable_command
+
+excluded:
+  - .build
+  - "**/.build"
+  - .git

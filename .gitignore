@@ -6,3 +6,8 @@ DerivedData/
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 .netrc
+
+# Independent example and consumer-package build state.
+/Examples/**/.build/
+/Examples/**/.swiftpm/
+/Tests/Fixtures/**/.build/
