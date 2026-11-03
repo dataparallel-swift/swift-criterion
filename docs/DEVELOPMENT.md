@@ -2,9 +2,9 @@
 
 This guide is for contributors building and checking swift-criterion. Swift
 6.3 or newer is required for the package. Release builds and tests on Linux are
-authoritative; native macOS development is also supported with a suitable Swift
-toolchain. The initial tooling commit precedes the package implementation, so
-package builds/tests become usable when its manifest and source targets land.
+authoritative; native macOS development supports macOS 14 or newer with a
+suitable Swift toolchain. The Criterion and CriterionCLI modules are buildable;
+measurement and executable entry-point APIs are not implemented yet.
 
 ## Linux build and test
 
@@ -12,6 +12,12 @@ package builds/tests become usable when its manifest and source targets land.
 scripts/build-linux.sh
 scripts/test-linux.sh
 ```
+
+The package test builds and runs a standalone consumer of both library products
+in release mode, using a temporary independent scratch directory. This verifies
+product resolution, module imports and executable linking; it is not a timing
+or statistical-correctness test. The test invokes the selected `swift` on PATH
+and needs a writable system temporary directory.
 
 On Linux these invoke the installed Swift toolchain directly. On macOS they
 require a running Podman machine and use `docker.io/library/swift:6.3.3-noble`.

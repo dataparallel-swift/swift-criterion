@@ -1,7 +1,8 @@
 # Architecture
 
-This document explains the agreed design for contributors. The library is not
-implemented yet. Component names and responsibilities below are the intended
+This document explains the agreed design for contributors. The package currently
+provides buildable Criterion and CriterionCLI modules and an independent
+consumer integration test. Measurement and CLI behavior below remain intended
 architecture; exact API signatures and optimizer mechanisms still require
 implementation and compiler experiments. Public API comments will own exact
 usage contracts as those APIs become available.
@@ -15,7 +16,8 @@ mutable-input/reset policies, built-in answer validators, additional collection
 modes and native-suite import are deferred until a consumer needs them.
 
 The package starts at Swift 6.3, with Linux as its authoritative development
-environment and native macOS support. See [development and validation](DEVELOPMENT.md).
+environment and native macOS 14 or newer support. See
+[development and validation](DEVELOPMENT.md).
 
 Three layers separate workload definitions from execution and process policy:
 
