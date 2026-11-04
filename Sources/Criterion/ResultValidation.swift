@@ -97,6 +97,12 @@ public struct BenchmarkComparisonRound: Codable, Sendable, Equatable {
     }
 }
 
+/// Versioned seeded member-order algorithm. Nil ordering on an imported
+/// comparison means only its recorded order is known.
+public enum BenchmarkComparisonOrdering: Codable, Sendable, Equatable {
+    case shuffledRoundsV1(seed: UInt64)
+}
+
 /// Comparison intent and observed rounds. Ordinary organizational groups do not
 /// create these records. A document validates eligibility before analysis.
 public struct BenchmarkComparison: Codable, Sendable, Equatable {
@@ -105,8 +111,11 @@ public struct BenchmarkComparison: Codable, Sendable, Equatable {
     public let baseline: String
     public let contenders: [String]
     public let rounds: [BenchmarkComparisonRound]
-    public init(id: UUID = UUID(), name: String, baseline: String, contenders: [String], rounds: [BenchmarkComparisonRound]) {
-        self.id = id; self.name = name; self.baseline = baseline; self.contenders = contenders; self.rounds = rounds
+    public let ordering: BenchmarkComparisonOrdering?
+    public init(id: UUID = UUID(), name: String, baseline: String, contenders: [String], rounds: [BenchmarkComparisonRound],
+                ordering: BenchmarkComparisonOrdering? = nil)
+    {
+        self.id = id; self.name = name; self.baseline = baseline; self.contenders = contenders; self.rounds = rounds; self.ordering = ordering
     }
 }
 

@@ -188,7 +188,7 @@ public enum BenchmarkRunner {
     /// Executes a fixed positive number of operations with setup and observation,
     /// without timing/calibration/statistics. Useful in consumer test suites;
     /// numerical assertions remain the caller's responsibility.
-    /// Selected async cases are rejected before setup; use ``smokeAsync(_:iterations:isolation:matching:)``.
+    /// Selected async cases are rejected before setup; use `smokeAsync`.
     public static func smoke(_ benchmarks: [Benchmark], iterations: Int = 1,
                              matching: (String) -> Bool = { _ in true }) throws
     {
@@ -228,7 +228,7 @@ public enum BenchmarkRunner {
     }
 }
 
-private extension Benchmark {
+extension Benchmark {
     init(name: String, body: BenchmarkBody) {
         self.name = name
         self.body = body

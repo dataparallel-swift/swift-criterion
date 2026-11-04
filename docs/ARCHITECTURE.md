@@ -3,8 +3,8 @@
 This document explains the design for contributors. Criterion implements
 sync/async operation definitions, library runners, calibrated batch timing,
 statistical analysis, versioned result documents and explicit comparison analysis.
-An independent consumer builds and runs the API. Collection of shuffled matched
-rounds and CriterionCLI behavior below remain intended architecture.
+An independent consumer builds and runs the API. BenchmarkSuite collects shuffled
+matched rounds, and CriterionCLI supplies a standalone executable interface.
 Public API comments own exact implemented contracts; the
 [measurement explanation](MEASUREMENT.md) covers collection and analysis internals.
 The [result model](RESULTS.md) explains persistence, provenance and comparison validation.
@@ -85,8 +85,11 @@ Batch-average ns/op is throughput evidence, not an individual-invocation latency
 distribution. Neither a high R² nor a narrow interval establishes preserved
 work, equivalent kernels or an undisturbed environment.
 
-Ordinary groups organize names. Explicit comparison groups name a baseline and
-request shuffled matched rounds. Paired estimates use median within-round ratios
+Ordinary groups organize names. Explicit BenchmarkComparisonPlan entries name a baseline and
+request shuffled matched rounds in a BenchmarkSuite. Partial selections run
+independently. Comparison member-order seeds are separate from the multiplier
+and bootstrap seeds. All comparison fixtures coexist through their rounds;
+independent fixtures are released after each case. Paired estimates use median within-round ratios
 and the interval for that estimator, not a ratio of independently fitted slopes.
 Matching round identity and compatible measured boundaries are required;
 consumer tests establish equivalent work. Cross-process campaign coordination

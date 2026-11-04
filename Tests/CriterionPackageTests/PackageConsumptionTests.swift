@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import Criterion
 import Foundation
 import Testing
 
@@ -46,4 +47,71 @@ import Testing
 
     try #require(process.terminationStatus == 0, "Consumer build/run failed:\n\(output)")
     #expect(output.contains("Criterion and CriterionCLI imported successfully"))
+
+    try verifyCommandConsumer(fixture: fixture, scratch: scratch)
+}
+
+private func invoke(_ arguments: [String], environment: [String: String] = [:]) throws -> (status: Int32, output: String) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = arguments
+    process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, supplied in supplied }
+    let pipe = Pipe()
+    process.standardOutput = pipe; process.standardError = pipe
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+}
+
+private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
+    let build = ["swift", "build", "--package-path", fixture.path, "--configuration", "release", "--scratch-path", scratch.path]
+    let compiled = try invoke(build + ["--product", "CommandConsumer"])
+    try #require(compiled.status == 0, "Command consumer build failed: \(compiled.output)")
+    let bin = try invoke(build + ["--show-bin-path"])
+    let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/CommandConsumer"
+    let listed = try invoke([executable, "--list"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    #expect(listed.status == 0 && listed.output.contains("gpu [unsupported:"))
+    let help = try invoke([executable, "--help"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    #expect(help.status == 0 && help.output.contains("Usage:"))
+    let filtered = try invoke([executable, "--filter", "gpu", "--smoke"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    #expect(filtered.status == 0 && filtered.output.contains("0 cases, 1 unsupported"))
+    let invalid = try invoke([executable, "--invalid"])
+    #expect(invalid.status != 0 && invalid.output.contains("unknown option"))
+    let arguments = ["--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
+    let output = scratch.appendingPathComponent("success.json")
+    let measured = try invoke([executable] + arguments + ["--output", output.path])
+    try #require(measured.status == 0, "Command failed: \(measured.output)")
+    let document = try BenchmarkDocument.read(from: output)
+    #expect(document.cases.count == 3 && document.cases[2].result == nil)
+    let failed = scratch.appendingPathComponent("failed.json")
+    let failure = try invoke([executable] + arguments + ["--output", failed.path], environment: ["CRITERION_FAIL": "1"])
+    #expect(failure.status != 0 && failure.output.contains("first failed during warmup"))
+    #expect(!failure.output.contains("LATER_CASE_STARTED") && !FileManager.default.fileExists(atPath: failed.path))
+    let existing = try invoke([executable] + arguments + ["--output", output.path], environment: ["CRITERION_FORBID_SETUP": "1"])
+    #expect(existing.status != 0 && existing.output.contains("refusing existing output"))
+    #expect(try BenchmarkDocument.read(from: output) == document)
+}
+
+@Test func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let example = root.appendingPathComponent("Examples/Standalone")
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-example-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    let common = ["--package-path", example.path, "--configuration", "release", "--scratch-path", scratch.path]
+    let answers = try invoke(["swift", "test"] + common)
+    try #require(answers.status == 0, "Example answer checks failed: \(answers.output)")
+    let build = try invoke(["swift", "build"] + common + ["--product", "TimingBenchmarks"])
+    try #require(build.status == 0, "Example build failed: \(build.output)")
+    let bin = try invoke(["swift", "build"] + common + ["--show-bin-path"])
+    let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/TimingBenchmarks"
+    let output = scratch.appendingPathComponent("example.json")
+    let result = try invoke([executable, "--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--round-seed", "42",
+                             "--max-iterations", "10", "--output", output.path])
+    try #require(result.status == 0, "Example execution failed: \(result.output)")
+    let document = try BenchmarkDocument.read(from: output)
+    #expect(document.comparisons.count == 1 && document.comparisons[0].rounds.count == 5)
+    #expect(document.comparisons[0].ordering == .shuffledRoundsV1(seed: 42))
+    #expect(document.cases[3].result?.execution == .asynchronous)
+    #expect(result.output.contains("sum algorithms:") && result.output.contains("unsupported"))
 }

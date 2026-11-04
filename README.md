@@ -23,6 +23,16 @@ Use `BenchmarkRunner.runAsync` for mixed sync/async definitions; see the
 [async guide](Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) for caller
 isolation and typed failures. Save versioned evidence with the
 [persistence guide](Sources/Criterion/Criterion.docc/PersistingResults.md). The
-`CriterionCLI` interface follows; memory instrumentation and richer reports come later. See the
-[architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md)
-and [contributor guide](docs/DEVELOPMENT.md).
+`CriterionCLI` interface builds standalone executables; start with the
+[executable tutorial](Sources/CriterionCLI/CriterionCLI.docc/StandaloneExecutable.md)
+or try the mixed sync/async example:
+
+```sh
+scripts/run-example.sh --list
+scripts/run-example.sh --filter sum/ --smoke
+scripts/run-example.sh --samples 10 --target-ms 10 --resamples 200 --output results.json
+```
+
+Memory instrumentation and richer reports follow. See the
+[architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md), and the
+[contributor guide](docs/DEVELOPMENT.md).

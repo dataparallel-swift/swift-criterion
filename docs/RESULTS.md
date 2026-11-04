@@ -2,8 +2,8 @@
 
 This explanation describes the version 1 persistence model for contributors.
 For public usage, see the DocC **Persist benchmark results** guide and API reference.
-The executable interface and collection of shuffled comparison rounds are future
-runner work; record validation and comparison analysis are implemented.
+BenchmarkSuite collects shuffled matched rounds and CriterionCLI publishes their
+documents from a standalone executable.
 
 ## Document boundary
 
@@ -75,7 +75,10 @@ record their effective multiplier and actual member execution order. Each round
 must occupy consecutive positions in the measurement timeline. Configuration
 pins each member's multiplier schedule; separately calibrated bases may differ.
 Warmup and calibration traces belong to each case and are outside the statistical
-measurement timeline. The collector owns faithful recording; metadata validation
+measurement timeline. Library-collected comparisons include optional versioned `ordering` evidence
+(`shuffledRoundsV1` with its seed); decoding replays that member shuffle. Older
+records without this field retain only recorded-order evidence.
+The collector owns faithful recording; metadata validation
 cannot detect invented chronology or guarantee absence of environmental drift.
 
 For each contender, the estimator is the median of round-wise

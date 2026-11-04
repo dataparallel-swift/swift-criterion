@@ -133,10 +133,20 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
                 try requireDocument(assigned.insert(member).inserted, "case belongs to multiple comparison groups")
             }
             try requireDocument(comparison.rounds.count == base.samples.count, "rounds must cover all samples")
+            var orderRandom: BenchmarkRandom?
+            if case let .shuffledRoundsV1(seed)? = comparison.ordering {
+                orderRandom = BenchmarkRandom(seed: seed)
+            }
             var previous = -1
             for (index, round) in comparison.rounds.enumerated() {
                 try requireDocument(roundIDs.insert(round.id).inserted, "duplicate round identity")
                 let references = members.map { BenchmarkExecutionReference(caseName: $0, sampleIndex: index) }
+                if var random = orderRandom {
+                    var shuffled = references
+                    random.shuffle(&shuffled)
+                    try requireDocument(round.executionOrder == shuffled, "round order disagrees with seeded shuffle")
+                    orderRandom = random
+                }
                 try requireDocument(Set(round.executionOrder) == Set(references) && round.executionOrder.count == members.count,
                                     "round must contain each member exactly once at its sample index")
                 try requireDocument(round.multiplier == base.batchMultipliers[index], "incorrect round multiplier")

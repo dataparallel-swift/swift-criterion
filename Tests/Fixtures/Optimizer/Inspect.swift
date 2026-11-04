@@ -249,6 +249,8 @@ private enum Inspect {
                 matches("uptimeNanoseconds", in: loop.body).count == 2 && !loop.cyclicText.contains("uptimeNanoseconds")
             }, "\(root): clock reads bracket, rather than repeat within, the operation loop")
         }
+        check(reachable("core_suite").contains { $0.cyclicText.contains("mul i64") && $0.body.contains("uptimeNanoseconds") },
+              "comparison suite registration retains the concrete timed batch")
         check(reachable("core_group").contains { $0.cyclicText.contains("mul i64") && $0.body.contains("uptimeNanoseconds") },
               "grouped production API retains the concrete timed batch")
         check(matches(#"init_existential_addr[^\n]*\$UInt64"#, in: sil).isEmpty,
@@ -345,6 +347,9 @@ private enum Inspect {
                 return body.body[sink.upperBound...].contains("@swift_release(")
             }, "\(root): output observation is followed by release in a continuation")
         }
+        let suiteText = reachable("native_suite").map(\.body).joined(separator: "\n")
+        check(suiteText.contains("mul i64") && suiteText.contains("asm sideeffect"),
+              "async suite registration retains native work and output observation")
         let ownedText = reachable("native_owned").map(\.body).joined(separator: "\n")
         check(!matches(#"@swift_allocObject\([^\n]*NativePayloadCMf"#, in: ownedText).isEmpty,
               "async class-returning work retains output class allocation")

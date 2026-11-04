@@ -270,6 +270,15 @@ operation. Neither evidence establishes sync/async performance equivalence or
 allocation-free device code. The original sync checks continue to pass after
 adding mixed definitions and sharing calibration policy.
 
+### Suite registration
+
+The production checks also register explicit synchronous and native async
+comparison suites. The sync fixture retains its concrete timed batch; the async
+reference graph retains arithmetic and output observation across continuation
+bodies. These two checks bring the current suite to 63 checks (35 sync and 28
+async). They establish work preservation for these fixtures, not devirtualization
+of arbitrary registered kernels or identical timing across dispatch routes.
+
 ## Compiler anomaly and references
 
 Passing `(Any) -> Any` to the generic operation helper crashed Swift 6.3.3

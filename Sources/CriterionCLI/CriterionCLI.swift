@@ -13,6 +13,141 @@
 // limitations under the License.
 
 import Criterion
+import Foundation
 
-// Package foundation: standalone executable entry points will live here,
-// keeping command-line policy out of the measurement library.
+/// Build evidence stamped by the consumer, independent of fixture setup.
+/// Unstamped values remain explicitly unavailable. Environment values are opt-in.
+public struct BenchmarkCommandMetadata: Sendable {
+    public let toolchain: BenchmarkEvidence
+    public let buildConfiguration: BenchmarkEvidence
+    public let sources: [BenchmarkSource]
+    public let environment: [String: String]
+
+    public init(toolchain: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
+                buildConfiguration: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
+                sources: [BenchmarkSource] = [], environment: [String: String] = [:])
+    {
+        self.toolchain = toolchain; self.buildConfiguration = buildConfiguration
+        self.sources = sources; self.environment = environment
+    }
+
+    func provenance(_ identity: BenchmarkRunIdentity, commandLine: [String]) throws -> BenchmarkProvenance {
+        var sources = sources
+        if !sources.contains(where: { $0.identifier == "criterion" }) {
+            try sources.append(.init(identifier: "criterion", revision: .unavailable(reason: "not stamped by executable"), dirty: nil))
+        }
+        return try .init(identity: identity, operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
+                         architecture: Self.architecture, logicalProcessorCount: ProcessInfo.processInfo.processorCount,
+                         toolchain: toolchain, buildConfiguration: buildConfiguration, sources: sources,
+                         commandLine: commandLine, environment: environment)
+    }
+
+    private static var architecture: String {
+        #if arch(arm64)
+            "arm64"
+        #elseif arch(x86_64)
+            "x86_64"
+        #elseif arch(arm)
+            "arm"
+        #elseif arch(i386)
+            "i386"
+        #else
+            "unknown (not stamped)"
+        #endif
+    }
+}
+
+/// Completed command output. List/help/smoke commands have no timing document.
+public struct BenchmarkCommandResult: Sendable {
+    public let text: String
+    public let document: BenchmarkDocument?
+}
+
+/// Standalone command policy. The core library never reads arguments or exits.
+public enum BenchmarkCommand {
+    /// Parses explicit option arguments (excluding argv[0]). Repeated --filter
+    /// values match literal substrings with OR semantics. Listing/filtering does
+    /// not run setup. Full runs return text and a validated document; --output
+    /// publishes only on success and refuses existing paths. --smoke performs
+    /// fixed-count execution, skips unsupported cases, and forbids output/budget
+    /// options. Empty selections, invalid options and execution failures throw.
+    /// Runs inherit caller isolation; no task or blocking bridge is introduced.
+    public static func run(_ suite: BenchmarkSuite, arguments: [String], executableName: String = "benchmarks",
+                           metadata: BenchmarkCommandMetadata = .init(), isolation: isolated (any Actor)? = #isolation) async throws -> BenchmarkCommandResult
+    {
+        let options = try BenchmarkArguments(arguments)
+        if options.action == .help {
+            return .init(text: usage, document: nil)
+        }
+        let selected = suite.cases.filter { options.matches($0.name) }
+        guard !selected.isEmpty else { throw BenchmarkCommandError("no benchmark cases selected") }
+        // Validate metadata before expensive work, without running discovery commands.
+        _ = try metadata.provenance(.init(), commandLine: [executableName] + arguments)
+        if options.action == .list {
+            return .init(text: selected.map { entry in
+                if let reason = entry.unsupportedReason {
+                    return "\(entry.name) [unsupported: \(reason)]"
+                }
+                return "\(entry.name) [\(entry.contract.execution.rawValue)]"
+            }.joined(separator: "\n"), document: nil)
+        }
+        if options.action == .smoke {
+            try await BenchmarkRunner.smokeAsync(suite, iterations: options.smokeIterations, isolation: isolation, matching: options.matches)
+            let supported = selected.filter { $0.unsupportedReason == nil }.count
+            return .init(text: "Smoke passed: \(supported) cases, \(selected.count - supported) unsupported; \(options.smokeIterations) operations per case.", document: nil)
+        }
+        if let output = options.output, FileManager.default.fileExists(atPath: output) {
+            throw BenchmarkCommandError("refusing existing output: \(output)")
+        }
+        let result = try await BenchmarkRunner.runAsync(suite, configuration: options.configuration, comparisonSeed: options.comparisonSeed,
+                                                        isolation: isolation, matching: options.matches)
+        let document = try result.document(provenance: metadata.provenance(result.identity, commandLine: [executableName] + arguments))
+        var text = render(document)
+        if let output = options.output {
+            try document.write(to: URL(fileURLWithPath: output))
+            text += "\nJSON: \(output)"
+        }
+        return .init(text: text, document: document)
+    }
+
+    /// Thin executable entry point. Reads argv, writes stdout/stderr, and exits
+    /// nonzero on any argument, execution or publication failure. Library/test
+    /// callers that need error handling should use ``run(_:arguments:executableName:metadata:isolation:)``.
+    public static func main(_ suite: BenchmarkSuite, metadata: BenchmarkCommandMetadata = .init(),
+                            isolation: isolated (any Actor)? = #isolation) async
+    {
+        do {
+            let result = try await run(suite, arguments: Array(CommandLine.arguments.dropFirst()),
+                                       executableName: CommandLine.arguments[0], metadata: metadata, isolation: isolation)
+            print(result.text)
+        } catch {
+            let message = if let failure = error as? BenchmarkExecutionError {
+                "\(failure.benchmark) failed during \(failure.phase.rawValue): \(failure.underlying)"
+            } else {
+                String(describing: error)
+            }
+            FileHandle.standardError.write(Data("error: \(message)\n".utf8))
+            exit(1)
+        }
+    }
+
+    public static let usage = """
+    Usage: benchmarks [options]
+      --help, -h                Show help
+      --list                    List selected names without setup
+      --filter TEXT             Select literal name substrings (repeat for OR)
+      --smoke                   Execute without timing or statistical analysis
+      --smoke-iterations N      Operations per smoke case (default 1)
+      --samples N               Statistical batches per case (default 40, minimum 5)
+      --target-ms MS            Target duration of largest batch (default 100)
+      --warmup N                Unmeasured warmup operations (default 1)
+      --resamples N             Bootstrap draws (default 2000)
+      --bootstrap-attempts N    Maximum slope-bootstrap attempts
+      --seed N                  Multiplier schedule seed (decimal UInt64)
+      --bootstrap-seed N        Bootstrap seed (decimal UInt64)
+      --round-seed N            Override comparison member-order seeds
+      --max-iterations N        Hard operation count per batch
+      --max-calibration-batches N  Calibration batch budget
+      --output PATH             Publish JSON on success; never overwrite
+    """
+}

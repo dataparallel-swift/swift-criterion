@@ -10,7 +10,7 @@ chooses when to run it and what to do with the returned evidence.
 
 Start with <doc:GettingStarted>. The current implementation collects calibrated
 batches with versioned result documents and explicit comparison evidence.
-The executable interface is a subsequent addition.
+CriterionCLI supplies the standalone executable interface.
 
 ## Topics
 
@@ -66,3 +66,11 @@ The executable interface is a subsequent addition.
 - ``BenchmarkComparison``
 - ``BenchmarkComparisonRound``
 - ``BenchmarkComparisonEstimate``
+
+### Register suites and comparisons
+
+- ``BenchmarkCase``
+- ``BenchmarkSuite``
+- ``BenchmarkSuiteResult``
+- ``BenchmarkComparisonPlan``
+- ``BenchmarkComparisonOrdering``

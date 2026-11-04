@@ -39,8 +39,8 @@ sequence; identical seeds do not reproduce the old engine's schedules or draws.
   explicitly unavailable. No partial interval is published after budget exhaustion.
 - Errors and cooperative cancellation abort the suite with benchmark/phase context;
   an incomplete batch produces no sample. Ordinary groups organize sequential
-  cases. Matched comparisons and versioned result-document persistence are left
-  for their own implementation steps.
+  cases. Newly written suite collection adds explicit shuffled matched rounds
+  and validated versioned evidence, without adopting source topology fields.
 - Typed operation failures remain generic through repetition. Only failed host
   batches widen to `any Error`; setup and suite reporting retain untyped errors.
 

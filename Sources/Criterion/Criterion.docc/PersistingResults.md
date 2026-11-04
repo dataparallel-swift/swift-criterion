@@ -55,7 +55,10 @@ recomputes statistical analysis, including bootstrap intervals.
 
 Sequential documents contain no paired comparisons. The explicit
 ``BenchmarkComparison`` and ``BenchmarkComparisonRound`` records are for collectors
-that record actual complete rounds and their execution order. Copying independent
+that record actual complete rounds and their execution order.
+Register a ``BenchmarkSuite`` with ``BenchmarkComparisonPlan`` entries to have
+the library collect those rounds; a ``BenchmarkSuiteResult`` supplies the complete
+timeline for its document. Copying independent
 result arrays into those records does not establish trustworthy pairing. A
 comparison reports median within-round ratios, whereas absolute timing uses an
 OLS slope. Organizational groups alone never authorize a speedup estimate.
