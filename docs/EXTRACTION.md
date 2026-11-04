@@ -1,0 +1,45 @@
+# Measurement core provenance
+
+This contributor record describes how an earlier prototype developed into
+Criterion. The prototype established calibrated batch timing, descriptive
+statistics, OLS with an intercept and pairs-bootstrap slope intervals.
+Criterion builds on those ideas with a reusable operation API, explicit
+sampling budgets and lifecycle evidence.
+
+The C controls implement input opacity and output observation. Their invariants
+are documented beside the code. See [the optimizer experiments](OPTIMIZER.md)
+for the evidence behind the design.
+
+The SplitMix64 recurrence follows
+[Sebastiano Vigna's 2015 public-domain implementation](https://prng.di.unimi.it/splitmix64.c).
+Its source dedicates rights to the public domain and also grants permission
+to use, copy, modify and distribute. The Swift port uses wrapping arithmetic
+and rejection sampling for bounded draws. It replaces the baseline LCG/modulo
+sequence; identical seeds do not reproduce the old engine's schedules or draws.
+
+## Intentional behavior changes
+
+- Users supply one operation and return its output. The harness performs
+  repetition, input opacity and output observation/release. A concrete-operation
+  overload supports specialization; no public batch override is introduced.
+- Setup is deferred and reused for one selected case. Explicit warmup is outside
+  timing and statistical samples; calibration retains its own ordered evidence.
+- Calibration bounds both batch count and iterations. It records an unmet target
+  at a limit and uses the last actually measured count. Growth ratios are bounded
+  before integer conversion, with checked products for sample counts.
+- Configuration and observations validate during construction and decoding.
+  Mutable configuration/precondition traps no longer admit invalid fit schedules.
+  Zero elapsed time is retained as evidence rather than discarded.
+- Regression centers integer coordinates before conversion to Double. Fits retain
+  intercept, residual sum of squares and an optional R²; constant elapsed totals
+  have undefined R². Nonpositive slopes remain diagnostic fits with unavailable
+  timing estimates. Descriptive analysis also works for one observation.
+- Bootstrap attempts are bounded and counted. Unidentifiable draws are rejected,
+  nonpositive identifiable draws remain eligible, and incomplete intervals are
+  explicitly unavailable. No partial interval is published after budget exhaustion.
+- Errors and cooperative cancellation abort the suite with benchmark/phase context;
+  an incomplete batch produces no sample. Ordinary groups organize sequential
+  cases. Matched comparisons and versioned result-document persistence are left
+  for their own implementation steps.
+- Typed operation failures remain generic through repetition. Only failed host
+  batches widen to `any Error`; setup and suite reporting retain untyped errors.

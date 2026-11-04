@@ -12,5 +12,4 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package foundation: measurement and analysis will live in this module.
-// No public API is declared until the operation model has been validated.
+#include "CCriterionSupport.h"

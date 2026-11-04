@@ -3,8 +3,8 @@
 This guide is for contributors building and checking swift-criterion. Swift
 6.3 or newer is required for the package. Release builds and tests on Linux are
 authoritative; native macOS development supports macOS 14 or newer with a
-suitable Swift toolchain. The Criterion and CriterionCLI modules are buildable;
-measurement and executable entry-point APIs are not implemented yet.
+suitable Swift toolchain. Criterion's synchronous measurement/analysis API is
+implemented; the CriterionCLI executable interface is subsequent work.
 
 ## Linux build and test
 
@@ -15,8 +15,10 @@ scripts/test-linux.sh
 
 The package test builds and runs a standalone consumer of both library products
 in release mode, using a temporary independent scratch directory. This verifies
-product resolution, module imports and executable linking; it is not a timing
-or statistical-correctness test. The test invokes the selected `swift` on PATH
+product resolution, imports, linking, smoke execution and calibrated collection.
+Other release tests check statistical fixtures, deterministic scheduling,
+validation, fixture/output lifetimes and failure/cancellation. They use known
+data and counts instead of speed thresholds. The consumer test invokes `swift` on PATH
 and needs a writable system temporary directory.
 
 On Linux these invoke the installed Swift toolchain directly. On macOS they
@@ -62,6 +64,7 @@ Use a separate scratch directory from Linux. The `build-linux.sh` and
 
 ```sh
 scripts/probe-optimizer.sh
+scripts/check-core-codegen.sh
 ```
 
 This builds separate support/client modules on Linux, runs lifecycle and async
@@ -72,6 +75,24 @@ See the [experiment report](OPTIMIZER.md) for settings, findings, architecture
 limits and the separate intentionally failing compiler reproducer. Rerun these
 checks when changing operation boundaries or toolchains; they are not part of
 the ordinary package test command.
+
+The core check builds the actual package, then compiles a client of the public
+API across that module boundary. It verifies deferred registration, concrete and
+closure paths, throwing work, array/class output ownership, grouped construction
+and clock placement. Artifacts go to `.build/core-codegen/` by default.
+
+## API documentation
+
+```sh
+scripts/build-docs.sh
+```
+
+This builds Criterion, extracts public symbol graphs and converts its DocC
+catalog with warnings treated as errors. It uses Linux by default on macOS;
+`scripts/build-docs.sh --native` selects the host toolchain instead, which must
+satisfy the package's Swift 6.3 floor. Default artifacts are separate per OS
+under `.build/docs/`, and an optional path selects another
+directory. A suitable toolchain must include `docc` and `swift symbolgraph-extract`.
 
 ## Formatting and preflight
 

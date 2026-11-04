@@ -192,6 +192,60 @@ async registration, cancellation, setup isolation, result context and arbitrary
 actor support still need their implementation tests. It does not establish
 cost equivalence between synchronous and async operations.
 
+## Production integration
+
+The synchronous core now promotes the selected helpers into CCriterionSupport
+and offers `BenchmarkOperation` alongside the closure API. The original probes
+above remain historical evidence for their simpler boundaries. Run the integrated
+check against the current package with:
+
+```sh
+scripts/check-core-codegen.sh
+```
+
+It builds Criterion in release mode and emits a separately compiled public API
+client's SIL, LLVM IR and assembly under `.build/core-codegen/`, with commands,
+environment information and source hashes. It follows the deferred setup
+factory's references into the prepared batch callbacks and checks clock placement,
+loop arithmetic, direct/indirect calls and ownership. This establishes repeated
+work in representative kernels; it is not a performance comparison.
+
+On Swift 6.3.3/Linux aarch64, with the same release flags as the original probes:
+
+| Production path | Observed result |
+| --- | --- |
+| Direct nonescaping closure | The callback composition retains per-operation indirect dispatch. Nonescaping does not itself guarantee specialization. |
+| Registered closure with deferred setup | Per-operation indirect dispatch remains. |
+| Direct or registered concrete scalar operation | Arithmetic remains in the measured loop; no indirect operation or C barrier calls. A literal fixture also remains opaque. |
+| Registered concrete array/class output | Statically resolved operations repeat inside timing; array construction and class allocation remain in repetition or its called operation, with output release inside the measured loop. |
+| Registered concrete throwing operation | Repetition retains the operation and its data-dependent failure branch; no indirect operation call. |
+| Ordinary group | Prepared concrete batches retain their specialization through group construction and execution. |
+
+The direct closure result differs from the simpler direct generic-loop experiment:
+the production engine accepts warmup and timed callbacks whose captures still
+include the operation function. The concrete overload provides specialization
+without exposing the batch count or requiring a macro. Larger kernels can retain
+direct calls instead of fully inlining; their allocation/ownership behavior must
+be inspected through the callee as well as the loop.
+
+Forcing `@inline(__always)` onto the public factories was rejected experimentally:
+it generated specialized transparent thunks with no-inline call-site attributes,
+retaining barrier and operation calls even for concrete scalar work. Ordinary
+`@inlinable` factories plus specialized kernel helpers produced the checked loops.
+Rerun the checks before altering those boundaries. Production collection and
+analysis policy is explained in [MEASUREMENT.md](MEASUREMENT.md).
+
+Typed-error probes cover a payload-carrying `CoreTypedFailure` through both
+registered API forms. The kernel's SIL retains its concrete error type, and
+its LLVM body has no `swift_allocError`. The timed callback boxes that specific
+error on its failure exit, outside cyclic repetition blocks. A second probe
+compiles alongside Criterion's actual sources and calls the real internal
+repetition helper: its SIL returns `@error LoopFailure`, while its optimized
+loop retains arithmetic and has no existential error allocation even on failure.
+This checks the operation/loop boundary separately from the host callback.
+Host typed-throw reporting hooks still exist; these Linux CPU checks establish
+error-type preservation, not allocation-free GPU code or device support.
+
 ## Compiler anomaly and references
 
 Passing `(Any) -> Any` to the generic operation helper crashed Swift 6.3.3

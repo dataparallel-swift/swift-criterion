@@ -1,11 +1,12 @@
 # Architecture
 
-This document explains the agreed design for contributors. The package currently
-provides buildable Criterion and CriterionCLI modules and an independent
-consumer integration test. Measurement and CLI behavior below remain intended
-architecture; exact API signatures and optimizer mechanisms still require
-implementation and compiler experiments. Public API comments will own exact
-usage contracts as those APIs become available.
+This document explains the design for contributors. Criterion implements
+synchronous operation definitions, a library runner, calibrated batch timing,
+statistical analysis and structured in-memory results. An independent consumer
+builds and runs the API. Async execution, matched comparisons, versioned result
+documents and CriterionCLI behavior below remain intended architecture.
+Public API comments own exact implemented contracts; the
+[measurement explanation](MEASUREMENT.md) covers collection and analysis internals.
 
 ## Scope and composition
 
@@ -32,9 +33,8 @@ Three layers separate workload definitions from execution and process policy:
   runner. Only the memory executable links allocator instrumentation. SPM builds
   these ordinary targets; a benchmark plugin is not the execution interface.
 
-The optimizer experiments select small inline Clang/C helpers as the direction
-for an internal support target. No application package dependency is needed for
-the measurement core.
+The internal CCriterionSupport target supplies inline Clang/C optimizer controls.
+No application package dependency is needed for the measurement core.
 
 ## Operation and fixture model
 
@@ -107,11 +107,10 @@ Immutable captures outside the declared input are not made opaque.
 
 Erase registered execution at the batch boundary while keeping input/output
 types concrete. The experiments find that an ordinary stored operation closure
-still incurs per-operation dispatch. A concrete workload conformer or a batch
-formed at the call site can specialize fully. Preserve the closure-based API
-direction, document its costs and assess a concrete-workload overload before
-freezing the public operation API. Do not claim registered/direct equivalence;
-validate production timer/error/setup integration and consumer kernels again.
+still incurs per-operation dispatch. The implemented API provides both closure
+definitions and a concrete-operation overload for direct and registered execution.
+Production integration checks are recorded in the report. Do not claim general
+registered/direct equivalence or infer preservation of uninspected consumer kernels.
 
 ## Failure and persistence
 

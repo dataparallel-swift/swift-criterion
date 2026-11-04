@@ -24,7 +24,8 @@ let package = Package(
         .library(name: "CriterionCLI", targets: ["CriterionCLI"]),
     ],
     targets: [
-        .target(name: "Criterion"),
+        .target(name: "CCriterionSupport"),
+        .target(name: "Criterion", dependencies: ["CCriterionSupport"]),
         .target(name: "CriterionCLI", dependencies: ["Criterion"]),
         .testTarget(
             name: "CriterionPackageTests",
