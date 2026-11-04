@@ -14,6 +14,7 @@
 
 import Criterion
 import CriterionCLI
+import Foundation
 
 let configuration = try BenchmarkConfiguration(
     samples: 4, targetSampleNanoseconds: 1, batchMultipliers: [1, 2],
@@ -75,4 +76,17 @@ do {
     precondition(error.underlying as? ConsumerFailure == .rejected(-7))
 }
 
+let provenance = try BenchmarkProvenance(
+    identity: mixed[0].identity, operatingSystem: "Linux", architecture: "aarch64", logicalProcessorCount: 1,
+    toolchain: .unavailable(reason: "consumer fixture"), buildConfiguration: .known("release"),
+    sources: [.init(identifier: "criterion", revision: .unavailable(reason: "local dependency"), dirty: nil)], commandLine: []
+)
+let records = try mixed.map { result in
+    try BenchmarkCaseRecord(result: result, contract: .init(workloadID: result.name, operation: "one operation",
+                                                            execution: result.execution, mutationScope: .immutable))
+}
+
+let document = try BenchmarkDocument.sequential(provenance: provenance, cases: records)
+let restored = try JSONDecoder().decode(BenchmarkDocument.self, from: document.json())
+precondition(restored == document && restored.comparisons.isEmpty)
 print("Criterion and CriterionCLI imported successfully")

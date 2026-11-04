@@ -2,11 +2,12 @@
 
 This document explains the design for contributors. Criterion implements
 sync/async operation definitions, library runners, calibrated batch timing,
-statistical analysis and structured in-memory results. An independent consumer
-builds and runs the API. Matched comparisons, versioned result
-documents and CriterionCLI behavior below remain intended architecture.
+statistical analysis, versioned result documents and explicit comparison analysis.
+An independent consumer builds and runs the API. Collection of shuffled matched
+rounds and CriterionCLI behavior below remain intended architecture.
 Public API comments own exact implemented contracts; the
 [measurement explanation](MEASUREMENT.md) covers collection and analysis internals.
+The [result model](RESULTS.md) explains persistence, provenance and comparison validation.
 
 ## Scope and composition
 

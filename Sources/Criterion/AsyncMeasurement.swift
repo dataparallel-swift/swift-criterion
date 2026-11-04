@@ -49,7 +49,7 @@ enum AsyncOperationLoop {
 
 extension MeasurementEngine {
     static func collectAsync(
-        name: String, configuration: BenchmarkConfiguration,
+        name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(),
         isolation: isolated (any Actor)? = #isolation,
         warmup: nonisolated(nonsending) (Int) async throws -> Void,
         batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
@@ -68,7 +68,7 @@ extension MeasurementEngine {
             let sample = try await performAsync(name, .measurement, isolation: isolation) { try await batch(iterations) }
             samples.append(sample)
         }
-        return try finish(name: name, execution: .asynchronous, configuration: configuration,
+        return try finish(name: name, identity: identity, execution: .asynchronous, configuration: configuration,
                           calibration: calibration, multipliers: multipliers, samples: samples)
     }
 

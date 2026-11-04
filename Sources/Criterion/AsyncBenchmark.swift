@@ -93,6 +93,7 @@ public extension BenchmarkRunner {
         operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
     ) async throws -> BenchmarkResult {
         guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
+        let identity = BenchmarkRunIdentity()
         let input: Input
         do {
             try Task.checkCancellation()
@@ -100,7 +101,7 @@ public extension BenchmarkRunner {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error)
         }
-        return try await collectAsync(name: name, configuration: configuration, isolation: isolation,
+        return try await collectAsync(name: name, configuration: configuration, identity: identity, isolation: isolation,
                                       warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
                                       batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation) })
     }
@@ -115,6 +116,7 @@ public extension BenchmarkRunner {
         operation: Operation
     ) async throws -> BenchmarkResult {
         guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
+        let identity = BenchmarkRunIdentity()
         let input: Operation.Input
         do {
             try Task.checkCancellation()
@@ -122,7 +124,7 @@ public extension BenchmarkRunner {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error)
         }
-        return try await collectAsync(name: name, configuration: configuration, isolation: isolation,
+        return try await collectAsync(name: name, configuration: configuration, identity: identity, isolation: isolation,
                                       warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
                                       batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation.run) })
     }
@@ -137,16 +139,17 @@ public extension BenchmarkRunner {
         isolation: isolated (any Actor)? = #isolation,
         matching: (String) -> Bool = { _ in true }
     ) async throws -> [BenchmarkResult] {
+        let identity = BenchmarkRunIdentity()
         var results: [BenchmarkResult] = []
         for benchmark in try selected(benchmarks, matching: matching) {
             switch benchmark.body {
             case let .synchronous(prepare):
                 let prepared = try MeasurementEngine.perform(benchmark.name, .setup, prepare)
-                try results.append(collect(name: benchmark.name, configuration: configuration,
+                try results.append(collect(name: benchmark.name, configuration: configuration, identity: identity,
                                            warmup: prepared.warmup, batch: prepared.batch))
             case let .asynchronous(prepare):
                 let prepared = try await MeasurementEngine.performAsync(benchmark.name, .setup, isolation: isolation, prepare)
-                let result = try await collectAsync(name: benchmark.name, configuration: configuration, isolation: isolation,
+                let result = try await collectAsync(name: benchmark.name, configuration: configuration, identity: identity, isolation: isolation,
                                                     warmup: prepared.warmup, batch: prepared.batch)
                 results.append(result)
             }
@@ -192,11 +195,11 @@ public extension BenchmarkRunner {
 extension BenchmarkRunner {
     @usableFromInline
     static func collectAsync(
-        name: String, configuration: BenchmarkConfiguration, isolation: isolated (any Actor)? = #isolation,
+        name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(), isolation: isolated (any Actor)? = #isolation,
         warmup: nonisolated(nonsending) (Int) async throws -> Void,
         batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
     ) async throws -> BenchmarkResult {
-        try await MeasurementEngine.collectAsync(name: name, configuration: configuration, isolation: isolation,
+        try await MeasurementEngine.collectAsync(name: name, configuration: configuration, identity: identity, isolation: isolation,
                                                  warmup: warmup, batch: batch)
     }
 }

@@ -120,6 +120,7 @@ public enum BenchmarkRunner {
         setup: () throws -> Input, operation: (Input) throws(Failure) -> some Any
     ) throws -> BenchmarkResult {
         guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
+        let identity = BenchmarkRunIdentity()
         let input: Input
         do {
             try Task.checkCancellation()
@@ -127,7 +128,7 @@ public enum BenchmarkRunner {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error)
         }
-        return try collect(name: name, configuration: configuration,
+        return try collect(name: name, configuration: configuration, identity: identity,
                            warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
                            batch: { try OperationLoop.timed(input, iterations: $0, operation: operation) })
     }
@@ -140,6 +141,7 @@ public enum BenchmarkRunner {
         setup: () throws -> Operation.Input, operation: Operation
     ) throws -> BenchmarkResult {
         guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
+        let identity = BenchmarkRunIdentity()
         let input: Operation.Input
         do {
             try Task.checkCancellation()
@@ -147,17 +149,17 @@ public enum BenchmarkRunner {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error)
         }
-        return try collect(name: name, configuration: configuration,
+        return try collect(name: name, configuration: configuration, identity: identity,
                            warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
                            batch: { try OperationLoop.timed(input, iterations: $0, operation: operation.run) })
     }
 
     @usableFromInline
-    static func collect(name: String, configuration: BenchmarkConfiguration,
+    static func collect(name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(),
                         warmup: (Int) throws -> Void,
                         batch: (Int) throws -> BatchObservation) throws -> BenchmarkResult
     {
-        try MeasurementEngine.collect(name: name, configuration: configuration, warmup: warmup, batch: batch)
+        try MeasurementEngine.collect(name: name, configuration: configuration, identity: identity, warmup: warmup, batch: batch)
     }
 
     /// Validates nonempty, unique names before selection. The predicate sees
@@ -167,9 +169,10 @@ public enum BenchmarkRunner {
     public static func run(_ benchmarks: [Benchmark], configuration: BenchmarkConfiguration = .standard,
                            matching: (String) -> Bool = { _ in true }) throws -> [BenchmarkResult]
     {
-        try synchronousCases(benchmarks, matching: matching).map { name, prepare in
+        let identity = BenchmarkRunIdentity()
+        return try synchronousCases(benchmarks, matching: matching).map { name, prepare in
             let prepared = try MeasurementEngine.perform(name, .setup, prepare)
-            return try collect(name: name, configuration: configuration,
+            return try collect(name: name, configuration: configuration, identity: identity,
                                warmup: prepared.warmup, batch: prepared.batch)
         }
     }

@@ -124,8 +124,7 @@ identifiability. Negative resampled slopes are retained, so a positive point
 estimate can have an interval crossing zero. If the attempt budget runs out, the
 diagnostics report how many draws succeeded and the interval stays unavailable.
 
-`BatchObservation` and configuration have validated Codable representations for
-low-level interchange. `BenchmarkResult` is currently an in-memory execution
-record, not a versioned result document. Versioned provenance envelopes,
-comparison eligibility and persistence are subsequent work; equal array positions
-or seeds do not establish paired observations.
+`BenchmarkResult` decoding validates calibration, configuration, scheduling and
+derived analysis against the raw observations. The [result model](RESULTS.md)
+explains the versioned provenance envelope and comparison eligibility. Equal array
+positions or seeds do not establish paired observations.

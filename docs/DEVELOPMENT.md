@@ -18,7 +18,10 @@ The package test builds and runs a standalone consumer of both library products
 in release mode, using a temporary independent scratch directory. This verifies
 product resolution, imports, linking, smoke execution and calibrated collection.
 It also exercises mixed async execution, caller isolation with non-Sendable input
-and typed error payloads through the public products.
+and typed error payloads through the public products, then round-trips a mixed
+result document. Result tests cover provenance/schema validation, altered derived
+values, explicit matched-round eligibility and atomic publication without overwrite.
+See the [result model](RESULTS.md) for the evidence boundary.
 Other release tests check statistical fixtures, deterministic scheduling,
 validation, fixture/output lifetimes and failure/cancellation. They use known
 data and counts instead of speed thresholds. The consumer test invokes `swift` on PATH

@@ -9,8 +9,8 @@ calibration, deterministic sampling and statistical analysis. Your executable
 chooses when to run it and what to do with the returned evidence.
 
 Start with <doc:GettingStarted>. The current implementation collects calibrated
-batches; comparison records and the executable interface are
-subsequent additions.
+batches with versioned result documents and explicit comparison evidence.
+The executable interface is a subsequent addition.
 
 ## Topics
 
@@ -48,3 +48,21 @@ subsequent additions.
 - ``BenchmarkError``
 - ``BenchmarkExecutionError``
 - ``BenchmarkPhase``
+
+### Persist and compare evidence
+
+- <doc:PersistingResults>
+- ``BenchmarkDocument``
+- ``BenchmarkDocumentError``
+- ``BenchmarkRunIdentity``
+- ``BenchmarkMethod``
+- ``BenchmarkProvenance``
+- ``BenchmarkEvidence``
+- ``BenchmarkSource``
+- ``BenchmarkContract``
+- ``BenchmarkMutationScope``
+- ``BenchmarkCaseRecord``
+- ``BenchmarkExecutionReference``
+- ``BenchmarkComparison``
+- ``BenchmarkComparisonRound``
+- ``BenchmarkComparisonEstimate``

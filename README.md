@@ -21,7 +21,8 @@ results, concrete operations and test-suite smoke execution.
 
 Use `BenchmarkRunner.runAsync` for mixed sync/async definitions; see the
 [async guide](Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) for caller
-isolation and typed failures. Versioned result documents and the `CriterionCLI`
-interface follow. Memory instrumentation and richer reports come later. See the
+isolation and typed failures. Save versioned evidence with the
+[persistence guide](Sources/Criterion/Criterion.docc/PersistingResults.md). The
+`CriterionCLI` interface follows; memory instrumentation and richer reports come later. See the
 [architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md)
 and [contributor guide](docs/DEVELOPMENT.md).

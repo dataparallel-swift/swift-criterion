@@ -33,7 +33,7 @@ public struct BenchmarkExecutionError: Error {
     }
 }
 
-public enum CalibrationTermination: String, Sendable, Equatable {
+public enum CalibrationTermination: String, Sendable, Equatable, Codable {
     case targetReached, iterationLimit, batchLimit
 }
 
@@ -44,7 +44,7 @@ public enum BenchmarkExecution: String, Sendable, Codable, Equatable {
 }
 
 /// Ordered calibration evidence, excluded from the statistical sample set.
-public struct CalibrationRecord: Sendable, Equatable {
+public struct CalibrationRecord: Sendable, Equatable, Codable {
     public let targetNanoseconds: UInt64
     public let observations: [BatchObservation]
     /// The last measured count; no unmeasured extrapolation becomes the base.
@@ -54,9 +54,10 @@ public struct CalibrationRecord: Sendable, Equatable {
 
 /// A completed calibrated run. Configuration includes warmup counts and seeds;
 /// multipliers and samples are in actual execution order. Persistence and
-/// comparison provenance are supplied by the later result-document layer.
-public struct BenchmarkResult: Sendable, Equatable {
+/// comparison provenance are supplied by the result-document layer.
+public struct BenchmarkResult: Sendable, Equatable, Codable {
     public let name: String
+    public let identity: BenchmarkRunIdentity
     public let execution: BenchmarkExecution
     public let configuration: BenchmarkConfiguration
     public let calibration: CalibrationRecord
@@ -102,7 +103,7 @@ enum OperationLoop {
 /// The engine dispatches once per batch. Tests supply deterministic batch
 /// durations here, exercising calibration/scheduling without clock thresholds.
 enum MeasurementEngine {
-    static func collect(name: String, configuration: BenchmarkConfiguration,
+    static func collect(name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(),
                         warmup: (Int) throws -> Void,
                         batch: (Int) throws -> BatchObservation) throws -> BenchmarkResult
     {
@@ -120,7 +121,7 @@ enum MeasurementEngine {
             let sample = try perform(name, .measurement) { try batch(iterations) }
             samples.append(sample)
         }
-        return try finish(name: name, execution: .synchronous, configuration: configuration,
+        return try finish(name: name, identity: identity, execution: .synchronous, configuration: configuration,
                           calibration: calibration, multipliers: multipliers, samples: samples)
     }
 
@@ -144,13 +145,13 @@ enum MeasurementEngine {
         return iterations
     }
 
-    static func finish(name: String, execution: BenchmarkExecution, configuration: BenchmarkConfiguration,
+    static func finish(name: String, identity: BenchmarkRunIdentity, execution: BenchmarkExecution, configuration: BenchmarkConfiguration,
                        calibration: CalibrationRecord, multipliers: [Int], samples: [BatchObservation]) throws -> BenchmarkResult
     {
         let statistics = try perform(name, .analysis) {
             try BenchmarkStatistics.analyze(samples, configuration: configuration.statistics)
         }
-        return BenchmarkResult(name: name, execution: execution, configuration: configuration, calibration: calibration,
+        return BenchmarkResult(name: name, identity: identity, execution: execution, configuration: configuration, calibration: calibration,
                                batchMultipliers: multipliers, samples: samples, statistics: statistics)
     }
 

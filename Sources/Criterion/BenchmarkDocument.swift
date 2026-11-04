@@ -1,0 +1,175 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Foundation
+
+/// A complete successful run. Failed suites throw rather than publish partial
+/// documents. Initializers and decoding validate evidence and recompute analysis.
+public struct BenchmarkDocument: Codable, Sendable, Equatable {
+    public static let currentSchemaVersion = 1
+    public let schemaVersion: Int
+    public let method: BenchmarkMethod
+    public let provenance: BenchmarkProvenance
+    public let cases: [BenchmarkCaseRecord]
+    public let executionOrder: [BenchmarkExecutionReference]
+    public let comparisons: [BenchmarkComparison]
+    public let comparisonEstimates: [BenchmarkComparisonEstimate]
+
+    /// Supply the actual measurement timeline. Comparisons require explicit,
+    /// contiguous rounds within that timeline and compatible contracts/configs.
+    public init(provenance: BenchmarkProvenance, cases: [BenchmarkCaseRecord],
+                executionOrder: [BenchmarkExecutionReference], comparisons: [BenchmarkComparison] = []) throws
+    {
+        schemaVersion = Self.currentSchemaVersion; method = .init()
+        self.provenance = provenance; self.cases = cases
+        self.executionOrder = executionOrder; self.comparisons = comparisons
+        comparisonEstimates = try Self.validate(provenance: provenance, cases: cases, order: executionOrder, comparisons: comparisons)
+    }
+
+    /// Convenience for the sequential suite runner. This records sequential
+    /// batches only; it never infers comparison rounds from matching indices.
+    public static func sequential(provenance: BenchmarkProvenance, cases: [BenchmarkCaseRecord]) throws -> Self {
+        try Self(provenance: provenance, cases: cases, executionOrder: cases.flatMap { record in
+            (record.result?.samples.indices ?? 0 ..< 0).map { .init(caseName: record.name, sampleIndex: $0) }
+        })
+    }
+
+    private enum CodingKeys: CodingKey {
+        case schemaVersion, method, provenance, cases, executionOrder, comparisons, comparisonEstimates
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let p = try decoder.container(keyedBy: CodingKeys.self)
+        let version = try p.decode(Int.self, forKey: .schemaVersion)
+        guard version == Self.currentSchemaVersion else { throw BenchmarkDocumentError.unsupportedVersion(version) }
+        _ = try p.decode(BenchmarkMethod.self, forKey: .method)
+        let provenance = try p.decode(BenchmarkProvenance.self, forKey: .provenance)
+        let cases = try p.decode([BenchmarkCaseRecord].self, forKey: .cases)
+        let order = try p.decode([BenchmarkExecutionReference].self, forKey: .executionOrder)
+        let comparisons = try p.decode([BenchmarkComparison].self, forKey: .comparisons)
+        let estimates = try p.decode([BenchmarkComparisonEstimate].self, forKey: .comparisonEstimates)
+        try self.init(provenance: provenance, cases: cases, executionOrder: order, comparisons: comparisons)
+        try requireDocument(comparisonEstimates.count == estimates.count && zip(comparisonEstimates, estimates).allSatisfy { $0.agrees(with: $1) }, "comparison estimates disagree with raw rounds")
+    }
+
+    /// Encodes validated evidence using sorted, readable JSON keys.
+    public func json() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(self)
+    }
+
+    /// Reads current-version JSON. Unknown versions and incompatible evidence
+    /// throw; no migration or independent-run pairing is performed.
+    public static func read(from url: URL) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    }
+
+    /// Publishes a complete file without replacing an existing destination.
+    /// A temporary sibling and atomic hard-link creation prevent partial output
+    /// and the check-then-write race. The destination must support hard links.
+    public func write(to url: URL) throws {
+        let data = try json()
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".criterion-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try data.write(to: temporary, options: .withoutOverwriting)
+        try FileManager.default.linkItem(at: temporary, to: url)
+    }
+
+    private static func validate(provenance: BenchmarkProvenance, cases: [BenchmarkCaseRecord],
+                                 order: [BenchmarkExecutionReference], comparisons: [BenchmarkComparison]) throws -> [BenchmarkComparisonEstimate]
+    {
+        try requireDocument(!cases.isEmpty, "empty run")
+        try requireDocument(Set(cases.map(\.name)).count == cases.count, "duplicate case names")
+        let records = Dictionary(uniqueKeysWithValues: cases.map { ($0.name, $0) })
+        var expected = Set<BenchmarkExecutionReference>()
+        for record in cases {
+            try record.validate()
+            if let result = record.result {
+                try requireDocument(result.identity == provenance.identity, "run/process identity mismatch")
+                for index in result.samples.indices {
+                    expected.insert(.init(caseName: record.name, sampleIndex: index))
+                }
+            }
+        }
+        try requireDocument(Set(order) == expected && order.count == expected.count, "timeline must contain every raw sample exactly once")
+        var next: [String: Int] = [:]
+        for reference in order {
+            try requireDocument(reference.sampleIndex == next[reference.caseName, default: 0], "case samples out of order")
+            next[reference.caseName, default: 0] += 1
+        }
+        try requireDocument(Set(comparisons.map(\.id)).count == comparisons.count && Set(comparisons.map(\.name)).count == comparisons.count,
+                            "duplicate comparison identity")
+        var roundIDs = Set<UUID>()
+        var assigned = Set<String>()
+        var estimates: [BenchmarkComparisonEstimate] = []
+        let positions = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        for comparison in comparisons {
+            try requireText(comparison.name, "comparison name")
+            let members = [comparison.baseline] + comparison.contenders
+            try requireDocument(!comparison.contenders.isEmpty && Set(members).count == members.count, "comparison requires distinct members")
+            guard let baseline = records[comparison.baseline], let base = baseline.result else {
+                throw BenchmarkDocumentError.incompatibleComparison("baseline is not measured")
+            }
+            try requireDocument(baseline.contract.mutationScope != .unspecified, "comparison requires explicit mutation scope")
+            for member in members {
+                guard let record = records[member], let result = record.result,
+                      record.contract == baseline.contract, result.configuration == base.configuration,
+                      result.identity == base.identity
+                else {
+                    throw BenchmarkDocumentError.incompatibleComparison("member contracts, configuration or identity differ")
+                }
+                try requireDocument(assigned.insert(member).inserted, "case belongs to multiple comparison groups")
+            }
+            try requireDocument(comparison.rounds.count == base.samples.count, "rounds must cover all samples")
+            var previous = -1
+            for (index, round) in comparison.rounds.enumerated() {
+                try requireDocument(roundIDs.insert(round.id).inserted, "duplicate round identity")
+                let references = members.map { BenchmarkExecutionReference(caseName: $0, sampleIndex: index) }
+                try requireDocument(Set(round.executionOrder) == Set(references) && round.executionOrder.count == members.count,
+                                    "round must contain each member exactly once at its sample index")
+                try requireDocument(round.multiplier == base.batchMultipliers[index], "incorrect round multiplier")
+                let offsets = round.executionOrder.compactMap { positions[$0] }
+                try requireDocument(offsets.count == members.count && offsets[0] > previous, "rounds not in execution order")
+                for offset in offsets.indices.dropFirst() {
+                    try requireDocument(offsets[offset] == offsets[offset - 1] + 1, "round is not contiguous")
+                }
+                previous = offsets.last!
+            }
+            for contender in comparison.contenders {
+                let other = records[contender]!.result!
+                let ratios = zip(base.samples, other.samples).map { $0.nanosecondsPerOperation / $1.nanosecondsPerOperation }
+                let estimate: BenchmarkComparisonEstimate.Estimate
+                if ratios.contains(where: { !$0.isFinite || $0 <= 0 }) {
+                    estimate = .unavailable(reason: "zero elapsed batch in matched rounds")
+                } else {
+                    let config = base.configuration.statistics
+                    var random = BenchmarkRandom(seed: config.seed)
+                    var bootstrap: [Double] = []
+                    bootstrap.reserveCapacity(config.resamples)
+                    for _ in 0 ..< config.resamples {
+                        let draw = ratios.indices.map { _ in ratios[random.index(upperBound: ratios.count)] }.sorted()
+                        bootstrap.append(BenchmarkStatistics.percentile(draw, 0.5))
+                    }
+                    bootstrap.sort()
+                    estimate = .available(median: BenchmarkStatistics.percentile(ratios.sorted(), 0.5),
+                                          lower: BenchmarkStatistics.percentile(bootstrap, 0.025),
+                                          upper: BenchmarkStatistics.percentile(bootstrap, 0.975), rounds: ratios.count, resamples: config.resamples)
+                }
+                estimates.append(.init(comparisonID: comparison.id, contender: contender, estimate: estimate))
+            }
+        }
+        return estimates
+    }
+}

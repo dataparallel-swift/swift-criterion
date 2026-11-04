@@ -15,7 +15,7 @@
 import Foundation
 
 /// Descriptive statistics of batch-average ns/op, not invocation latencies.
-public struct DescriptiveStatistics: Sendable, Equatable {
+public struct DescriptiveStatistics: Sendable, Equatable, Codable {
     public let count: Int
     public let p10: Double
     public let p25: Double
@@ -28,7 +28,7 @@ public struct DescriptiveStatistics: Sendable, Equatable {
 }
 
 /// OLS of total nanoseconds against operation count, with a free intercept.
-public struct LinearFit: Sendable, Equatable {
+public struct LinearFit: Sendable, Equatable, Codable {
     public let slopeNanoseconds: Double
     public let interceptNanoseconds: Double
     /// Undefined when all total elapsed times are equal.
@@ -36,12 +36,12 @@ public struct LinearFit: Sendable, Equatable {
     public let residualSumOfSquares: Double
 }
 
-public enum RegressionFailure: String, Sendable, Equatable {
+public enum RegressionFailure: String, Sendable, Equatable, Codable {
     case insufficientIterationLevels, nonPositiveSlope, nonfiniteFit
 }
 
 /// A nonpositive fit is retained diagnostically but is not a timing estimate.
-public enum RegressionAnalysis: Sendable, Equatable {
+public enum RegressionAnalysis: Sendable, Equatable, Codable {
     case available(LinearFit)
     case unavailable(RegressionFailure, fit: LinearFit?)
 
@@ -53,12 +53,12 @@ public enum RegressionAnalysis: Sendable, Equatable {
     }
 }
 
-public enum BootstrapFailure: String, Sendable, Equatable {
+public enum BootstrapFailure: String, Sendable, Equatable, Codable {
     case regressionUnavailable, attemptBudgetExhausted
 }
 
 /// Bootstrap accounting includes discarded draws with unidentifiable slopes.
-public struct BootstrapDiagnostics: Sendable, Equatable {
+public struct BootstrapDiagnostics: Sendable, Equatable, Codable {
     public let requested: Int
     public let accepted: Int
     public let attempted: Int
@@ -66,12 +66,12 @@ public struct BootstrapDiagnostics: Sendable, Equatable {
 
 /// A 95% percentile pairs-bootstrap interval, conditional on identifiable
 /// regression draws. Nonpositive resampled slopes are retained, not filtered.
-public enum SlopeBootstrap: Sendable, Equatable {
+public enum SlopeBootstrap: Sendable, Equatable, Codable {
     case available(lower: Double, upper: Double, diagnostics: BootstrapDiagnostics)
     case unavailable(BootstrapFailure, diagnostics: BootstrapDiagnostics)
 }
 
-public struct TimingStatistics: Sendable, Equatable {
+public struct TimingStatistics: Sendable, Equatable, Codable {
     public let descriptive: DescriptiveStatistics
     public let regression: RegressionAnalysis
     public let slopeBootstrap: SlopeBootstrap
