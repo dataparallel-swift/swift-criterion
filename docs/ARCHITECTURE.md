@@ -1,9 +1,9 @@
 # Architecture
 
 This document explains the design for contributors. Criterion implements
-synchronous operation definitions, a library runner, calibrated batch timing,
+sync/async operation definitions, library runners, calibrated batch timing,
 statistical analysis and structured in-memory results. An independent consumer
-builds and runs the API. Async execution, matched comparisons, versioned result
+builds and runs the API. Matched comparisons, versioned result
 documents and CriterionCLI behavior below remain intended architecture.
 Public API comments own exact implemented contracts; the
 [measurement explanation](MEASUREMENT.md) covers collection and analysis internals.
@@ -54,15 +54,20 @@ mutation inside an operation is part of its measured work; dedicated reset
 and fresh-state policies are outside the initial API.
 
 Synchronous execution retains its own path. Native async execution awaits each
-operation's completion without a blocking bridge or extra harness-created Task
-per operation. Cases and comparison rounds run sequentially. The supported
-caller isolation context should be preserved; exact signatures must be validated
-without imposing unnecessary Sendable/escaping requirements.
+operation's return without a blocking bridge or harness-created Task per operation.
+The `Benchmark` descriptor selects either a sync or async preparation factory;
+`runAsync` executes mixed definitions sequentially while sync entry points reject
+selected async cases before preparation. Result execution kind records the declared
+operation boundary. Async callbacks inherit caller isolation, with no imposed
+Sendable requirement on fixtures/outputs and nonescaping direct-call entry points.
+See the [async usage guide](../Sources/Criterion/Criterion.docc/AsyncBenchmarks.md)
+and API reference for exact contracts.
 
 Each output is observed and released within its timed repetition rather than
 collected into an output array. Output destruction therefore belongs to the
-intended timed boundary. The optimizer mechanism and generated ownership behavior
-must be verified before claiming this contract is implemented.
+timed boundary. Production compiler probes and runtime lifecycle checks cover
+representative scalar, collection, ownership-sensitive and suspending workloads;
+consumer-specific work still requires validation.
 
 ## Measurement and comparisons
 

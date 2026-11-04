@@ -2,7 +2,7 @@
 
 Robust, reliable performance measurement and analysis.
 
-This package is under development. `Criterion` provides synchronous calibrated
+This package is under development. `Criterion` provides sync/async calibrated
 timing, statistical analysis and a library runner. Define an operation with
 deferred setup; the harness owns repetition and output observation:
 
@@ -19,7 +19,9 @@ Build your executable in release mode. See the
 [getting-started guide](Sources/Criterion/Criterion.docc/GettingStarted.md) for
 results, concrete operations and test-suite smoke execution.
 
-Async execution, versioned result documents and the `CriterionCLI` interface
-follow. Memory instrumentation and richer reports come later. See the
+Use `BenchmarkRunner.runAsync` for mixed sync/async definitions; see the
+[async guide](Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) for caller
+isolation and typed failures. Versioned result documents and the `CriterionCLI`
+interface follow. Memory instrumentation and richer reports come later. See the
 [architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md)
 and [contributor guide](docs/DEVELOPMENT.md).

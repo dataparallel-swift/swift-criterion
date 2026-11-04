@@ -246,6 +246,30 @@ This checks the operation/loop boundary separately from the host callback.
 Host typed-throw reporting hooks still exist; these Linux CPU checks establish
 error-type preservation, not allocation-free GPU code or device support.
 
+### Native async integration
+
+`AsyncKernels.swift` exercises direct and registered native async operations,
+mixed groups, nonsuspending and yielding scalar work, array/class outputs and
+payload-carrying typed errors. The same core-check command emits `async.sil`,
+`async.ll` and `async.s` alongside the sync artifacts. `TypedLoop.swift` also
+calls the actual internal async repetition helper while compiled into Criterion.
+
+On Swift 6.3.3/Linux aarch64, work, native yield continuations, output construction
+and post-observation release survive. Clock reads remain outside cyclic operation
+blocks; async states contain no task-creation calls or semaphore bridge. Typed
+kernel/helper SIL preserves NativeFailure/LoopFailure, and their continuation
+bodies have no existential error-allocation calls, including failure exits.
+Coroutine frames and error-reporting hooks can still have runtime costs.
+
+The async inspector follows static references through function descriptors and
+witness tables. That proves presence/reachability, not devirtualized calls. Some
+concrete typed operations retain witness dispatch; indirect continuations and
+ownership costs also remain. The runtime tests independently check operation
+counts, same-task identity, actor preservation and output release before the next
+operation. Neither evidence establishes sync/async performance equivalence or
+allocation-free device code. The original sync checks continue to pass after
+adding mixed definitions and sharing calibration policy.
+
 ## Compiler anomaly and references
 
 Passing `(Any) -> Any` to the generic operation helper crashed Swift 6.3.3

@@ -285,5 +285,89 @@ private enum Inspect {
             throw InspectionError.changedCodeGeneration
         }
         print("Production core code-generation checks passed.")
+        try inspectAsync(directory)
+    }
+
+    static func inspectAsync(_ directory: URL) throws {
+        let ir = try String(contentsOf: directory.appendingPathComponent("async.ll"), encoding: .utf8)
+        let sil = try String(contentsOf: directory.appendingPathComponent("async.sil"), encoding: .utf8)
+        let functions = matches(#"(?m)^define [^\n]*@(?:"([^"]+)"|([^ (]+))\([^\n]*\{\n([\s\S]*?)^\}"#, in: ir).map {
+            Function(name: $0[1].isEmpty ? $0[2] : $0[1], body: $0[3])
+        }
+        let byName = Dictionary(uniqueKeysWithValues: functions.map { ($0.name, $0) })
+        func references(_ text: String) -> [String] {
+            matches(#"@(?:"([^"]+)"|([A-Za-z0-9_.$]+))"#, in: text).map { $0[1].isEmpty ? $0[2] : $0[1] }
+        }
+        // Async function values reference descriptors; typed protocol calls can
+        // reference witness tables. Follow static globals as well as bodies.
+        // This is a reference graph, not proof of devirtualized operation calls.
+        let globals = Dictionary(uniqueKeysWithValues: matches(#"(?m)^@(?:"([^"]+)"|([^ =]+)) = ([^\n]*)"#, in: ir).map {
+            ($0[1].isEmpty ? $0[2] : $0[1], references($0[3]))
+        })
+        func reachable(_ root: String) -> [Function] {
+            var pending = [root]
+            var visited: Set<String> = []
+            var result: [Function] = []
+            while let name = pending.popLast() {
+                guard visited.insert(name).inserted else { continue }
+                if let item = byName[name] {
+                    result.append(item); pending += references(item.body)
+                } else {
+                    pending += globals[name, default: []]
+                }
+            }
+            return result
+        }
+        var failed = false
+        func check(_ condition: Bool, _ description: String) {
+            print("\(condition ? "PASS" : "FAIL"): \(description)")
+            failed = failed || !condition
+        }
+        for root in ["native_direct", "native_registered", "native_suspending", "native_closure", "native_typed", "native_typed_closure"] {
+            let states = reachable(root)
+            let text = states.map(\.body).joined(separator: "\n")
+            check(text.contains("mul i64") && text.contains("asm sideeffect"),
+                  "\(root): scalar work and observation survive async registration/dispatch")
+            check(matches("uptimeNanoseconds", in: text).count >= 2
+                && states.allSatisfy { !$0.cyclicText.contains("uptimeNanoseconds") },
+                "\(root): batch clocks survive outside cyclic operation blocks")
+            if root != "native_direct" && root != "native_registered" {
+                check(text.contains("5yield"), "\(root): native suspension/resumption remains")
+            }
+        }
+        for root in ["native_array", "native_owned"] {
+            let states = reachable(root)
+            let text = states.map(\.body).joined(separator: "\n")
+            check(text.contains("createNewBuffer") && text.contains("5yield"),
+                  "\(root): suspended value-returning operation retains collection construction")
+            check(states.contains { body in
+                guard let sink = body.body.range(of: #"asm sideeffect "", "r,~{memory}""#) else { return false }
+                return body.body[sink.upperBound...].contains("@swift_release(")
+            }, "\(root): output observation is followed by release in a continuation")
+        }
+        let ownedText = reachable("native_owned").map(\.body).joined(separator: "\n")
+        check(!matches(#"@swift_allocObject\([^\n]*NativePayloadCMf"#, in: ownedText).isEmpty,
+              "async class-returning work retains output class allocation")
+        check(reachable("native_group").contains { $0.body.contains("mul i64") },
+              "mixed group retains native operation bodies")
+        check(!ir.contains("@swift_task_create") && !ir.contains("DispatchSemaphore"),
+              "async public paths create no tasks or blocking semaphore bridges")
+        let kernel = functions.filter { $0.name.hasPrefix("native_typed_kernel") }
+        check(!kernel.isEmpty && kernel.allSatisfy { !$0.body.contains("@swift_allocError(") },
+              "native typed kernel and its continuations do not box errors")
+        check(!matches(#"(?m)^sil [^\n]*@native_typed_kernel[^\n]*@error NativeFailure"#, in: sil).isEmpty,
+              "native async kernel SIL retains NativeFailure")
+        let loopIR = try String(contentsOf: directory.appendingPathComponent("typed-loop.ll"), encoding: .utf8)
+        let loopSIL = try String(contentsOf: directory.appendingPathComponent("typed-loop.sil"), encoding: .utf8)
+        let states = matches(#"(?m)^define [^\n]*@native_typed_repeat[^\n]*\{\n([\s\S]*?)^\}"#, in: loopIR).map { $0[1] }
+        check(!states.isEmpty && states.contains { $0.contains("mul i64") } && states.contains { $0.contains("5yield") }
+            && states.allSatisfy { !$0.contains("@swift_allocError(") },
+            "actual async repetition preserves suspended work and concrete error transport")
+        check(!matches(#"(?m)^sil [^\n]*@native_typed_repeat[^\n]*@error LoopFailure"#, in: loopSIL).isEmpty,
+              "actual async helper SIL preserves LoopFailure")
+        if failed {
+            throw InspectionError.changedCodeGeneration
+        }
+        print("Production async code-generation checks passed; indirect continuations/witnesses are not excluded.")
     }
 }

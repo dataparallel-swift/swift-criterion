@@ -4,7 +4,8 @@ This guide is for contributors building and checking swift-criterion. Swift
 6.3 or newer is required for the package. Release builds and tests on Linux are
 authoritative; native macOS development supports macOS 14 or newer with a
 suitable Swift toolchain. Criterion's synchronous measurement/analysis API is
-implemented; the CriterionCLI executable interface is subsequent work.
+implemented, including native async execution; the CriterionCLI executable
+interface is subsequent work.
 
 ## Linux build and test
 
@@ -16,6 +17,8 @@ scripts/test-linux.sh
 The package test builds and runs a standalone consumer of both library products
 in release mode, using a temporary independent scratch directory. This verifies
 product resolution, imports, linking, smoke execution and calibrated collection.
+It also exercises mixed async execution, caller isolation with non-Sendable input
+and typed error payloads through the public products.
 Other release tests check statistical fixtures, deterministic scheduling,
 validation, fixture/output lifetimes and failure/cancellation. They use known
 data and counts instead of speed thresholds. The consumer test invokes `swift` on PATH
@@ -80,6 +83,9 @@ The core check builds the actual package, then compiles a client of the public
 API across that module boundary. It verifies deferred registration, concrete and
 closure paths, throwing work, array/class output ownership, grouped construction
 and clock placement. Artifacts go to `.build/core-codegen/` by default.
+It emits native async client artifacts as well, tracing descriptors/witnesses and
+checking suspension, typed errors, output ownership and absence of harness-created
+tasks. Same-module probes inspect the actual sync/async typed repetition helpers.
 
 ## API documentation
 

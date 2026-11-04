@@ -24,13 +24,22 @@ public protocol BenchmarkOperation {
     func run(_ input: Input) throws(Failure) -> Output
 }
 
-/// A synchronous case with deferred immutable-input setup. Declaring, listing
+/// A synchronous or async case with deferred immutable-input setup. Declaring, listing
 /// and filtering cases does not run setup. Each execution calls setup once and
 /// reuses that input for warmup, calibration and all samples. Reference semantics
 /// remain the caller's responsibility; this API does not reset mutable state.
 public struct Benchmark {
     public let name: String
-    @usableFromInline let prepare: () throws -> PreparedBenchmark
+    @usableFromInline let body: BenchmarkBody
+
+    /// Identifies the operation's measured boundary, independent of which
+    /// runner executes the suite.
+    public var execution: BenchmarkExecution {
+        switch body {
+        case .synchronous: .synchronous
+        case .asynchronous: .asynchronous
+        }
+    }
 
     /// Stores a typed operation closure. Registration may retain an indirect
     /// operation call per repetition. Observation and output release are timed;
@@ -42,7 +51,7 @@ public struct Benchmark {
                                        operation: @escaping (Input) throws(Failure) -> some Any)
     {
         self.name = name
-        prepare = {
+        body = .synchronous {
             let input = try setup()
             return PreparedBenchmark(
                 warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
@@ -59,7 +68,7 @@ public struct Benchmark {
                                                operation: Operation)
     {
         self.name = name
-        prepare = {
+        body = .synchronous {
             let input = try setup()
             return PreparedBenchmark(
                 warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
@@ -67,6 +76,12 @@ public struct Benchmark {
             )
         }
     }
+}
+
+@usableFromInline
+enum BenchmarkBody {
+    case synchronous(() throws -> PreparedBenchmark)
+    case asynchronous(prepare: nonisolated(nonsending) () async throws -> PreparedAsyncBenchmark)
 }
 
 @usableFromInline
@@ -92,7 +107,7 @@ public struct BenchmarkGroup {
     }
 }
 
-/// Synchronous library execution, independent of arguments, files or exit status.
+/// Library execution, independent of arguments, files or exit status.
 /// Cases execute sequentially and any setup/operation throw aborts the suite.
 /// Cancellation is checked between batches, not on every operation.
 public enum BenchmarkRunner {
@@ -148,12 +163,13 @@ public enum BenchmarkRunner {
     /// Validates nonempty, unique names before selection. The predicate sees
     /// names without constructing fixtures. Results preserve declaration order;
     /// a thrown error returns no partial suite results.
+    /// Selecting an async case throws `requiresAsyncRunner` before any setup.
     public static func run(_ benchmarks: [Benchmark], configuration: BenchmarkConfiguration = .standard,
                            matching: (String) -> Bool = { _ in true }) throws -> [BenchmarkResult]
     {
-        try selected(benchmarks, matching: matching).map { benchmark in
-            let prepared = try MeasurementEngine.perform(benchmark.name, .setup, benchmark.prepare)
-            return try collect(name: benchmark.name, configuration: configuration,
+        try synchronousCases(benchmarks, matching: matching).map { name, prepare in
+            let prepared = try MeasurementEngine.perform(name, .setup, prepare)
+            return try collect(name: name, configuration: configuration,
                                warmup: prepared.warmup, batch: prepared.batch)
         }
     }
@@ -163,41 +179,55 @@ public enum BenchmarkRunner {
     public static func run(_ group: BenchmarkGroup, configuration: BenchmarkConfiguration = .standard,
                            matching: (String) -> Bool = { _ in true }) throws -> [BenchmarkResult]
     {
-        guard !group.name.isEmpty, group.benchmarks.allSatisfy({ !$0.name.isEmpty }) else {
-            throw BenchmarkError.invalidBenchmarkNames
-        }
-        return try run(group.benchmarks.map { benchmark in
-            Benchmark(name: "\(group.name)/\(benchmark.name)", prepare: benchmark.prepare)
-        }, configuration: configuration, matching: matching)
+        try run(qualified(group), configuration: configuration, matching: matching)
     }
 
     /// Executes a fixed positive number of operations with setup and observation,
     /// without timing/calibration/statistics. Useful in consumer test suites;
     /// numerical assertions remain the caller's responsibility.
+    /// Selected async cases are rejected before setup; use ``smokeAsync(_:iterations:isolation:matching:)``.
     public static func smoke(_ benchmarks: [Benchmark], iterations: Int = 1,
                              matching: (String) -> Bool = { _ in true }) throws
     {
         guard (1 ... maximumExactIterations).contains(iterations) else {
             throw BenchmarkError.invalidConfiguration("smoke iterations must be in 1...2^53")
         }
-        for benchmark in try selected(benchmarks, matching: matching) {
-            let prepared = try MeasurementEngine.perform(benchmark.name, .setup, benchmark.prepare)
-            try MeasurementEngine.perform(benchmark.name, .smoke) { try prepared.warmup(iterations) }
+        for (name, prepare) in try synchronousCases(benchmarks, matching: matching) {
+            let prepared = try MeasurementEngine.perform(name, .setup, prepare)
+            try MeasurementEngine.perform(name, .smoke) { try prepared.warmup(iterations) }
         }
     }
 
-    private static func selected(_ benchmarks: [Benchmark], matching: (String) -> Bool) throws -> [Benchmark] {
+    static func selected(_ benchmarks: [Benchmark], matching: (String) -> Bool) throws -> [Benchmark] {
         let names = benchmarks.map(\.name)
         guard names.allSatisfy({ !$0.isEmpty }), Set(names).count == names.count else {
             throw BenchmarkError.invalidBenchmarkNames
         }
         return benchmarks.filter { matching($0.name) }
     }
+
+    static func synchronousCases(_ benchmarks: [Benchmark], matching: (String) -> Bool)
+        throws -> [(String, () throws -> PreparedBenchmark)]
+    {
+        try selected(benchmarks, matching: matching).map { benchmark in
+            guard case let .synchronous(prepare) = benchmark.body else {
+                throw BenchmarkError.requiresAsyncRunner(benchmark.name)
+            }
+            return (benchmark.name, prepare)
+        }
+    }
+
+    static func qualified(_ group: BenchmarkGroup) throws -> [Benchmark] {
+        guard !group.name.isEmpty, group.benchmarks.allSatisfy({ !$0.name.isEmpty }) else {
+            throw BenchmarkError.invalidBenchmarkNames
+        }
+        return group.benchmarks.map { Benchmark(name: "\(group.name)/\($0.name)", body: $0.body) }
+    }
 }
 
 private extension Benchmark {
-    init(name: String, prepare: @escaping () throws -> PreparedBenchmark) {
+    init(name: String, body: BenchmarkBody) {
         self.name = name
-        self.prepare = prepare
+        self.body = body
     }
 }

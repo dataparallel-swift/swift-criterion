@@ -1,4 +1,4 @@
-# Synchronous measurement internals
+# Measurement internals
 
 This explanation is for contributors changing collection or analysis. Public
 API comments own exact contracts, and the [getting-started guide](../Sources/Criterion/Criterion.docc/GettingStarted.md)
@@ -6,9 +6,10 @@ shows caller usage. [EXTRACTION.md](EXTRACTION.md) records source provenance.
 
 ## Execution boundaries
 
-`Benchmark` stores a deferred preparation factory. After selection, that factory
-constructs one input and two typed callbacks: untimed repetition for warmup/smoke,
-and timed repetition for calibration/sampling. Only the callbacks are erased;
+`Benchmark` stores a sync or native async deferred preparation factory. After
+selection, that factory constructs one input and two typed callbacks: untimed
+repetition for warmup/smoke, and timed repetition for calibration/sampling. Only
+the callbacks are erased;
 input and output values keep their concrete types. `MeasurementEngine` dispatches
 once per batch and is independent of kernel types and the monotonic clock.
 Tests can therefore provide known batch durations without timing assertions.
@@ -23,7 +24,7 @@ address the small-kernel specialization need while preserving harness repetition
 and observation responsibilities.
 
 Closure and concrete-operation variants are both available for direct measurement
-and registered definitions. The production codegen probes show a remaining indirect
+and registered definitions. The synchronous production probes show a remaining indirect
 operation call in both closure paths. The concrete scalar paths inline arithmetic
 and C controls into repetition; larger array/class operations can remain statically
 resolved calls. These are supported-toolchain findings, not an optimizer contract.
@@ -46,6 +47,40 @@ operation failures to share the suite's contextual reporting boundary. The
 concrete kernel and repetition signatures keep typed error transport independently
 of this host policy. This preserves a prerequisite for device kernels; it does
 not make the CPU timer, pointer barriers or suite runner a GPU implementation.
+
+## Native async boundaries
+
+Async callbacks use `nonisolated(nonsending)` function types and collectors carry
+an explicit isolated actor parameter defaulting to `#isolation`. This retains
+caller isolation across awaits without forcing Sendable fixtures, outputs or
+operation state. The concrete async operation protocol uses the same caller-
+inheriting method isolation and associated Failure model. Setup may suspend but
+remains outside timing. Direct async entry points keep setup/operation nonescaping.
+
+`AsyncOperationLoop` owns native awaited repetition, independently of the sync
+loop. It loads an owned opaque input during a synchronous pointer borrow, then
+awaits the operation and observes/releases its output on return. No unsafe pointer
+borrow crosses suspension. Clock reads surround the complete batch, so waiting,
+executor changes chosen by user code, coroutine-frame management and ownership
+costs contribute to elapsed time. Task-frame allocation is not creation of a Task.
+Consumers define completion by awaiting underlying work within their operation;
+returning a future/ticket alone measures its production.
+
+The async collector shares `CalibrationState`, count validation, multiplier
+scheduling and the statistics/result finalizer with the sync collector. Their
+remaining orchestration differs only where callbacks must be awaited. Deterministic
+fake durations test equal traces, schedules and analyses across both collectors.
+`BenchmarkResult.execution` distinguishes sync work from awaited async work even
+when both are run by `runAsync`. Ordinary mixed groups keep declaration order;
+they do not create matched rounds or parallel case execution.
+
+Runtime checks exercise main-actor, custom-actor and explicit actor-parameter
+execution with non-Sendable values, same-task identity, suspension, destruction,
+typed/untyped failures and cancellation. These do not promise freedom from user-
+requested executor hops or tasks. The production codegen reference graph follows
+async descriptors and witness tables as well as function bodies. Some typed
+concrete operations retain witness dispatch, so it establishes preservation and
+ownership rather than general direct-call or sync/async cost equivalence.
 
 ## Calibration and schedule
 
@@ -91,6 +126,6 @@ diagnostics report how many draws succeeded and the interval stays unavailable.
 
 `BatchObservation` and configuration have validated Codable representations for
 low-level interchange. `BenchmarkResult` is currently an in-memory execution
-record, not a versioned result document. Async records, provenance envelopes,
+record, not a versioned result document. Versioned provenance envelopes,
 comparison eligibility and persistence are subsequent work; equal array positions
 or seeds do not establish paired observations.

@@ -37,6 +37,12 @@ public enum CalibrationTermination: String, Sendable, Equatable {
     case targetReached, iterationLimit, batchLimit
 }
 
+/// Synchronous elapsed work, or completion of a native async operation including
+/// its suspension/resumption costs. Neither mode implies a particular executor.
+public enum BenchmarkExecution: String, Sendable, Codable, Equatable {
+    case synchronous, asynchronous
+}
+
 /// Ordered calibration evidence, excluded from the statistical sample set.
 public struct CalibrationRecord: Sendable, Equatable {
     public let targetNanoseconds: UInt64
@@ -51,6 +57,7 @@ public struct CalibrationRecord: Sendable, Equatable {
 /// comparison provenance are supplied by the later result-document layer.
 public struct BenchmarkResult: Sendable, Equatable {
     public let name: String
+    public let execution: BenchmarkExecution
     public let configuration: BenchmarkConfiguration
     public let calibration: CalibrationRecord
     public let batchMultipliers: [Int]
@@ -109,51 +116,42 @@ enum MeasurementEngine {
         var samples: [BatchObservation] = []
         samples.reserveCapacity(configuration.samples)
         for multiplier in multipliers {
-            let (iterations, overflow) = calibration.baseIterations.multipliedReportingOverflow(by: multiplier)
-            guard !overflow, iterations > 0, iterations <= configuration.maximumIterationsPerBatch else {
-                throw BenchmarkError.invalidConfiguration("batch iteration count overflow")
-            }
+            let iterations = try iterationCount(base: calibration.baseIterations, multiplier: multiplier, configuration: configuration)
             let sample = try perform(name, .measurement) { try batch(iterations) }
             samples.append(sample)
         }
-        let statistics = try perform(name, .analysis) {
-            try BenchmarkStatistics.analyze(samples, configuration: configuration.statistics)
-        }
-        return BenchmarkResult(name: name, configuration: configuration, calibration: calibration,
-                               batchMultipliers: multipliers, samples: samples, statistics: statistics)
+        return try finish(name: name, execution: .synchronous, configuration: configuration,
+                          calibration: calibration, multipliers: multipliers, samples: samples)
     }
 
     static func calibrate(configuration: BenchmarkConfiguration,
                           batch: (Int) throws -> BatchObservation) throws -> CalibrationRecord
     {
-        let maximumMultiplier = configuration.batchMultipliers.max()!
-        let target = max(1, configuration.targetSampleNanoseconds / UInt64(maximumMultiplier))
-        let limit = configuration.maximumIterationsPerBatch / maximumMultiplier
-        var iterations = 1
-        var observations: [BatchObservation] = []
-        for attempt in 0 ..< configuration.maximumCalibrationBatches {
+        var state = CalibrationState(configuration)
+        while true {
             try Task.checkCancellation()
-            let sample = try batch(iterations)
-            observations.append(sample)
-            let termination: CalibrationTermination? = if sample.elapsedNanoseconds >= target {
-                .targetReached
-            } else if iterations == limit {
-                .iterationLimit
-            } else if attempt == configuration.maximumCalibrationBatches - 1 {
-                .batchLimit
-            } else {
-                nil
+            if let record = try state.record(batch(state.iterations)) {
+                return record
             }
-            if let termination {
-                return CalibrationRecord(targetNanoseconds: target, observations: observations,
-                                         baseIterations: iterations, termination: termination)
-            }
-            // Bounded growth handles zero/very short elapsed times, without
-            // converting an arbitrary UInt64 ratio to Int or overflowing.
-            let scale = Int(min(16, max(2, target / max(sample.elapsedNanoseconds, 1))))
-            iterations = iterations > limit / scale ? limit : iterations * scale
         }
-        throw BenchmarkError.invalidConfiguration("empty calibration budget")
+    }
+
+    static func iterationCount(base: Int, multiplier: Int, configuration: BenchmarkConfiguration) throws -> Int {
+        let (iterations, overflow) = base.multipliedReportingOverflow(by: multiplier)
+        guard !overflow, iterations > 0, iterations <= configuration.maximumIterationsPerBatch else {
+            throw BenchmarkError.invalidConfiguration("batch iteration count overflow")
+        }
+        return iterations
+    }
+
+    static func finish(name: String, execution: BenchmarkExecution, configuration: BenchmarkConfiguration,
+                       calibration: CalibrationRecord, multipliers: [Int], samples: [BatchObservation]) throws -> BenchmarkResult
+    {
+        let statistics = try perform(name, .analysis) {
+            try BenchmarkStatistics.analyze(samples, configuration: configuration.statistics)
+        }
+        return BenchmarkResult(name: name, execution: execution, configuration: configuration, calibration: calibration,
+                               batchMultipliers: multipliers, samples: samples, statistics: statistics)
     }
 
     static func schedule(_ configuration: BenchmarkConfiguration) -> [Int] {
@@ -177,5 +175,48 @@ enum MeasurementEngine {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: phase, underlying: error)
         }
+    }
+}
+
+/// The only calibration policy, shared by sync/async collectors. Awaiting a batch
+/// is execution-specific; deciding its next count and termination is pure state.
+struct CalibrationState {
+    let configuration: BenchmarkConfiguration
+    let target: UInt64
+    let limit: Int
+    private(set) var iterations = 1
+    private var observations: [BatchObservation] = []
+
+    init(_ configuration: BenchmarkConfiguration) {
+        self.configuration = configuration
+        let maximumMultiplier = configuration.batchMultipliers.max()!
+        target = max(1, configuration.targetSampleNanoseconds / UInt64(maximumMultiplier))
+        limit = configuration.maximumIterationsPerBatch / maximumMultiplier
+    }
+
+    /// A returned record is terminal; both collectors stop immediately. This
+    /// keeps the batch budget invariant independent of synchronous/async calls.
+    mutating func record(_ sample: BatchObservation) throws -> CalibrationRecord? {
+        guard sample.iterations == iterations else {
+            throw BenchmarkError.invalidObservation("calibration count does not match the requested batch")
+        }
+        observations.append(sample)
+        let termination: CalibrationTermination? = if sample.elapsedNanoseconds >= target {
+            .targetReached
+        } else if iterations == limit {
+            .iterationLimit
+        } else if observations.count == configuration.maximumCalibrationBatches {
+            .batchLimit
+        } else {
+            nil
+        }
+        if let termination {
+            return CalibrationRecord(targetNanoseconds: target, observations: observations,
+                                     baseIterations: iterations, termination: termination)
+        }
+        // Bound before conversion/product, including zero elapsed batches.
+        let scale = Int(min(16, max(2, target / max(sample.elapsedNanoseconds, 1))))
+        iterations = iterations > limit / scale ? limit : iterations * scale
+        return nil
     }
 }

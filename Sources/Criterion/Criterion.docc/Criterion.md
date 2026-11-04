@@ -4,12 +4,12 @@ Measure repeated operations and analyze calibrated batch timings.
 
 ## Overview
 
-Criterion provides a synchronous library runner, deferred benchmark definitions,
+Criterion provides synchronous and native async library runners, deferred benchmark definitions,
 calibration, deterministic sampling and statistical analysis. Your executable
 chooses when to run it and what to do with the returned evidence.
 
 Start with <doc:GettingStarted>. The current implementation collects calibrated
-batches; async execution, comparison records and the executable interface are
+batches; comparison records and the executable interface are
 subsequent additions.
 
 ## Topics
@@ -17,8 +17,11 @@ subsequent additions.
 ### Define and run work
 
 - <doc:GettingStarted>
+- <doc:AsyncBenchmarks>
 - ``Benchmark``
 - ``BenchmarkOperation``
+- ``AsyncBenchmarkOperation``
+- ``BenchmarkExecution``
 - ``BenchmarkGroup``
 - ``BenchmarkRunner``
 - ``BenchmarkConfiguration``

@@ -14,7 +14,7 @@
 
 import Foundation
 
-/// Invalid configuration or raw evidence. Execution errors carry phase context
+/// Invalid configuration, selection or raw evidence. Execution errors carry phase context
 /// separately in ``BenchmarkExecutionError``.
 public enum BenchmarkError: Error, Equatable, Sendable {
     case invalidConfiguration(String)
@@ -22,6 +22,7 @@ public enum BenchmarkError: Error, Equatable, Sendable {
     case emptyObservations
     case invalidBenchmarkNames
     case clockWentBackwards
+    case requiresAsyncRunner(String)
 }
 
 /// Settings for a deterministic 95% percentile pairs-bootstrap slope interval.

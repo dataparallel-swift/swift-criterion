@@ -1,0 +1,102 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import CCriterionSupport
+import Dispatch
+
+@usableFromInline
+enum AsyncOperationLoop {
+    @inlinable
+    static func repeatOperations<Input, Failure: Error>(
+        _ input: Input, iterations: Int, isolation _: isolated (any Actor)? = #isolation,
+        operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
+    ) async throws(Failure) {
+        for _ in 0 ..< iterations {
+            // The identical-address C contract preserves binding/alignment.
+            // Load an owned value while the synchronous borrow is active;
+            // neither this pointer nor a borrow of output crosses suspension.
+            let opaque = withUnsafePointer(to: input) {
+                criterion_opaque_input($0).assumingMemoryBound(to: Input.self).pointee
+            }
+            let output = try await operation(opaque)
+            withUnsafePointer(to: output) { criterion_observe($0) }
+        }
+    }
+
+    @inlinable
+    static func timed<Input, Failure: Error>(
+        _ input: Input, iterations: Int, isolation: isolated (any Actor)? = #isolation,
+        operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
+    ) async throws -> BatchObservation {
+        let start = DispatchTime.now().uptimeNanoseconds
+        try await repeatOperations(input, iterations: iterations, isolation: isolation, operation: operation)
+        let end = DispatchTime.now().uptimeNanoseconds
+        guard end >= start else { throw BenchmarkError.clockWentBackwards }
+        return try BatchObservation(iterations: iterations, elapsedNanoseconds: end - start)
+    }
+}
+
+extension MeasurementEngine {
+    static func collectAsync(
+        name: String, configuration: BenchmarkConfiguration,
+        isolation: isolated (any Actor)? = #isolation,
+        warmup: nonisolated(nonsending) (Int) async throws -> Void,
+        batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
+    ) async throws -> BenchmarkResult {
+        if configuration.warmupIterations > 0 {
+            try await performAsync(name, .warmup, isolation: isolation) { try await warmup(configuration.warmupIterations) }
+        }
+        let calibration = try await performAsync(name, .calibration, isolation: isolation) {
+            try await calibrateAsync(configuration: configuration, isolation: isolation, batch: batch)
+        }
+        let multipliers = schedule(configuration)
+        var samples: [BatchObservation] = []
+        samples.reserveCapacity(configuration.samples)
+        for multiplier in multipliers {
+            let iterations = try iterationCount(base: calibration.baseIterations, multiplier: multiplier, configuration: configuration)
+            let sample = try await performAsync(name, .measurement, isolation: isolation) { try await batch(iterations) }
+            samples.append(sample)
+        }
+        return try finish(name: name, execution: .asynchronous, configuration: configuration,
+                          calibration: calibration, multipliers: multipliers, samples: samples)
+    }
+
+    static func calibrateAsync(
+        configuration: BenchmarkConfiguration, isolation _: isolated (any Actor)? = #isolation,
+        batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
+    ) async throws -> CalibrationRecord {
+        var state = CalibrationState(configuration)
+        while true {
+            try Task.checkCancellation()
+            let sample = try await batch(state.iterations)
+            if let record = try state.record(sample) {
+                return record
+            }
+        }
+    }
+
+    static func performAsync<T>(
+        _ name: String, _ phase: BenchmarkPhase, isolation _: isolated (any Actor)? = #isolation,
+        _ body: nonisolated(nonsending) () async throws -> T
+    ) async throws -> T {
+        do {
+            try Task.checkCancellation()
+            let result = try await body()
+            try Task.checkCancellation()
+            return result
+        } catch {
+            throw BenchmarkExecutionError(benchmark: name, phase: phase, underlying: error)
+        }
+    }
+}

@@ -43,4 +43,36 @@ do {
     precondition(error.underlying as? ConsumerFailure == .rejected(-7))
 }
 
+final class ConsumerState { var calls = 0 }
+struct AsyncTypedOperation: AsyncBenchmarkOperation {
+    nonisolated(nonsending) func run(_ input: Int) async throws(ConsumerFailure) -> Int {
+        await Task.yield()
+        if input < 0 {
+            throw .rejected(input)
+        }
+        return input + 1
+    }
+}
+
+let state = ConsumerState()
+let asynchronous = Benchmark("asynchronous", setup: { state }) { value in
+    MainActor.assertIsolated()
+    await Task.yield()
+    MainActor.assertIsolated()
+    value.calls += 1
+    return value.calls
+}
+
+let mixed = try await BenchmarkRunner.runAsync([benchmark, asynchronous], configuration: configuration)
+precondition(mixed.map(\.execution) == [.synchronous, .asynchronous] && state.calls > 0)
+let directAsync = try await BenchmarkRunner.measureAsync("typed-async", configuration: configuration,
+                                                         setup: { 1 }, operation: AsyncTypedOperation())
+precondition(directAsync.execution == .asynchronous)
+do {
+    try await BenchmarkRunner.smokeAsync([Benchmark("typed-async-failure", setup: { -7 }, operation: AsyncTypedOperation())])
+    preconditionFailure("typed async operation should fail")
+} catch let error as BenchmarkExecutionError {
+    precondition(error.underlying as? ConsumerFailure == .rejected(-7))
+}
+
 print("Criterion and CriterionCLI imported successfully")

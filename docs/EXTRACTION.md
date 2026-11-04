@@ -43,3 +43,10 @@ sequence; identical seeds do not reproduce the old engine's schedules or draws.
   for their own implementation steps.
 - Typed operation failures remain generic through repetition. Only failed host
   batches widen to `any Error`; setup and suite reporting retain untyped errors.
+
+Native async execution is newly written. Its calibration state, multiplier/count
+policy and analysis finalizer are shared with the extracted sync engine; the
+kernel loop and callback awaiting are separate. `AsyncBenchmarkOperation` retains
+the associated Failure model with explicit caller-inheriting isolation. Mixed
+definitions and result execution kind extend the initial core rather than import
+the source engine's application-specific phases or comparison conventions.

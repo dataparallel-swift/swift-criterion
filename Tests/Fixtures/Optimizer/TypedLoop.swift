@@ -26,3 +26,15 @@ public func coreTypedRepeat(_ input: UInt64, _ iterations: Int) throws(LoopFailu
         return mixed ^ (mixed >> 17)
     }
 }
+
+@_silgen_name("native_typed_repeat")
+public nonisolated(nonsending) func nativeTypedRepeat(_ input: UInt64, _ iterations: Int) async throws(LoopFailure) {
+    try await AsyncOperationLoop.repeatOperations(input, iterations: iterations) { (value: UInt64) async throws(LoopFailure) -> UInt64 in
+        await Task.yield()
+        if value & (1 << 63) != 0 {
+            throw .rejected(value)
+        }
+        let mixed = value &* 0x9E37_79B9_7F4A_7C15
+        return mixed ^ (mixed >> 17)
+    }
+}
