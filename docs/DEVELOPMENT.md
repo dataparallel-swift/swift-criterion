@@ -98,12 +98,28 @@ tasks. Same-module probes inspect the actual sync/async typed repetition helpers
 scripts/build-docs.sh
 ```
 
-This builds Criterion, extracts public symbol graphs and converts its DocC
-catalog with warnings treated as errors. It uses Linux by default on macOS;
-`scripts/build-docs.sh --native` selects the host toolchain instead, which must
-satisfy the package's Swift 6.3 floor. Default artifacts are separate per OS
-under `.build/docs/`, and an optional path selects another
-directory. A suitable toolchain must include `docc` and `swift symbolgraph-extract`.
+This builds both Criterion and CriterionCLI, extracts public symbol graphs and
+converts their DocC catalogs with warnings treated as errors. Archives include the
+LMDB navigator index used by Xcode as well as static HTML for browser viewing.
+Open a `.doccarchive` in Xcode's documentation viewer, or serve it locally:
+
+```sh
+scripts/build-docs.sh --serve
+scripts/build-docs.sh --serve --module CriterionCLI
+```
+
+The script prints a localhost URL and runs until Ctrl-C. Python 3 is required for
+serving. `DOCC_PORT=8080 scripts/build-docs.sh --serve` chooses a fixed port;
+by default an available port is selected automatically. This serves the built
+archive, without live rebuilding. Rerun the command after documentation changes.
+
+On macOS, builds use Linux by default and the preview server runs on the host,
+without container port forwarding. `scripts/build-docs.sh --native` selects the
+host toolchain instead, which must satisfy the package's Swift 6.3 floor. Default
+artifacts are separate per build OS under `.build/docs/`, and an optional path
+selects another directory. Container builds require that directory to be within
+the repository. A suitable toolchain must include `docc` and
+`swift symbolgraph-extract`.
 
 ## Formatting and preflight
 
