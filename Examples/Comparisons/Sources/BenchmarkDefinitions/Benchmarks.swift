@@ -43,17 +43,10 @@ public struct AwaitedSum: AsyncBenchmarkOperation {
 /// Shared by the timing executable and consumer correctness tests. A future
 /// memory executable can import this module without linking CriterionCLI.
 public func makeBenchmarks() throws -> BenchmarkSuite {
-    let synchronous = try BenchmarkContract(workloadID: "sum-int-1024/v1", operation: "sum one array of 1024 integers",
-                                            execution: .synchronous, mutationScope: .immutable)
-    let asynchronous = try BenchmarkContract(workloadID: "sum-int-1024/v1", operation: "await yield and sum one array of 1024 integers",
-                                             execution: .asynchronous, mutationScope: .immutable)
-    let reductions = try BenchmarkCase.group("sum", cases: [
-        .init(Benchmark("reduce", setup: { Array(0 ..< 1024) }, operation: ReduceSum()), contract: synchronous),
-        .init(Benchmark("loop", setup: { Array(0 ..< 1024) }, operation: LoopSum()), contract: synchronous),
-        .init(unsupported: "gpu", contract: synchronous, reason: "example has no GPU backend"),
-    ])
-    let awaited = try BenchmarkCase(Benchmark("async/sum", setup: { Array(0 ..< 1024) }, operation: AwaitedSum()), contract: asynchronous)
-    return try .init(cases: reductions + [awaited], comparisons: [
-        .init("sum algorithms", baseline: "sum/reduce", contenders: ["sum/loop"]),
+    let reduce = Benchmark("reduce", setup: { Array(0 ..< 1024) }, operation: ReduceSum())
+    let loop = Benchmark("loop", setup: { Array(0 ..< 1024) }, operation: LoopSum())
+    let awaited = Benchmark("async/sum", setup: { Array(0 ..< 1024) }, operation: AwaitedSum())
+    return try .init(benchmarks: [.unsupported("sum/gpu", reason: "example has no GPU backend"), awaited], comparisons: [
+        .init("sum", baseline: reduce, contenders: [loop], description: "Sum one array of 1024 integers"),
     ])
 }

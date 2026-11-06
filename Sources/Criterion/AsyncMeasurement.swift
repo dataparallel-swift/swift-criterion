@@ -14,6 +14,7 @@
 
 import CCriterionSupport
 import Dispatch
+import Foundation
 
 @usableFromInline
 enum AsyncOperationLoop {
@@ -49,7 +50,7 @@ enum AsyncOperationLoop {
 
 extension MeasurementEngine {
     static func collectAsync(
-        name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(),
+        name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(), id: UUID = UUID(), description: String? = nil,
         isolation: isolated (any Actor)? = #isolation,
         warmup: nonisolated(nonsending) (Int) async throws -> Void,
         batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
@@ -68,7 +69,7 @@ extension MeasurementEngine {
             let sample = try await performAsync(name, .measurement, isolation: isolation) { try await batch(iterations) }
             samples.append(sample)
         }
-        return try finish(name: name, identity: identity, execution: .asynchronous, configuration: configuration,
+        return try finish(name: name, identity: identity, id: id, description: description, execution: .asynchronous, configuration: configuration,
                           calibration: calibration, multipliers: multipliers, samples: samples)
     }
 

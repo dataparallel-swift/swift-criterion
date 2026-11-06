@@ -81,12 +81,8 @@ let provenance = try BenchmarkProvenance(
     toolchain: .unavailable(reason: "consumer fixture"), buildConfiguration: .known("release"),
     sources: [.init(identifier: "criterion", revision: .unavailable(reason: "local dependency"), dirty: nil)], commandLine: []
 )
-let records = try mixed.map { result in
-    try BenchmarkCaseRecord(result: result, contract: .init(workloadID: result.name, operation: "one operation",
-                                                            execution: result.execution, mutationScope: .immutable))
-}
-
-let document = try BenchmarkDocument.sequential(provenance: provenance, cases: records)
+let records = try mixed.map { try BenchmarkRecord(result: $0) }
+let document = try BenchmarkDocument.sequential(provenance: provenance, benchmarks: records)
 let restored = try JSONDecoder().decode(BenchmarkDocument.self, from: document.json())
 precondition(restored == document && restored.comparisons.isEmpty)
 print("Criterion and CriterionCLI imported successfully")

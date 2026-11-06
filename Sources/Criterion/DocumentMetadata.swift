@@ -14,7 +14,7 @@
 
 import Foundation
 
-/// The only measurement/statistical protocol accepted by schema version 1.
+/// The only measurement/statistical protocol accepted by schema version 2.
 /// Identifiers are persisted rather than inferred from field names.
 public struct BenchmarkMethod: Codable, Sendable, Equatable {
     public let collection = "calibratedBatch"
@@ -28,6 +28,7 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
     public let schedule = "balancedShuffledBlocks-v1"
     public let calibration = "boundedGeometric-v1"
     public let fixturePolicy = "setupOnce-inputReused-referenceSemanticsCallerOwned"
+    public let teardownPolicy = "onceAfterSuccessfulSetup-excluded-evenOnFailure"
     public let warmupPolicy = "fixedCount-excluded"
     public let outputPolicy = "observeAndReleaseEveryOperation-included"
     public init() {}
@@ -54,7 +55,7 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
          ("absoluteEstimator", absoluteEstimator), ("slopeInterval", slopeInterval),
          ("comparisonEstimator", comparisonEstimator), ("comparisonInterval", comparisonInterval),
          ("randomGenerator", randomGenerator), ("schedule", schedule), ("calibration", calibration),
-         ("fixturePolicy", fixturePolicy), ("warmupPolicy", warmupPolicy), ("outputPolicy", outputPolicy)]
+         ("fixturePolicy", fixturePolicy), ("teardownPolicy", teardownPolicy), ("warmupPolicy", warmupPolicy), ("outputPolicy", outputPolicy)]
     }
 }
 
@@ -174,31 +175,5 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         try self.init(identity: p.identity, operatingSystem: p.operatingSystem, architecture: p.architecture,
                       logicalProcessorCount: p.logicalProcessorCount, toolchain: p.toolchain, buildConfiguration: p.buildConfiguration,
                       sources: p.sources, commandLine: p.commandLine, environment: p.environment)
-    }
-}
-
-public enum BenchmarkMutationScope: String, Codable, Sendable { case unspecified, immutable, operationLocal, sharedReferenceState }
-
-/// Consumer assertion of the declared unit and input semantics. Matching labels
-/// do not prove equivalent kernels; consumer tests own that validation.
-public struct BenchmarkContract: Codable, Sendable, Equatable {
-    public let workloadID: String
-    public let operation: String
-    public let execution: BenchmarkExecution
-    public let mutationScope: BenchmarkMutationScope
-    public init(workloadID: String, operation: String, execution: BenchmarkExecution,
-                mutationScope: BenchmarkMutationScope = .unspecified) throws
-    {
-        try requireText(workloadID, "workload ID"); try requireText(operation, "operation unit")
-        self.workloadID = workloadID; self.operation = operation; self.execution = execution; self.mutationScope = mutationScope
-    }
-
-    private struct Payload: Decodable {
-        let workloadID: String; let operation: String; let execution: BenchmarkExecution; let mutationScope: BenchmarkMutationScope
-    }
-
-    public init(from decoder: any Decoder) throws {
-        let p = try Payload(from: decoder)
-        try self.init(workloadID: p.workloadID, operation: p.operation, execution: p.execution, mutationScope: p.mutationScope)
     }
 }

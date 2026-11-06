@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import Foundation
+
 /// A concrete operation supports specialization after heterogeneous benchmark
 /// registration. Its input and output remain statically typed; it performs one
 /// declared unit of work, without a harness repetition loop.
@@ -24,57 +26,80 @@ public protocol BenchmarkOperation {
     func run(_ input: Input) throws(Failure) -> Output
 }
 
-/// A synchronous or async case with deferred immutable-input setup. Declaring, listing
-/// and filtering cases does not run setup. Each execution calls setup once and
-/// reuses that input for warmup, calibration and all samples. Reference semantics
-/// remain the caller's responsibility; this API does not reset mutable state.
+/// One executable or unsupported definition. Setup is deferred until selected,
+/// runs once per placement, and supplies input reused through warmup/calibration/
+/// samples. Returning output lets the harness observe it without value erasure.
+/// Copies/repeated declarations request independent executions, not shared samples.
 public struct Benchmark {
     public let name: String
+    /// Optional description of one complete invocation, including any internal loop.
+    public let description: String?
+    public let unsupportedReason: String?
     @usableFromInline let body: BenchmarkBody
 
-    /// Identifies the operation's measured boundary, independent of which
-    /// runner executes the suite.
-    public var execution: BenchmarkExecution {
+    /// Nil for unsupported definitions; otherwise derived from the operation.
+    public var execution: BenchmarkExecution? {
         switch body {
         case .synchronous: .synchronous
         case .asynchronous: .asynchronous
+        case .unsupported: nil
         }
     }
 
-    /// Stores a typed operation closure. Registration may retain an indirect
-    /// operation call per repetition. Observation and output release are timed;
-    /// pure work based on unrelated immutable captures may still be optimized.
-    /// The closure's thrown type is preserved through repetition, then widened
-    /// at the host batch boundary if execution fails.
+    /// Setup/teardown are excluded from timing. After successful setup, teardown
+    /// runs exactly once on success, failure or cancellation, before the next
+    /// independent case. Comparison fixtures coexist until their rounds finish.
+    /// A teardown failure aborts the suite; simultaneous failures are retained in
+    /// BenchmarkCleanupError. Setup failure does not invoke teardown.
+    /// Failures stay typed through repetition and are wrapped after leaving the batch.
+    /// Reference-input mutation remains caller-owned; no per-operation reset occurs.
     @inlinable
-    public init<Input, Failure: Error>(_ name: String, setup: @escaping () throws -> Input,
+    public init<Input, Failure: Error>(_ name: String, description: String? = nil,
+                                       setup: @escaping () throws -> Input, teardown: @escaping (Input) throws -> Void = { _ in },
                                        operation: @escaping (Input) throws(Failure) -> some Any)
     {
-        self.name = name
+        self.name = name; self.description = description; unsupportedReason = nil
         body = .synchronous {
             let input = try setup()
             return PreparedBenchmark(
                 warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
-                batch: { try OperationLoop.timed(input, iterations: $0, operation: operation) }
+                batch: { try OperationLoop.timed(input, iterations: $0, operation: operation) },
+                teardown: { try teardown(input) }
             )
         }
     }
 
-    /// The concrete-operation route avoids requiring a user-written batch loop
-    /// for small kernels. Specialization is compiler-dependent and should be
-    /// checked for representative consumer workloads after toolchain changes.
+    /// Concrete-operation alternative supporting compiler-dependent specialization.
+    /// Uses the same lifecycle as the closure initializer; conformance is optional.
     @inlinable
-    public init<Operation: BenchmarkOperation>(_ name: String, setup: @escaping () throws -> Operation.Input,
+    public init<Operation: BenchmarkOperation>(_ name: String, description: String? = nil,
+                                               setup: @escaping () throws -> Operation.Input, teardown: @escaping (Operation.Input) throws -> Void = { _ in },
                                                operation: Operation)
     {
-        self.name = name
+        self.name = name; self.description = description; unsupportedReason = nil
         body = .synchronous {
             let input = try setup()
             return PreparedBenchmark(
                 warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
-                batch: { try OperationLoop.timed(input, iterations: $0, operation: operation.run) }
+                batch: { try OperationLoop.timed(input, iterations: $0, operation: operation.run) },
+                teardown: { try teardown(input) }
             )
         }
+    }
+
+    /// Convenience for an operation without prepared input. Observation and
+    /// output release remain measured; optional teardown remains unmeasured.
+    @inlinable
+    public init<Failure: Error>(_ name: String, description: String? = nil,
+                                teardown: @escaping () throws -> Void = {}, operation: @escaping () throws(Failure) -> some Any)
+    {
+        self.init(name, description: description, setup: { () }, teardown: { _ in try teardown() },
+                  operation: { (_: Void) throws(Failure) in try operation() })
+    }
+
+    /// An explicitly unavailable implementation, listed/reported without setup.
+    public static func unsupported(_ name: String, reason: String, description: String? = nil) -> Self {
+        Self(name: name, body: .unsupported(reason), description: description, unsupportedReason: reason)
     }
 }
 
@@ -82,17 +107,18 @@ public struct Benchmark {
 enum BenchmarkBody {
     case synchronous(() throws -> PreparedBenchmark)
     case asynchronous(prepare: nonisolated(nonsending) () async throws -> PreparedAsyncBenchmark)
+    case unsupported(String)
 }
 
 @usableFromInline
 struct PreparedBenchmark {
     @usableFromInline let warmup: (Int) throws -> Void
     @usableFromInline let batch: (Int) throws -> BatchObservation
-    @usableFromInline init(warmup: @escaping (Int) throws -> Void,
-                           batch: @escaping (Int) throws -> BatchObservation)
+    @usableFromInline let teardown: () throws -> Void
+    @usableFromInline init(warmup: @escaping (Int) throws -> Void, batch: @escaping (Int) throws -> BatchObservation,
+                           teardown: @escaping () throws -> Void = {})
     {
-        self.warmup = warmup
-        self.batch = batch
+        self.warmup = warmup; self.batch = batch; self.teardown = teardown
     }
 }
 
@@ -117,7 +143,7 @@ public enum BenchmarkRunner {
     @inlinable
     public static func measure<Input, Failure: Error>(
         _ name: String, configuration: BenchmarkConfiguration = .standard,
-        setup: () throws -> Input, operation: (Input) throws(Failure) -> some Any
+        setup: () throws -> Input, teardown: (Input) throws -> Void = { _ in }, operation: (Input) throws(Failure) -> some Any
     ) throws -> BenchmarkResult {
         guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
         let identity = BenchmarkRunIdentity()
@@ -128,9 +154,9 @@ public enum BenchmarkRunner {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error)
         }
-        return try collect(name: name, configuration: configuration, identity: identity,
-                           warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
-                           batch: { try OperationLoop.timed(input, iterations: $0, operation: operation) })
+        return try BenchmarkLifecycle.run(name, body: { try collect(name: name, configuration: configuration, identity: identity,
+                                                                    warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
+                                                                    batch: { try OperationLoop.timed(input, iterations: $0, operation: operation) }) }, teardown: { try teardown(input) })
     }
 
     /// Direct concrete-operation path with nonescaping setup. This supports
@@ -138,7 +164,7 @@ public enum BenchmarkRunner {
     @inlinable
     public static func measure<Operation: BenchmarkOperation>(
         _ name: String, configuration: BenchmarkConfiguration = .standard,
-        setup: () throws -> Operation.Input, operation: Operation
+        setup: () throws -> Operation.Input, teardown: (Operation.Input) throws -> Void = { _ in }, operation: Operation
     ) throws -> BenchmarkResult {
         guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
         let identity = BenchmarkRunIdentity()
@@ -149,9 +175,9 @@ public enum BenchmarkRunner {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error)
         }
-        return try collect(name: name, configuration: configuration, identity: identity,
-                           warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
-                           batch: { try OperationLoop.timed(input, iterations: $0, operation: operation.run) })
+        return try BenchmarkLifecycle.run(name, body: { try collect(name: name, configuration: configuration, identity: identity,
+                                                                    warmup: { try OperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
+                                                                    batch: { try OperationLoop.timed(input, iterations: $0, operation: operation.run) }) }, teardown: { try teardown(input) })
     }
 
     @usableFromInline
@@ -162,19 +188,18 @@ public enum BenchmarkRunner {
         try MeasurementEngine.collect(name: name, configuration: configuration, identity: identity, warmup: warmup, batch: batch)
     }
 
-    /// Validates nonempty, unique names before selection. The predicate sees
+    /// Validates nonblank names before selection; repeated names are permitted.
+    /// Array execution returns measured occurrences, skipping unsupported definitions.
+    /// Use a suite for unsupported records and comparison evidence. The predicate sees
     /// names without constructing fixtures. Results preserve declaration order;
     /// a thrown error returns no partial suite results.
     /// Selecting an async case throws `requiresAsyncRunner` before any setup.
     public static func run(_ benchmarks: [Benchmark], configuration: BenchmarkConfiguration = .standard,
                            matching: (String) -> Bool = { _ in true }) throws -> [BenchmarkResult]
     {
-        let identity = BenchmarkRunIdentity()
-        return try synchronousCases(benchmarks, matching: matching).map { name, prepare in
-            let prepared = try MeasurementEngine.perform(name, .setup, prepare)
-            return try collect(name: name, configuration: configuration, identity: identity,
-                               warmup: prepared.warmup, batch: prepared.batch)
-        }
+        let selected = try selected(benchmarks, matching: matching)
+        guard !selected.isEmpty else { return [] }
+        return try run(BenchmarkSuite(benchmarks: selected), configuration: configuration).benchmarks.compactMap(\.result)
     }
 
     /// Runs an organizational group sequentially, using qualified names for
@@ -192,45 +217,31 @@ public enum BenchmarkRunner {
     public static func smoke(_ benchmarks: [Benchmark], iterations: Int = 1,
                              matching: (String) -> Bool = { _ in true }) throws
     {
-        guard (1 ... maximumExactIterations).contains(iterations) else {
-            throw BenchmarkError.invalidConfiguration("smoke iterations must be in 1...2^53")
-        }
-        for (name, prepare) in try synchronousCases(benchmarks, matching: matching) {
-            let prepared = try MeasurementEngine.perform(name, .setup, prepare)
-            try MeasurementEngine.perform(name, .smoke) { try prepared.warmup(iterations) }
-        }
+        try validateSmokeIterations(iterations)
+        let selected = try selected(benchmarks, matching: matching)
+        guard !selected.isEmpty else { return }
+        try smoke(BenchmarkSuite(benchmarks: selected), iterations: iterations)
     }
 
     static func selected(_ benchmarks: [Benchmark], matching: (String) -> Bool) throws -> [Benchmark] {
         let names = benchmarks.map(\.name)
-        guard names.allSatisfy({ !$0.isEmpty }), Set(names).count == names.count else {
+        guard names.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             throw BenchmarkError.invalidBenchmarkNames
         }
         return benchmarks.filter { matching($0.name) }
-    }
-
-    static func synchronousCases(_ benchmarks: [Benchmark], matching: (String) -> Bool)
-        throws -> [(String, () throws -> PreparedBenchmark)]
-    {
-        try selected(benchmarks, matching: matching).map { benchmark in
-            guard case let .synchronous(prepare) = benchmark.body else {
-                throw BenchmarkError.requiresAsyncRunner(benchmark.name)
-            }
-            return (benchmark.name, prepare)
-        }
     }
 
     static func qualified(_ group: BenchmarkGroup) throws -> [Benchmark] {
         guard !group.name.isEmpty, group.benchmarks.allSatisfy({ !$0.name.isEmpty }) else {
             throw BenchmarkError.invalidBenchmarkNames
         }
-        return group.benchmarks.map { Benchmark(name: "\(group.name)/\($0.name)", body: $0.body) }
+        return group.benchmarks.map { Benchmark(name: "\(group.name)/\($0.name)", body: $0.body, description: $0.description, unsupportedReason: $0.unsupportedReason) }
     }
 }
 
 extension Benchmark {
-    init(name: String, body: BenchmarkBody) {
-        self.name = name
+    init(name: String, body: BenchmarkBody, description: String? = nil, unsupportedReason: String? = nil) {
+        self.name = name; self.description = description; self.unsupportedReason = unsupportedReason
         self.body = body
     }
 }

@@ -18,9 +18,8 @@ import Foundation
 import Testing
 
 private func commandSuite(_ setup: @escaping () throws -> Int = { 7 }) throws -> BenchmarkSuite {
-    let contract = try BenchmarkContract(workloadID: "integer", operation: "one addition", execution: .synchronous, mutationScope: .immutable)
-    return try .init(cases: [BenchmarkCase(Benchmark("group/add", setup: setup) { $0 + 1 }, contract: contract),
-                             .init(unsupported: "group/gpu", contract: contract, reason: "device unavailable")])
+    try .init(benchmarks: [Benchmark("group/add", setup: setup) { $0 + 1 },
+                           .unsupported("group/gpu", reason: "device unavailable")])
 }
 
 private let quickArguments = ["--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
@@ -62,7 +61,7 @@ private let quickArguments = ["--samples", "5", "--target-ms", "0.001", "--resam
     let result = try await BenchmarkCommand.run(commandSuite(), arguments: arguments, executableName: "my-bench")
     let document = try #require(result.document)
     #expect(document.provenance.commandLine == ["my-bench"] + arguments)
-    #expect(document.cases[0].result?.configuration.samples == 5)
+    #expect(document.benchmarks[0].result?.configuration.samples == 5)
     #expect(result.text.contains("ns/op") || result.text.contains("timing unavailable"))
     #expect(result.text.contains("unsupported") && result.text.contains("JSON:"))
     #expect(try BenchmarkDocument.read(from: path) == document)
@@ -81,8 +80,28 @@ private let quickArguments = ["--samples", "5", "--target-ms", "0.001", "--resam
 
 @Test @MainActor func commandSmokeUsesExactOperationCountWithoutResults() async throws {
     var calls = 0
-    let contract = try BenchmarkContract(workloadID: "counter", operation: "one increment", execution: .synchronous)
-    let suite = try BenchmarkSuite(cases: [.init(Benchmark("counter", setup: { 1 }) { value in calls += 1; return value }, contract: contract)])
+    let suite = try BenchmarkSuite(benchmarks: [Benchmark("counter", setup: { 1 }) { value in calls += 1; return value }])
     let result = try await BenchmarkCommand.run(suite, arguments: ["--smoke", "--smoke-iterations", "3"])
     #expect(calls == 3 && result.document == nil && result.text.contains("Smoke passed"))
+}
+
+@Test @MainActor func arrayCommandConvenienceDisambiguatesRepeatedLabelsWithoutWarnings() async throws {
+    var setups = 0; var closed = 0
+    let benchmark = Benchmark("same", setup: { setups += 1; return 1 }, teardown: { _ in closed += 1 }) { $0 + 1 }
+    let listing = try await BenchmarkCommand.run([benchmark, benchmark], arguments: ["--list"])
+    #expect(setups == 0 && listing.text.contains("occurrence 1") && listing.text.contains("occurrence 2"))
+    #expect(!listing.text.lowercased().contains("warning"))
+    let result = try await BenchmarkCommand.run([benchmark, benchmark], arguments: quickArguments)
+    let doc = try #require(result.document)
+    #expect(setups == 2 && closed == 2 && doc.benchmarks[0].id != doc.benchmarks[1].id)
+    #expect(result.text.contains("occurrence 1") && result.text.contains("occurrence 2"))
+}
+
+@Test @MainActor func teardownFailureCannotPublishSuccessfulCommandDocument() async throws {
+    enum CloseError: Error { case expected }
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-close-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let benchmark = Benchmark("close", setup: { 1 }, teardown: { _ in throw CloseError.expected }) { $0 }
+    await #expect(throws: BenchmarkExecutionError.self) { try await BenchmarkCommand.run([benchmark], arguments: quickArguments + ["--output", path.path]) }
+    #expect(!FileManager.default.fileExists(atPath: path.path))
 }

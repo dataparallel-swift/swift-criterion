@@ -39,31 +39,29 @@ public extension BenchmarkResult {
     }
 }
 
-/// One completed case, or an explicitly unsupported case without timing evidence.
-public struct BenchmarkCaseRecord: Codable, Sendable, Equatable {
+/// Returned/persisted evidence for one execution occurrence, including unsupported definitions.
+public struct BenchmarkRecord: Codable, Sendable, Equatable {
+    public let id: UUID
     public let name: String
-    public let contract: BenchmarkContract
+    public let description: String?
     public let outcome: Outcome
-
     public enum Outcome: Codable, Sendable, Equatable {
         case measured(BenchmarkResult)
         case unsupported(reason: String)
     }
 
-    public init(result: BenchmarkResult, contract: BenchmarkContract) throws {
+    public init(result: BenchmarkResult) throws {
         try result.validate()
-        try requireDocument(result.execution == contract.execution, "execution contract mismatch")
-        name = result.name; self.contract = contract; outcome = .measured(result)
+        id = result.id; name = result.name; description = result.description; outcome = .measured(result)
     }
 
-    public init(unsupported name: String, contract: BenchmarkContract, reason: String) throws {
+    public init(unsupported name: String, id: UUID = UUID(), description: String? = nil, reason: String) throws {
         try requireText(name, "benchmark name"); try requireText(reason, "unsupported reason")
-        self.name = name; self.contract = contract; outcome = .unsupported(reason: reason)
+        self.id = id; self.name = name; self.description = description; outcome = .unsupported(reason: reason)
     }
 
     public var result: BenchmarkResult? {
-        guard case let .measured(result) = outcome else { return nil }
-        return result
+        guard case let .measured(result) = outcome else { return nil }; return result
     }
 
     func validate() throws {
@@ -71,7 +69,7 @@ public struct BenchmarkCaseRecord: Codable, Sendable, Equatable {
         switch outcome {
         case let .measured(result):
             try result.validate()
-            try requireDocument(name == result.name && contract.execution == result.execution, "case contract mismatch")
+            try requireDocument(id == result.id && name == result.name && description == result.description, "occurrence metadata mismatch")
         case let .unsupported(reason): try requireText(reason, "unsupported reason")
         }
     }
@@ -79,10 +77,10 @@ public struct BenchmarkCaseRecord: Codable, Sendable, Equatable {
 
 /// Position of one statistical batch in the run's actual measurement order.
 public struct BenchmarkExecutionReference: Codable, Sendable, Hashable {
-    public let caseName: String
+    public let benchmarkID: UUID
     public let sampleIndex: Int
-    public init(caseName: String, sampleIndex: Int) {
-        self.caseName = caseName; self.sampleIndex = sampleIndex
+    public init(benchmarkID: UUID, sampleIndex: Int) {
+        self.benchmarkID = benchmarkID; self.sampleIndex = sampleIndex
     }
 }
 
@@ -105,17 +103,18 @@ public enum BenchmarkComparisonOrdering: Codable, Sendable, Equatable {
 
 /// Comparison intent and observed rounds. Ordinary organizational groups do not
 /// create these records. A document validates eligibility before analysis.
-public struct BenchmarkComparison: Codable, Sendable, Equatable {
+public struct BenchmarkComparisonRecord: Codable, Sendable, Equatable {
     public let id: UUID
     public let name: String
-    public let baseline: String
-    public let contenders: [String]
+    public let description: String?
+    public let baselineID: UUID
+    public let contenderIDs: [UUID]
     public let rounds: [BenchmarkComparisonRound]
     public let ordering: BenchmarkComparisonOrdering?
-    public init(id: UUID = UUID(), name: String, baseline: String, contenders: [String], rounds: [BenchmarkComparisonRound],
+    public init(id: UUID = UUID(), name: String, description: String? = nil, baselineID: UUID, contenderIDs: [UUID], rounds: [BenchmarkComparisonRound],
                 ordering: BenchmarkComparisonOrdering? = nil)
     {
-        self.id = id; self.name = name; self.baseline = baseline; self.contenders = contenders; self.rounds = rounds; self.ordering = ordering
+        self.id = id; self.name = name; self.description = description; self.baselineID = baselineID; self.contenderIDs = contenderIDs; self.rounds = rounds; self.ordering = ordering
     }
 }
 
@@ -123,7 +122,7 @@ public struct BenchmarkComparison: Codable, Sendable, Equatable {
 /// contender. The estimate is the median of complete within-round ratios.
 public struct BenchmarkComparisonEstimate: Codable, Sendable, Equatable {
     public let comparisonID: UUID
-    public let contender: String
+    public let contenderID: UUID
     public let estimate: Estimate
 
     public enum Estimate: Codable, Sendable, Equatable {
@@ -135,6 +134,8 @@ public struct BenchmarkComparisonEstimate: Codable, Sendable, Equatable {
 extension BenchmarkResult {
     private struct Payload: Decodable {
         let name: String
+        let id: UUID
+        let description: String?
         let identity: BenchmarkRunIdentity
         let execution: BenchmarkExecution
         let configuration: BenchmarkConfiguration
@@ -146,7 +147,7 @@ extension BenchmarkResult {
 
     public init(from decoder: any Decoder) throws {
         let p = try Payload(from: decoder)
-        self.init(name: p.name, identity: p.identity, execution: p.execution, configuration: p.configuration,
+        self.init(name: p.name, id: p.id, description: p.description, identity: p.identity, execution: p.execution, configuration: p.configuration,
                   calibration: p.calibration, batchMultipliers: p.batchMultipliers, samples: p.samples, statistics: p.statistics)
         try validate()
     }
@@ -190,7 +191,7 @@ extension TimingStatistics {
 
 extension BenchmarkComparisonEstimate {
     func agrees(with other: Self) -> Bool {
-        guard comparisonID == other.comparisonID, contender == other.contender else { return false }
+        guard comparisonID == other.comparisonID, contenderID == other.contenderID else { return false }
         switch (estimate, other.estimate) {
         case let (.available(a, b, c, d, e), .available(x, y, z, u, v)):
             return d == u && e == v && closeEstimate(a, x) && closeEstimate(b, y) && closeEstimate(c, z)

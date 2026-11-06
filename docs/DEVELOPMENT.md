@@ -23,7 +23,7 @@ values, explicit matched-round eligibility and atomic publication without overwr
 See the [result model](RESULTS.md) for the evidence boundary.
 Other release tests check statistical fixtures, deterministic scheduling,
 validation, fixture/output lifetimes and failure/cancellation. They use known
-data and counts instead of speed thresholds. The standalone example is built independently and its answer tests check sync/async
+data and counts instead of speed thresholds. The intermediate comparison example is built independently and its answer tests check sync/async
 reductions against an arithmetic formula. Process tests cover command selection,
 smoke/full execution, JSON publication and nonzero fail-fast exit.
 The consumer tests invoke `swift` on PATH
@@ -164,13 +164,14 @@ on macOS it exercises the Podman path, while on Linux it runs directly.
 
 ```sh
 scripts/run-example.sh --list
-scripts/run-example.sh --filter sum/ --smoke
+scripts/run-example.sh --smoke
 scripts/run-example.sh --samples 10 --target-ms 10 --resamples 200 --output .build/example-results.json
 ```
 
 The script builds release code in the authoritative Linux environment. Run the
 built binary directly on your benchmark machine for curated measurements; the
-container wrapper is development tooling. Examples live in an independent package
-and share one definition module between a thin main and correctness tests.
+container wrapper is development tooling. The introductory Standalone example is a single closure-based executable.
+`--advanced` selects the Comparisons package, sharing a definition module between
+a thin main and correctness tests.
 SwiftFormat and SwiftLint include `Examples/`. `scripts/build-docs.sh` validates
 both Criterion and CriterionCLI catalogs with warnings as errors.

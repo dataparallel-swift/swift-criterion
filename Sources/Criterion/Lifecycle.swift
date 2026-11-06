@@ -1,0 +1,86 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+/// An execution failure together with cleanup failures, or multiple cleanup
+/// failures after successful execution. Cleanup always attempts every prepared
+/// fixture in reverse preparation order, without a pre-cleanup cancellation check.
+public struct BenchmarkCleanupError: Error, CustomStringConvertible {
+    public let primary: (any Error)?
+    public let cleanupFailures: [BenchmarkExecutionError]
+    public var description: String {
+        let failures = cleanupFailures.map { "\($0.benchmark) teardown: \($0.underlying)" }.joined(separator: "; ")
+        return primary.map { "\($0); cleanup failures: \(failures)" } ?? "cleanup failures: \(failures)"
+    }
+}
+
+@usableFromInline
+enum BenchmarkLifecycle {
+    @inlinable
+    static func run<T>(_ name: String, body: () throws -> T, teardown: () throws -> Void) throws -> T {
+        let outcome: Result<T, any Error>
+        do { outcome = try .success(body()) } catch { outcome = .failure(error) }
+        var failures: [BenchmarkExecutionError] = []
+        do { try teardown() } catch { failures.append(.init(benchmark: name, phase: .teardown, underlying: error)) }
+        return try resolve(outcome, cleanup: failures, completionName: name)
+    }
+
+    @usableFromInline
+    static func resolve<T>(_ outcome: Result<T, any Error>, cleanup: [BenchmarkExecutionError], completionName: String) throws -> T {
+        var outcome = outcome
+        // A last teardown can suspend or request cancellation and still return.
+        // Do not publish success, but do not invent a cleanup failure on a task
+        // whose execution had already failed/cancelled before cleanup began.
+        if case .success = outcome, Task.isCancelled {
+            outcome = .failure(BenchmarkExecutionError(benchmark: completionName, phase: .teardown, underlying: CancellationError()))
+        }
+        guard !cleanup.isEmpty else { return try outcome.get() }
+        switch outcome {
+        case .success:
+            if cleanup.count == 1 {
+                throw cleanup[0]
+            }
+            throw BenchmarkCleanupError(primary: nil, cleanupFailures: cleanup)
+        case let .failure(primary): throw BenchmarkCleanupError(primary: primary, cleanupFailures: cleanup)
+        }
+    }
+
+    @inlinable
+    static func runAsync<T>(_ name: String, isolation _: isolated (any Actor)? = #isolation,
+                            body: nonisolated(nonsending) () async throws -> T,
+                            teardown: nonisolated(nonsending) () async throws -> Void) async throws -> T
+    {
+        let outcome: Result<T, any Error>
+        do { outcome = try await .success(body()) } catch { outcome = .failure(error) }
+        var failures: [BenchmarkExecutionError] = []
+        do { try await teardown() } catch { failures.append(.init(benchmark: name, phase: .teardown, underlying: error)) }
+        return try resolve(outcome, cleanup: failures, completionName: name)
+    }
+}
+
+/// A post-setup cancellation check must happen only after the prepared fixture is
+/// registered for cleanup. Generic perform() checks after its body, so cannot be
+/// used here: it could discard successful setup before teardown becomes reachable.
+enum BenchmarkPreparation {
+    static func synchronous(_ name: String, _ prepare: () throws -> PreparedBenchmark) throws -> PreparedBenchmark {
+        do { try Task.checkCancellation(); return try prepare() }
+        catch { throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error) }
+    }
+
+    static func asynchronous(_ name: String, isolation _: isolated (any Actor)?,
+                             _ prepare: nonisolated(nonsending) () async throws -> PreparedAsyncBenchmark) async throws -> PreparedAsyncBenchmark
+    {
+        do { try Task.checkCancellation(); return try await prepare() }
+        catch { throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error) }
+    }
+}

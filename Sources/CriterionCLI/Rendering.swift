@@ -20,31 +20,39 @@ extension BenchmarkCommand {
         func number(_ value: Double) -> String {
             String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
         }
+        let records = Dictionary(uniqueKeysWithValues: document.benchmarks.map { ($0.id, $0) })
+        func label(_ id: UUID) -> String {
+            let record = records[id]!
+            if document.benchmarks.filter({ $0.name == record.name }).count > 1 {
+                return "\(record.name) [occurrence \(document.benchmarks.firstIndex(where: { $0.id == id })! + 1)]"
+            }
+            return record.name
+        }
         var rows: [String] = []
-        for entry in document.cases {
+        for entry in document.benchmarks {
             guard let result = entry.result else {
                 if case let .unsupported(reason) = entry.outcome {
-                    rows.append("\(entry.name): unsupported (\(reason))")
+                    rows.append("\(label(entry.id)): unsupported (\(reason))")
                 }
                 continue
             }
             switch result.statistics.regression {
             case let .available(fit):
-                var row = "\(entry.name): \(number(fit.slopeNanoseconds)) ns/op"
+                var row = "\(label(entry.id)): \(number(fit.slopeNanoseconds)) ns/op"
                 switch result.statistics.slopeBootstrap {
                 case let .available(lower, upper, _): row += " (95% CI \(number(lower))…\(number(upper)))"
                 case let .unavailable(reason, _): row += " (CI unavailable: \(reason.rawValue))"
                 }
                 rows.append(row)
-            case let .unavailable(reason, _): rows.append("\(entry.name): timing unavailable (\(reason.rawValue))")
+            case let .unavailable(reason, _): rows.append("\(label(entry.id)): timing unavailable (\(reason.rawValue))")
             }
         }
         for estimate in document.comparisonEstimates {
             let comparison = document.comparisons.first { $0.id == estimate.comparisonID }!
             switch estimate.estimate {
             case let .available(median, lower, upper, rounds, _):
-                rows.append("\(comparison.name): \(comparison.baseline)/\(estimate.contender) \(number(median))× (95% CI \(number(lower))…\(number(upper)); \(rounds) rounds)")
-            case let .unavailable(reason): rows.append("\(comparison.name): \(estimate.contender) comparison unavailable (\(reason))")
+                rows.append("\(comparison.name): \(label(comparison.baselineID))/\(label(estimate.contenderID)) \(number(median))× (95% CI \(number(lower))…\(number(upper)); \(rounds) rounds)")
+            case let .unavailable(reason): rows.append("\(comparison.name): \(label(estimate.contenderID)) comparison unavailable (\(reason))")
             }
         }
         return rows.joined(separator: "\n")

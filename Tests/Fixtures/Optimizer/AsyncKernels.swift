@@ -123,10 +123,6 @@ public nonisolated(nonsending) func nativeGroup(_ input: UInt64, _ configuration
 
 @_silgen_name("native_suite")
 public nonisolated(nonsending) func nativeSuite(_ input: UInt64, _ configuration: BenchmarkConfiguration) async throws -> BenchmarkSuiteResult {
-    let contract = try BenchmarkContract(workloadID: "mix", operation: "one mix", execution: .asynchronous, mutationScope: .immutable)
-    let suite = try BenchmarkSuite(cases: [
-        .init(nativeRegistered(input), contract: contract),
-        .init(nativeSuspending(input), contract: contract),
-    ], comparisons: [.init("mix", baseline: "native", contenders: ["yield"])])
+    let suite = try BenchmarkSuite(comparisons: [.init("mix", baseline: nativeRegistered(input), contenders: [nativeSuspending(input)])])
     return try await BenchmarkRunner.runAsync(suite, configuration: configuration)
 }

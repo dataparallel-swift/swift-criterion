@@ -12,7 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import BenchmarkDefinitions
+import Criterion
 import CriterionCLI
 
-try await BenchmarkCommand.main(makeBenchmarks())
+let sum = Benchmark("sum", setup: { Array(0 ..< 1024) }) { values in
+    values.reduce(0, +)
+}
+
+await BenchmarkCommand.main([sum])

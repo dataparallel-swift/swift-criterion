@@ -158,9 +158,7 @@ private struct AddOne: BenchmarkOperation {
                                              setup: { 49 }, operation: AddOne())
     #expect(direct.samples.count == 4)
     #expect(throws: (any Error).self) { try BenchmarkRunner.smoke([benchmark], iterations: 0) }
-    #expect(throws: BenchmarkError.invalidBenchmarkNames) {
-        try BenchmarkRunner.run([benchmark, benchmark], matching: { _ in false })
-    }
+    #expect(try BenchmarkRunner.run([benchmark, benchmark], matching: { _ in false }).isEmpty)
     #expect(setups == 2)
 }
 

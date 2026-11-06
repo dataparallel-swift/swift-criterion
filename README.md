@@ -25,13 +25,16 @@ isolation and typed failures. Save versioned evidence with the
 [persistence guide](Sources/Criterion/Criterion.docc/PersistingResults.md). The
 `CriterionCLI` interface builds standalone executables; start with the
 [executable tutorial](Sources/CriterionCLI/CriterionCLI.docc/StandaloneExecutable.md)
-or try the mixed sync/async example:
+or try the minimal example:
 
 ```sh
 scripts/run-example.sh --list
-scripts/run-example.sh --filter sum/ --smoke
+scripts/run-example.sh --smoke
 scripts/run-example.sh --samples 10 --target-ms 10 --resamples 200 --output results.json
 ```
+
+For shared definitions, concrete operations and matched comparisons, see
+`Examples/Comparisons` or run `scripts/run-example.sh --advanced --list`.
 
 Memory instrumentation and richer reports follow. See the
 [architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md), and the

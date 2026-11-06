@@ -137,10 +137,6 @@ public func coreGroup(_ input: UInt64, _ configuration: BenchmarkConfiguration) 
 
 @_silgen_name("core_suite")
 public func coreSuite(_ input: UInt64, _ configuration: BenchmarkConfiguration) throws -> BenchmarkSuiteResult {
-    let contract = try BenchmarkContract(workloadID: "mix", operation: "one mix", execution: .synchronous, mutationScope: .immutable)
-    let suite = try BenchmarkSuite(cases: [
-        .init(coreRegisteredConcrete(input), contract: contract),
-        .init(coreRegisteredClosure(input), contract: contract),
-    ], comparisons: [.init("mix", baseline: "concrete", contenders: ["closure"])])
+    let suite = try BenchmarkSuite(comparisons: [.init("mix", baseline: coreRegisteredConcrete(input), contenders: [coreRegisteredClosure(input)])])
     return try BenchmarkRunner.run(suite, configuration: configuration)
 }

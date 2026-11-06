@@ -1,64 +1,52 @@
 # Persist benchmark results
 
-Save a completed library run with explicit workload and provenance information.
+Add provenance to completed suite evidence and save a versioned document.
 
-## Create a document
+## Run a suite
 
-Run the selected suite first. Use its shared identity when recording provenance,
-and describe the work represented by one operation:
+Ordinary measurement accepts arrays. Use a suite when you want its complete
+unsupported/comparison records and timeline:
 
 ```swift
 import Criterion
 import Foundation
 
-let benchmarks = [Benchmark("sum", setup: { Array(0..<1000) }) {
-    $0.reduce(0, +)
-}]
-let results = try BenchmarkRunner.run(benchmarks)
+let sum = Benchmark("sum", description: "Sum one array of 1000 integers",
+                    setup: { Array(0..<1000) }) { $0.reduce(0, +) }
+let suite = try BenchmarkSuite(benchmarks: [sum])
+let result = try BenchmarkRunner.run(suite)
 let provenance = try BenchmarkProvenance(
-    identity: results[0].identity,
+    identity: result.identity,
     operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
     architecture: "arm64",
     logicalProcessorCount: ProcessInfo.processInfo.processorCount,
-    toolchain: .unavailable(reason: "not supplied by this executable"),
+    toolchain: .unavailable(reason: "not stamped by executable"),
     buildConfiguration: .known("release"),
     sources: [BenchmarkSource(identifier: "criterion",
-                              revision: .unavailable(reason: "not stamped at build time"),
-                              dirty: nil)],
+                              revision: .unavailable(reason: "not stamped at build time"), dirty: nil)],
     commandLine: CommandLine.arguments
 )
-let contract = try BenchmarkContract(
-    workloadID: "sum-int-1000/v1", operation: "sum one array of 1000 integers",
-    execution: .synchronous, mutationScope: .immutable
-)
-let records = try results.map { try BenchmarkCaseRecord(result: $0, contract: contract) }
-let document = try BenchmarkDocument.sequential(provenance: provenance, cases: records)
-let destination = URL(fileURLWithPath: "results.json")
-try document.write(to: destination)
-let restored = try BenchmarkDocument.read(from: destination)
+let document = try result.document(provenance: provenance)
+try document.write(to: URL(fileURLWithPath: "results.json"))
 ```
 
-Supply the actual architecture, compiler, flags and revisions from your build
-system when available. Only include environment values you intend to publish.
-For mixed suites, provide each case's actual execution mode and workload contract.
+Supply actual build/source evidence when available. Publish only intentional
+environment entries. CLI execution constructs this envelope automatically.
+``BenchmarkDocument/write(to:)`` refuses an existing destination. Read it with
+``BenchmarkDocument/read(from:)``; decoding validates evidence and recomputes analysis.
+Schema 2 uses occurrence IDs and rejects schema 1 explicitly; no implicit migration
+or name-based pairing occurs.
 
-``BenchmarkDocument/write(to:)`` refuses an existing file. Choose a fresh path for
-each run. Setup or operation errors throw before a completed document is created;
-handle them in your executable or test. Unsupported backends can be represented
-with ``BenchmarkCaseRecord/init(unsupported:contract:reason:)``.
+## Inspect evidence
 
-## Interpret restored evidence
+``BenchmarkResult`` contains one measured occurrence. ``BenchmarkRecord`` also
+represents unsupported occurrences. ``BenchmarkSuiteResult`` retains their actual
+batch timeline and ``BenchmarkComparisonRecord`` evidence; adding provenance
+produces ``BenchmarkDocument``. Callers do not need to assemble these records for
+normal execution. Names/descriptions are labels; IDs identify execution occurrences.
 
-Raw samples, calibration and unavailable estimates survive a round trip. Read
-contracts in the API reference for validation and failure details. Decoding
-recomputes statistical analysis, including bootstrap intervals.
-
-Sequential documents contain no paired comparisons. The explicit
-``BenchmarkComparison`` and ``BenchmarkComparisonRound`` records are for collectors
-that record actual complete rounds and their execution order.
-Register a ``BenchmarkSuite`` with ``BenchmarkComparisonPlan`` entries to have
-the library collect those rounds; a ``BenchmarkSuiteResult`` supplies the complete
-timeline for its document. Copying independent
-result arrays into those records does not establish trustworthy pairing. A
-comparison reports median within-round ratios, whereas absolute timing uses an
-OLS slope. Organizational groups alone never authorize a speedup estimate.
+An explicitly declared ``BenchmarkComparison`` collects matched rounds when all
+members are selected. Ordinary groups and sequential arrays never imply pairing.
+The comparison estimator is a median of within-round ratios; absolute timing uses
+an OLS slope. Descriptions record the meaning of one complete invocation, including
+any fixed loop inside it; no additional workload-size divisor is inferred.

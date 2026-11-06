@@ -83,7 +83,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     let measured = try invoke([executable] + arguments + ["--output", output.path])
     try #require(measured.status == 0, "Command failed: \(measured.output)")
     let document = try BenchmarkDocument.read(from: output)
-    #expect(document.cases.count == 3 && document.cases[2].result == nil)
+    #expect(document.benchmarks.count == 3 && document.benchmarks[2].result == nil)
     let failed = scratch.appendingPathComponent("failed.json")
     let failure = try invoke([executable] + arguments + ["--output", failed.path], environment: ["CRITERION_FAIL": "1"])
     #expect(failure.status != 0 && failure.output.contains("first failed during warmup"))
@@ -95,7 +95,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
 
 @Test func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let example = root.appendingPathComponent("Examples/Standalone")
+    let example = root.appendingPathComponent("Examples/Comparisons")
     let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-example-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: scratch) }
     let common = ["--package-path", example.path, "--configuration", "release", "--scratch-path", scratch.path]
@@ -112,6 +112,6 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     let document = try BenchmarkDocument.read(from: output)
     #expect(document.comparisons.count == 1 && document.comparisons[0].rounds.count == 5)
     #expect(document.comparisons[0].ordering == .shuffledRoundsV1(seed: 42))
-    #expect(document.cases[3].result?.execution == .asynchronous)
-    #expect(result.output.contains("sum algorithms:") && result.output.contains("unsupported"))
+    #expect(document.benchmarks.first { $0.name == "async/sum" }?.result?.execution == .asynchronous)
+    #expect(result.output.contains("sum:") && result.output.contains("unsupported"))
 }

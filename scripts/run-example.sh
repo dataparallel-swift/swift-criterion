@@ -7,5 +7,8 @@ if [[ "$(uname -s)" != Linux ]]; then
   exec "${ROOT_DIR}/scripts/run-linux.sh" scripts/run-example.sh "$@"
 fi
 
-exec swift run --package-path "${ROOT_DIR}/Examples/Standalone" \
-  --configuration release --scratch-path "${ROOT_DIR}/.build/example" TimingBenchmarks "$@"
+example=Standalone
+if [[ "${1:-}" == --advanced ]]; then example=Comparisons; shift; fi
+
+exec swift run --package-path "${ROOT_DIR}/Examples/${example}" \
+  --configuration release --scratch-path "${ROOT_DIR}/.build/example-${example}" TimingBenchmarks "$@"

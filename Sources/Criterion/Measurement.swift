@@ -14,9 +14,10 @@
 
 import CCriterionSupport
 import Dispatch
+import Foundation
 
 /// The stage in which execution failed. Setup and analysis are outside timing.
-public enum BenchmarkPhase: String, Sendable { case setup, warmup, calibration, measurement, analysis, smoke }
+public enum BenchmarkPhase: String, Sendable { case setup, warmup, calibration, measurement, analysis, smoke, teardown }
 
 /// Aborts execution of the case and suite. The original error, including a
 /// cooperative cancellation error, is available without string conversion.
@@ -57,6 +58,9 @@ public struct CalibrationRecord: Sendable, Equatable, Codable {
 /// comparison provenance are supplied by the result-document layer.
 public struct BenchmarkResult: Sendable, Equatable, Codable {
     public let name: String
+    /// Unique execution occurrence, independent of display name or definition reuse.
+    public let id: UUID
+    public let description: String?
     public let identity: BenchmarkRunIdentity
     public let execution: BenchmarkExecution
     public let configuration: BenchmarkConfiguration
@@ -103,7 +107,7 @@ enum OperationLoop {
 /// The engine dispatches once per batch. Tests supply deterministic batch
 /// durations here, exercising calibration/scheduling without clock thresholds.
 enum MeasurementEngine {
-    static func collect(name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(),
+    static func collect(name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(), id: UUID = UUID(), description: String? = nil,
                         warmup: (Int) throws -> Void,
                         batch: (Int) throws -> BatchObservation) throws -> BenchmarkResult
     {
@@ -121,7 +125,7 @@ enum MeasurementEngine {
             let sample = try perform(name, .measurement) { try batch(iterations) }
             samples.append(sample)
         }
-        return try finish(name: name, identity: identity, execution: .synchronous, configuration: configuration,
+        return try finish(name: name, identity: identity, id: id, description: description, execution: .synchronous, configuration: configuration,
                           calibration: calibration, multipliers: multipliers, samples: samples)
     }
 
@@ -145,13 +149,13 @@ enum MeasurementEngine {
         return iterations
     }
 
-    static func finish(name: String, identity: BenchmarkRunIdentity, execution: BenchmarkExecution, configuration: BenchmarkConfiguration,
+    static func finish(name: String, identity: BenchmarkRunIdentity, id: UUID = UUID(), description: String? = nil, execution: BenchmarkExecution, configuration: BenchmarkConfiguration,
                        calibration: CalibrationRecord, multipliers: [Int], samples: [BatchObservation]) throws -> BenchmarkResult
     {
         let statistics = try perform(name, .analysis) {
             try BenchmarkStatistics.analyze(samples, configuration: configuration.statistics)
         }
-        return BenchmarkResult(name: name, identity: identity, execution: execution, configuration: configuration, calibration: calibration,
+        return BenchmarkResult(name: name, id: id, description: description, identity: identity, execution: execution, configuration: configuration, calibration: calibration,
                                batchMultipliers: multipliers, samples: samples, statistics: statistics)
     }
 

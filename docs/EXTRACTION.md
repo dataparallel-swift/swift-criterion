@@ -50,3 +50,8 @@ kernel loop and callback awaiting are separate. `AsyncBenchmarkOperation` retain
 the associated Failure model with explicit caller-inheriting isolation. Mixed
 definitions and result execution kind extend the initial core rather than import
 the source engine's application-specific phases or comparison conventions.
+
+The definition API now accepts value-based comparisons and assigns occurrence IDs
+instead of using names as identities. These changes and the new throwing sync/async
+teardown lifecycle are native to this package. Contract labels are no longer required;
+callers own semantic comparison validity. Schema 2 records the revised evidence.

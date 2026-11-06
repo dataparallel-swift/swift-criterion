@@ -14,137 +14,121 @@
 
 import Foundation
 
-/// A deferred benchmark and its workload contract, or an unsupported case.
-public struct BenchmarkCase {
+/// Explicit request for matched rounds. Members are definitions, not names to
+/// resolve. Every placement executes independently, including repeated values.
+/// The caller owns whether members perform meaningfully comparable work.
+public struct BenchmarkComparison {
     public let name: String
-    public let contract: BenchmarkContract
-    let benchmark: Benchmark?
-    public let unsupportedReason: String?
-
-    /// Requires a nonblank name and matching execution mode. Does not run setup.
-    public init(_ benchmark: Benchmark, contract: BenchmarkContract) throws {
-        try requireText(benchmark.name, "benchmark name")
-        try requireDocument(benchmark.execution == contract.execution, "execution contract mismatch")
-        name = benchmark.name; self.contract = contract; self.benchmark = benchmark; unsupportedReason = nil
-    }
-
-    /// An unsupported backend is listed and reported without executing work.
-    public init(unsupported name: String, contract: BenchmarkContract, reason: String) throws {
-        try requireText(name, "benchmark name"); try requireText(reason, "unsupported reason")
-        self.name = name; self.contract = contract; benchmark = nil; unsupportedReason = reason
-    }
-
-    /// Qualifies names as `group/case`. This is organization, without pairing.
-    public static func group(_ name: String, cases: [Self]) throws -> [Self] {
-        try requireText(name, "group name")
-        return try cases.map { entry in
-            if let benchmark = entry.benchmark {
-                return try Self(Benchmark(name: "\(name)/\(entry.name)", body: benchmark.body), contract: entry.contract)
-            }
-            return try Self(unsupported: "\(name)/\(entry.name)", contract: entry.contract, reason: entry.unsupportedReason!)
-        }
-    }
-}
-
-/// Explicit intent to collect complete shuffled rounds. The seed controls member
-/// order separately from the configuration's multiplier and bootstrap seeds.
-public struct BenchmarkComparisonPlan: Sendable {
-    public let name: String
-    public let baseline: String
-    public let contenders: [String]
+    public let baseline: Benchmark
+    public let contenders: [Benchmark]
+    public let description: String?
     public let orderSeed: UInt64
-    public init(_ name: String, baseline: String, contenders: [String], orderSeed: UInt64 = 0xD1B5_4A32_D192_ED03) {
-        self.name = name; self.baseline = baseline; self.contenders = contenders; self.orderSeed = orderSeed
+    public init(_ name: String = "comparison", baseline: Benchmark, contenders: [Benchmark], description: String? = nil,
+                orderSeed: UInt64 = 0xD1B5_4A32_D192_ED03)
+    {
+        self.name = name; self.baseline = baseline; self.contenders = contenders; self.description = description; self.orderSeed = orderSeed
     }
 
-    var members: [String] {
+    var members: [Benchmark] {
         [baseline] + contenders
     }
 }
 
-/// Shared registration for library and executable runners. Construction validates
-/// names and comparison membership/contracts without setting up fixtures.
+/// Optional suite container. Arrays suffice for ordinary library/CLI execution.
+/// Names are labels, not identities: repeated definitions/names are executed as
+/// declared without deduplication or warnings. Groups qualify labels only.
 public struct BenchmarkSuite {
-    public let cases: [BenchmarkCase]
-    public let comparisons: [BenchmarkComparisonPlan]
+    public let benchmarks: [Benchmark]
+    public let comparisons: [BenchmarkComparison]
 
-    /// Requires nonempty, uniquely named cases and comparisons. Comparison
-    /// members must be supported, distinct, share an explicit mutation/workload/
-    /// execution contract, and belong to at most one comparison.
-    public init(cases: [BenchmarkCase], comparisons: [BenchmarkComparisonPlan] = []) throws {
-        try requireDocument(!cases.isEmpty && Set(cases.map(\.name)).count == cases.count, "suite requires unique nonempty cases")
-        try requireDocument(Set(comparisons.map(\.name)).count == comparisons.count, "duplicate comparison names")
-        let records = Dictionary(uniqueKeysWithValues: cases.map { ($0.name, $0) })
-        var assigned = Set<String>()
-        for plan in comparisons {
-            try requireText(plan.name, "comparison name")
-            try requireDocument(!plan.contenders.isEmpty && Set(plan.members).count == plan.members.count, "comparison requires distinct members")
-            guard let baseline = records[plan.baseline], baseline.contract.mutationScope != .unspecified else {
-                throw BenchmarkDocumentError.incompatibleComparison("comparison needs a baseline and explicit mutation scope")
-            }
-            for name in plan.members {
-                guard let entry = records[name], entry.benchmark != nil, entry.contract == baseline.contract else {
-                    throw BenchmarkDocumentError.incompatibleComparison("comparison requires supported members with equal contracts")
-                }
-                try requireDocument(assigned.insert(name).inserted, "case belongs to multiple comparisons")
+    /// Validates nonblank labels/reasons, nonempty suites and comparisons with
+    /// at least one contender. Does not run setup or judge workload equivalence.
+    public init(benchmarks: [Benchmark] = [], groups: [BenchmarkGroup] = [], comparisons: [BenchmarkComparison] = []) throws {
+        self.benchmarks = try benchmarks + groups.flatMap { try BenchmarkRunner.qualified($0) }
+        self.comparisons = comparisons
+        try requireDocument(!self.benchmarks.isEmpty || !comparisons.isEmpty, "empty suite")
+        for comparison in comparisons {
+            try requireText(comparison.name, "comparison name")
+            try requireDocument(!comparison.contenders.isEmpty, "comparison requires a contender")
+        }
+        for benchmark in self.benchmarks + comparisons.flatMap(\.members) {
+            try requireText(benchmark.name, "benchmark name")
+            if let reason = benchmark.unsupportedReason {
+                try requireText(reason, "unsupported reason")
             }
         }
-        self.cases = cases; self.comparisons = comparisons
+    }
+
+    /// Flattened labels for selection/listing. Repeated labels are retained.
+    public var definitions: [Benchmark] {
+        benchmarks + comparisons.flatMap { comparison in
+            comparison.members.map { $0.qualified(comparison.name) }
+        }
     }
 
     func selection(matching: (String) -> Bool) throws -> SuiteSelection {
-        let selected = cases.filter { matching($0.name) }
-        try requireDocument(!selected.isEmpty, "no benchmark cases selected")
-        let names = Set(selected.map(\.name))
-        let active = comparisons.filter { Set($0.members).isSubset(of: names) }
-        var visited = Set<String>()
         var units: [SuiteUnit] = []
-        let records = Dictionary(uniqueKeysWithValues: selected.map { ($0.name, $0) })
-        for entry in selected where !visited.contains(entry.name) {
-            if let plan = active.first(where: { $0.members.contains(entry.name) }) {
-                units.append(.comparison(plan, plan.members.map { records[$0]! }))
-                visited.formUnion(plan.members)
+        for benchmark in benchmarks where matching(benchmark.name) {
+            units.append(.individual(.init(benchmark)))
+        }
+        for comparison in comparisons {
+            let entries = comparison.members.map { SuiteEntry($0.qualified(comparison.name)) }
+            let selected = entries.filter { matching($0.benchmark.name) }
+            if selected.count == entries.count {
+                units.append(.comparison(comparison, entries))
             } else {
-                units.append(.individual(entry)); visited.insert(entry.name)
+                units += selected.map(SuiteUnit.individual)
             }
         }
-        return SuiteSelection(cases: selected, units: units)
+        let entries = units.flatMap { unit -> [SuiteEntry] in
+            switch unit { case let .individual(entry): [entry]; case let .comparison(_, entries): entries }
+        }
+        try requireDocument(!entries.isEmpty, "no benchmark cases selected")
+        return .init(entries: entries, units: units)
     }
 }
 
-struct SuiteSelection { let cases: [BenchmarkCase]; let units: [SuiteUnit] }
-enum SuiteUnit { case individual(BenchmarkCase), comparison(BenchmarkComparisonPlan, [BenchmarkCase]) }
+extension Benchmark {
+    func qualified(_ prefix: String) -> Self {
+        Self(name: "\(prefix)/\(name)", body: body, description: description, unsupportedReason: unsupportedReason)
+    }
+}
 
-/// Complete suite evidence independent of provenance discovery and output files.
+struct SuiteEntry { let id = UUID(); let benchmark: Benchmark; init(_ benchmark: Benchmark) {
+    self.benchmark = benchmark
+}; var name: String {
+    benchmark.name
+} }
+struct SuiteSelection { let entries: [SuiteEntry]; let units: [SuiteUnit] }
+enum SuiteUnit { case individual(SuiteEntry), comparison(BenchmarkComparison, [SuiteEntry]) }
+
+/// Complete returned evidence. Occurrence IDs distinguish repeated labels.
 public struct BenchmarkSuiteResult: Sendable {
     public let identity: BenchmarkRunIdentity
-    public let cases: [BenchmarkCaseRecord]
+    public let benchmarks: [BenchmarkRecord]
     public let executionOrder: [BenchmarkExecutionReference]
-    public let comparisons: [BenchmarkComparison]
-
-    /// Requires provenance for this run. Performs document consistency checks
-    /// and statistical comparison analysis; never performs filesystem IO.
+    public let comparisons: [BenchmarkComparisonRecord]
     public func document(provenance: BenchmarkProvenance) throws -> BenchmarkDocument {
         try requireDocument(provenance.identity == identity, "suite provenance identity mismatch")
-        return try .init(provenance: provenance, cases: cases, executionOrder: executionOrder, comparisons: comparisons)
+        return try .init(provenance: provenance, benchmarks: benchmarks, executionOrder: executionOrder, comparisons: comparisons)
     }
 }
 
 struct SuiteEvidence {
     let identity = BenchmarkRunIdentity()
-    var cases: [String: BenchmarkCaseRecord] = [:]
+    var records: [UUID: BenchmarkRecord] = [:]
     var order: [BenchmarkExecutionReference] = []
-    var comparisons: [BenchmarkComparison] = []
-
-    mutating func append(_ result: BenchmarkResult, entry: BenchmarkCase) throws {
-        cases[entry.name] = try BenchmarkCaseRecord(result: result, contract: entry.contract)
+    var comparisons: [BenchmarkComparisonRecord] = []
+    mutating func append(_ result: BenchmarkResult) throws {
+        records[result.id] = try .init(result: result)
     }
 
-    mutating func unsupported(_ entry: BenchmarkCase) throws {
-        cases[entry.name] = try .init(unsupported: entry.name, contract: entry.contract, reason: entry.unsupportedReason!)
+    mutating func unsupported(_ entry: SuiteEntry) throws {
+        records[entry.id] = try .init(unsupported: entry.name, id: entry.id, description: entry.benchmark.description,
+                                      reason: entry.benchmark.unsupportedReason!)
     }
 
     func finish(_ selection: SuiteSelection) -> BenchmarkSuiteResult {
-        .init(identity: identity, cases: selection.cases.map { cases[$0.name]! }, executionOrder: order, comparisons: comparisons)
+        .init(identity: identity, benchmarks: selection.entries.map { records[$0.id]! }, executionOrder: order, comparisons: comparisons)
     }
 }

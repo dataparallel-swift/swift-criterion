@@ -38,29 +38,25 @@ private func provenance(_ identity: BenchmarkRunIdentity) throws -> BenchmarkPro
               sources: [.init(identifier: "criterion", revision: .unavailable(reason: "fixture"), dirty: nil)], commandLine: ["bench"])
 }
 
-private func contract(_ execution: BenchmarkExecution = .synchronous, scope: BenchmarkMutationScope = .immutable) throws -> BenchmarkContract {
-    try .init(workloadID: "array.sum/v1", operation: "sum one array of 1000 elements", execution: execution, mutationScope: scope)
-}
-
 private func document(paired: Bool = true, zero: Bool = false, independent: Bool = false,
-                      asynchronous: Bool = false, scope: BenchmarkMutationScope = .immutable) throws -> BenchmarkDocument
+                      asynchronous: Bool = false) throws -> BenchmarkDocument
 {
     let identity = BenchmarkRunIdentity()
     let base = try fixtureResult("base", identity: identity, zero: zero)
     let execution: BenchmarkExecution = asynchronous ? .asynchronous : .synchronous
     let other = try fixtureResult("other", identity: independent ? .init() : identity, execution: execution, offset: 10)
-    let records = try [BenchmarkCaseRecord(result: base, contract: contract(scope: scope)),
-                       BenchmarkCaseRecord(result: other, contract: contract(execution, scope: scope)),
-                       BenchmarkCaseRecord(unsupported: "unsupported", contract: contract(), reason: "missing backend")]
+    let records = try [BenchmarkRecord(result: base),
+                       BenchmarkRecord(result: other),
+                       BenchmarkRecord(unsupported: "unsupported", reason: "missing backend")]
     if !paired {
-        return try .sequential(provenance: provenance(identity), cases: records)
+        return try .sequential(provenance: provenance(identity), benchmarks: records)
     }
     let rounds = base.samples.indices.map { index in
         BenchmarkComparisonRound(multiplier: base.batchMultipliers[index], executionOrder:
-            (index.isMultiple(of: 2) ? ["base", "other"] : ["other", "base"]).map { .init(caseName: $0, sampleIndex: index) })
+            (index.isMultiple(of: 2) ? [base.id, other.id] : [other.id, base.id]).map { .init(benchmarkID: $0, sampleIndex: index) })
     }
-    return try .init(provenance: provenance(identity), cases: records, executionOrder: rounds.flatMap(\.executionOrder),
-                     comparisons: [.init(name: "algorithm", baseline: "base", contenders: ["other"], rounds: rounds)])
+    return try .init(provenance: provenance(identity), benchmarks: records, executionOrder: rounds.flatMap(\.executionOrder),
+                     comparisons: [.init(name: "algorithm", baselineID: base.id, contenderIDs: [other.id], rounds: rounds)])
 }
 
 private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any]) throws -> Void) throws -> Data {
@@ -75,16 +71,16 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
         let decoded = try JSONDecoder().decode(BenchmarkDocument.self, from: original.json())
         #expect(decoded == original)
         #expect(decoded.method.timeUnit == "nanoseconds")
-        #expect(decoded.cases[0].contract.operation == "sum one array of 1000 elements")
-        #expect(decoded.cases[0].result?.samples.count == 4)
+        #expect(decoded.schemaVersion == 2)
+        #expect(decoded.benchmarks[0].result?.samples.count == 4)
         #expect(decoded.comparisonEstimates.count == (paired ? 1 : 0))
     }
 }
 
 @Test func pairedEstimatorUsesMedianOfRoundRatiosAndRetainsUnavailable() throws {
     let doc = try document()
-    let a = try #require(doc.cases[0].result)
-    let b = try #require(doc.cases[1].result)
+    let a = try #require(doc.benchmarks[0].result)
+    let b = try #require(doc.benchmarks[1].result)
     let ratios = zip(a.samples, b.samples).map { $0.nanosecondsPerOperation / $1.nanosecondsPerOperation }.sorted()
     guard case let .available(median, lower, upper, rounds, resamples) = doc.comparisonEstimates[0].estimate else {
         Issue.record("expected available ratio"); return
@@ -99,21 +95,20 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: unavailable.json()) == unavailable)
 }
 
-@Test func comparisonRejectsIndependentRunsModesAndImplicitContracts() throws {
+@Test func comparisonRejectsIndependentRunsAndInconsistentRounds() throws {
     #expect(throws: (any Error).self) { try document(independent: true) }
-    #expect(throws: (any Error).self) { try document(asynchronous: true) }
-    #expect(throws: (any Error).self) { try document(scope: .unspecified) }
+    #expect(try document(asynchronous: true).benchmarks[1].result?.execution == .asynchronous)
     let doc = try document()
-    let sequential = try BenchmarkDocument.sequential(provenance: doc.provenance, cases: doc.cases)
+    let sequential = try BenchmarkDocument.sequential(provenance: doc.provenance, benchmarks: doc.benchmarks)
     #expect(sequential.comparisons.isEmpty)
     #expect(throws: (any Error).self) {
-        try BenchmarkDocument(provenance: doc.provenance, cases: doc.cases,
+        try BenchmarkDocument(provenance: doc.provenance, benchmarks: doc.benchmarks,
                               executionOrder: sequential.executionOrder, comparisons: doc.comparisons)
     }
     let badRound = BenchmarkComparisonRound(multiplier: 999, executionOrder: doc.comparisons[0].rounds[0].executionOrder)
-    let bad = BenchmarkComparison(name: "bad", baseline: "base", contenders: ["other"], rounds: [badRound] + doc.comparisons[0].rounds.dropFirst())
+    let bad = BenchmarkComparisonRecord(name: "bad", baselineID: doc.benchmarks[0].id, contenderIDs: [doc.benchmarks[1].id], rounds: [badRound] + doc.comparisons[0].rounds.dropFirst())
     #expect(throws: (any Error).self) {
-        try BenchmarkDocument(provenance: doc.provenance, cases: doc.cases, executionOrder: doc.executionOrder, comparisons: [bad])
+        try BenchmarkDocument(provenance: doc.provenance, benchmarks: doc.benchmarks, executionOrder: doc.executionOrder, comparisons: [bad])
     }
 }
 
@@ -123,7 +118,7 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     #expect(throws: BenchmarkDocumentError.unsupportedVersion(99)) {
         try JSONDecoder().decode(BenchmarkDocument.self, from: unknown)
     }
-    for key in ["provenance", "method", "executionOrder", "cases", "comparisons", "comparisonEstimates"] {
+    for key in ["provenance", "method", "executionOrder", "benchmarks", "comparisons", "comparisonEstimates"] {
         let data = try mutate(doc) { $0.removeValue(forKey: key) }
         #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkDocument.self, from: data) }
     }
@@ -139,7 +134,7 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
 
 @Test func documentRejectsAlteredCalibrationSchedulesAndDerivedValues() throws {
     let doc = try document()
-    let result = try #require(doc.cases[0].result)
+    let result = try #require(doc.benchmarks[0].result)
     let encoder = JSONEncoder()
     for path in ["statistics", "calibration", "batchMultipliers", "samples"] {
         var raw = try #require(JSONSerialization.jsonObject(with: encoder.encode(result)) as? [String: Any])
@@ -158,7 +153,7 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     }
     let duplicateOrder = doc.executionOrder + [doc.executionOrder[0]]
     #expect(throws: (any Error).self) {
-        try BenchmarkDocument(provenance: doc.provenance, cases: doc.cases, executionOrder: duplicateOrder)
+        try BenchmarkDocument(provenance: doc.provenance, benchmarks: doc.benchmarks, executionOrder: duplicateOrder)
     }
 }
 
@@ -188,8 +183,8 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
 
 @Test func decodingRejectsTamperedIntervalsRoundsAndComparisonEstimates() throws {
     let doc = try document()
-    let record = try #require(doc.cases[0].result)
-    let altered = BenchmarkResult(name: record.name, identity: record.identity, execution: record.execution,
+    let record = try #require(doc.benchmarks[0].result)
+    let altered = BenchmarkResult(name: record.name, id: record.id, description: record.description, identity: record.identity, execution: record.execution,
                                   configuration: record.configuration, calibration: record.calibration,
                                   batchMultipliers: record.batchMultipliers, samples: record.samples,
                                   statistics: .init(descriptive: record.statistics.descriptive, regression: record.statistics.regression,
@@ -205,28 +200,28 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
                                                executionOrder: comparison.rounds[1].executionOrder)
     let rounds = [comparison.rounds[0], duplicateID] + comparison.rounds.dropFirst(2)
     #expect(throws: (any Error).self) {
-        try BenchmarkDocument(provenance: doc.provenance, cases: doc.cases, executionOrder: doc.executionOrder,
-                              comparisons: [.init(name: "duplicate", baseline: "base", contenders: ["other"], rounds: rounds)])
+        try BenchmarkDocument(provenance: doc.provenance, benchmarks: doc.benchmarks, executionOrder: doc.executionOrder,
+                              comparisons: [.init(name: "duplicate", baselineID: doc.benchmarks[0].id, contenderIDs: [doc.benchmarks[1].id], rounds: rounds)])
     }
     let reversed = BenchmarkComparisonRound(multiplier: comparison.rounds[0].multiplier,
                                             executionOrder: comparison.rounds[0].executionOrder.reversed())
     #expect(throws: (any Error).self) {
-        try BenchmarkDocument(provenance: doc.provenance, cases: doc.cases, executionOrder: doc.executionOrder,
-                              comparisons: [.init(name: "order", baseline: "base", contenders: ["other"],
+        try BenchmarkDocument(provenance: doc.provenance, benchmarks: doc.benchmarks, executionOrder: doc.executionOrder,
+                              comparisons: [.init(name: "order", baselineID: doc.benchmarks[0].id, contenderIDs: [doc.benchmarks[1].id],
                                                   rounds: [reversed] + comparison.rounds.dropFirst())])
     }
 }
 
 @Test func comparisonRejectsDifferentConfigurationEvenWithMatchingWorkload() throws {
     let doc = try document()
-    let original = try #require(doc.cases[1].result)
+    let original = try #require(doc.benchmarks[1].result)
     let configuration = try BenchmarkConfiguration(samples: 4, targetSampleNanoseconds: 2, batchMultipliers: [1, 2],
                                                    warmupIterations: 0, statistics: .init(resamples: 30, maximumAttempts: 300))
-    let different = try MeasurementEngine.collect(name: original.name, configuration: configuration, identity: doc.provenance.identity,
+    let different = try MeasurementEngine.collect(name: original.name, configuration: configuration, identity: doc.provenance.identity, id: original.id,
                                                   warmup: { _ in }) { try .init(iterations: $0, elapsedNanoseconds: UInt64($0 * 10)) }
-    let records = try [doc.cases[0], BenchmarkCaseRecord(result: different, contract: doc.cases[1].contract)]
+    let records = try [doc.benchmarks[0], BenchmarkRecord(result: different)]
     #expect(throws: (any Error).self) {
-        try BenchmarkDocument(provenance: doc.provenance, cases: records, executionOrder: doc.executionOrder, comparisons: doc.comparisons)
+        try BenchmarkDocument(provenance: doc.provenance, benchmarks: records, executionOrder: doc.executionOrder, comparisons: doc.comparisons)
     }
 }
 
@@ -238,9 +233,33 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
         Benchmark("async", setup: { 2 }) { value in await Task.yield(); return value },
     ], configuration: config)
     #expect(results[0].identity == results[1].identity)
-    let records = try results.map { try BenchmarkCaseRecord(result: $0, contract: contract($0.execution)) }
-    let original = try BenchmarkDocument.sequential(provenance: provenance(results[0].identity), cases: records)
+    let records = try results.map { try BenchmarkRecord(result: $0) }
+    let original = try BenchmarkDocument.sequential(provenance: provenance(results[0].identity), benchmarks: records)
     let restored = try JSONDecoder().decode(BenchmarkDocument.self, from: original.json())
     #expect(restored == original)
-    #expect(restored.cases.compactMap { $0.result?.execution } == [.synchronous, .asynchronous])
+    #expect(restored.benchmarks.compactMap { $0.result?.execution } == [.synchronous, .asynchronous])
+}
+
+@Test func schemaTwoRequiresOccurrenceIDsAndRejectsOldNameBasedDocuments() throws {
+    #expect(throws: BenchmarkDocumentError.unsupportedVersion(1)) {
+        try JSONDecoder().decode(BenchmarkDocument.self, from: Data(#"{"schemaVersion":1}"#.utf8))
+    }
+    let doc = try document()
+    let duplicate = try mutate(doc) { value in
+        var rows = value["benchmarks"] as! [[String: Any]]
+        rows[1]["id"] = rows[0]["id"]
+        value["benchmarks"] = rows
+    }
+    #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkDocument.self, from: duplicate) }
+    let unknown = try mutate(doc) { value in
+        var order = value["executionOrder"] as! [[String: Any]]
+        order[0]["benchmarkID"] = UUID().uuidString
+        value["executionOrder"] = order
+    }
+    #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkDocument.self, from: unknown) }
+    let missing = try mutate(doc) { value in
+        var rows = value["benchmarks"] as! [[String: Any]]
+        rows[0].removeValue(forKey: "id"); value["benchmarks"] = rows
+    }
+    #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkDocument.self, from: missing) }
 }

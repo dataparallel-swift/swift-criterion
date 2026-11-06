@@ -59,9 +59,7 @@ CriterionCLI supplies the standalone executable interface.
 - ``BenchmarkProvenance``
 - ``BenchmarkEvidence``
 - ``BenchmarkSource``
-- ``BenchmarkContract``
-- ``BenchmarkMutationScope``
-- ``BenchmarkCaseRecord``
+- ``BenchmarkRecord``
 - ``BenchmarkExecutionReference``
 - ``BenchmarkComparison``
 - ``BenchmarkComparisonRound``
@@ -69,8 +67,12 @@ CriterionCLI supplies the standalone executable interface.
 
 ### Register suites and comparisons
 
-- ``BenchmarkCase``
 - ``BenchmarkSuite``
 - ``BenchmarkSuiteResult``
-- ``BenchmarkComparisonPlan``
+- ``BenchmarkComparisonRecord``
 - ``BenchmarkComparisonOrdering``
+
+### Fixture lifecycle
+
+- <doc:DefinitionsAndLifecycle>
+- ``BenchmarkCleanupError``

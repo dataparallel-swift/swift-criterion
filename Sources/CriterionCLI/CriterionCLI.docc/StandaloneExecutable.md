@@ -1,98 +1,89 @@
 # Build a standalone benchmark executable
 
-Keep benchmark definitions in a shared target and call the runner from a small main.
+Start with a closure and an ordinary executable target.
 
-## Create the targets
+## Define and run one benchmark
 
-Add the swift-criterion package to your package dependencies. During local
-integration, a sibling checkout can be referenced with
-`.package(path: "../swift-criterion")`. Create a `BenchmarkDefinitions` target
-that depends on the `Criterion` product, and an executable target named
-`TimingBenchmarks` that depends on `BenchmarkDefinitions` and `CriterionCLI`.
-
-In `BenchmarkDefinitions`, define two implementations of the same declared work:
+Add the `Criterion` and `CriterionCLI` products to your executable target's
+dependencies. During local integration, use `.package(path: "../swift-criterion")`.
+Your `main.swift` can be:
 
 ```swift
 import Criterion
-
-public func makeBenchmarks() throws -> BenchmarkSuite {
-    let contract = try BenchmarkContract(
-        workloadID: "sum-int-1024/v1", operation: "sum one array of 1024 integers",
-        execution: .synchronous, mutationScope: .immutable
-    )
-    let cases = try BenchmarkCase.group("sum", cases: [
-        .init(Benchmark("reduce", setup: { Array(0..<1024) }) {
-            $0.reduce(0, +)
-        }, contract: contract),
-        .init(Benchmark("loop", setup: { Array(0..<1024) }) { values in
-            var result = 0
-            for value in values { result += value }
-            return result
-        }, contract: contract)
-    ])
-    return try BenchmarkSuite(cases: cases, comparisons: [
-        .init("sum algorithms", baseline: "sum/reduce", contenders: ["sum/loop"])
-    ])
-}
-```
-
-The contract describes the complete operation. Criterion chooses how often to
-repeat it. Use your own tests to check each implementation against an independent
-answer before collecting benchmark evidence.
-
-In the executable's `main.swift`, write:
-
-```swift
-import BenchmarkDefinitions
 import CriterionCLI
 
-await BenchmarkCommand.main(try makeBenchmarks())
+let sum = Benchmark("sum", setup: { Array(0..<1024) }) { values in
+    values.reduce(0, +)
+}
+
+await BenchmarkCommand.main([sum])
 ```
 
-The repository's complete standalone example also includes concrete-operation
-implementations, a native async case, an unsupported backend and correctness tests.
+Setup is deferred until the benchmark is selected. Return the computed output;
+the harness chooses repetition counts and observes each output. No operation
+protocol, workload contract, suite wrapper or explicit result construction is needed.
+For work without prepared input, omit `setup` and use a zero-argument closure.
 
-## Build and run
-
-Build once in release mode, then run the executable directly. These commands use
-the usual SwiftPM binary path; `swift build -c release --show-bin-path` reports it
-when your configuration uses another location.
+Build once in release mode, then run the executable directly:
 
 ```sh
 swift build -c release --product TimingBenchmarks
 .build/release/TimingBenchmarks --list
-.build/release/TimingBenchmarks --filter sum/ --smoke
-.build/release/TimingBenchmarks --filter sum/ --samples 40 --target-ms 100 \
-  --resamples 2000 --round-seed 42 --output results.json
-.build/release/TimingBenchmarks --help
+.build/release/TimingBenchmarks --smoke
+.build/release/TimingBenchmarks --samples 40 --target-ms 100 --resamples 2000 --output results.json
 ```
 
-``BenchmarkCommand/usage`` describes the available flags. Listing and filtering
-leave setup deferred. A smoke run performs a fixed number of operations without
-timing or statistical output. Full runs print timing estimates and optional paired
-ratios, retaining unavailable estimates explicitly. JSON paths must be new.
+`swift build -c release --show-bin-path` reports the binary directory if your
+configuration uses another location. ``BenchmarkCommand/usage`` describes flags.
+A smoke run performs fixed-count work without timing or statistical output.
+Listing/filtering does not set up unselected definitions. Output paths must be new.
+The repository's `Examples/Standalone` package contains this introductory example.
 
-Explicit comparison plans collect complete shuffled rounds when all their members
-are selected. Selecting only one member runs that case independently. Organizational
-grouping alone does not create paired estimates. Async comparison members must
-share the same execution and workload contract; their operations are awaited to
-completion on the caller's isolation context.
+## Compare implementations
 
-## Stamp provenance and handle errors
+The intermediate `Examples/Comparisons` package shares definitions between a thin
+main and independent answer tests. It demonstrates optional concrete-operation
+protocols, async execution, unsupported backends and matched comparisons.
 
-Pass ``BenchmarkCommandMetadata`` to stamp your toolchain, build flags, source
-revisions and intentional environment settings. Unstamped fields are explicitly
-unavailable. The command records effective options and argv; it does not inspect
-repositories or launch discovery tools. Generate reliable build metadata outside
-the measurement process.
+A comparison contains its members directly:
 
-``BenchmarkCommand/main(_:metadata:isolation:)`` prints failures and exits nonzero.
-A setup or operation failure stops the entire suite and produces no JSON result.
-For programmatic arguments and error handling, use
-``BenchmarkCommand/run(_:arguments:executableName:metadata:isolation:)``. For direct
-library use, call `BenchmarkRunner.run` or `runAsync` with a `BenchmarkSuite`; pass
-its structured result and your provenance to `document(provenance:)` when needed.
+```swift
+let reduce = Benchmark("reduce", setup: { Array(0..<1024) }) { $0.reduce(0, +) }
+let loop = Benchmark("loop", setup: { Array(0..<1024) }) { values in
+    var total = 0
+    for value in values { total += value }
+    return total
+}
+let suite = try BenchmarkSuite(comparisons: [
+    BenchmarkComparison("sum", baseline: reduce, contenders: [loop],
+                        description: "Sum one array of 1024 integers")
+])
+await BenchmarkCommand.main(suite)
+```
 
-Tests can call `BenchmarkRunner.smoke` or `smokeAsync` on the same suite and keep
-answer assertions in their own test code. A future memory executable can reuse
-the definition target while linking its own instrumentation.
+Do not repeat comparison members in `benchmarks:` unless you also want independent
+runs. Every placement gets fresh setup, samples and teardown. Repeated values and
+names are allowed without warnings or deduplication. Names are labels for selection;
+occurrence IDs distinguish results, and text output disambiguates repeated labels.
+
+Complete selected comparisons collect seeded shuffled rounds. A filter selecting
+only some members runs those occurrences independently. `BenchmarkGroup` is optional
+name organization and never requests pairing. Unsupported members are reported;
+a comparison containing one has no rounds and an unavailable estimate. The caller
+owns whether a comparison is meaningful, including across sync/async implementations.
+
+## Lifecycle and programmatic use
+
+Optional `teardown` receives the prepared input and runs outside measurement after
+successful setup, including failure/cancellation paths. Compare the lifecycle and
+cleanup-error contracts in Criterion's public API. It is not a per-operation reset.
+
+Use ``BenchmarkCommand``'s `run` overloads for explicit arguments and error handling;
+`main` reads argv, prints output and exits nonzero on any failure. Neither execution
+nor teardown failure publishes a successful document. Direct library callers can
+use `BenchmarkRunner.run`/`runAsync` on an array or a suite. Array runs return measured
+results; suite runs additionally retain unsupported and comparison evidence.
+
+Stamp toolchain, build flags, revisions and intentional environment settings with
+``BenchmarkCommandMetadata``. Unstamped values are explicitly unavailable. A future
+memory executable can import a shared definition target without CriterionCLI.

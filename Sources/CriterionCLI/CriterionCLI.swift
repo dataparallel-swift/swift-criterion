@@ -79,16 +79,17 @@ public enum BenchmarkCommand {
         if options.action == .help {
             return .init(text: usage, document: nil)
         }
-        let selected = suite.cases.filter { options.matches($0.name) }
+        let selected = suite.definitions.filter { options.matches($0.name) }
         guard !selected.isEmpty else { throw BenchmarkCommandError("no benchmark cases selected") }
         // Validate metadata before expensive work, without running discovery commands.
         _ = try metadata.provenance(.init(), commandLine: [executableName] + arguments)
         if options.action == .list {
-            return .init(text: selected.map { entry in
+            return .init(text: selected.enumerated().map { index, entry in
+                let label = selected.filter { $0.name == entry.name }.count > 1 ? "\(entry.name) [occurrence \(index + 1)]" : entry.name
                 if let reason = entry.unsupportedReason {
-                    return "\(entry.name) [unsupported: \(reason)]"
+                    return "\(label) [unsupported: \(reason)]"
                 }
-                return "\(entry.name) [\(entry.contract.execution.rawValue)]"
+                return "\(label) [\(entry.execution!.rawValue)]"
             }.joined(separator: "\n"), document: nil)
         }
         if options.action == .smoke {
@@ -112,7 +113,7 @@ public enum BenchmarkCommand {
 
     /// Thin executable entry point. Reads argv, writes stdout/stderr, and exits
     /// nonzero on any argument, execution or publication failure. Library/test
-    /// callers that need error handling should use ``run(_:arguments:executableName:metadata:isolation:)``.
+    /// callers that need error handling should use `run`.
     public static func main(_ suite: BenchmarkSuite, metadata: BenchmarkCommandMetadata = .init(),
                             isolation: isolated (any Actor)? = #isolation) async
     {
@@ -129,6 +130,19 @@ public enum BenchmarkCommand {
             FileHandle.standardError.write(Data("error: \(message)\n".utf8))
             exit(1)
         }
+    }
+
+    /// Array convenience; suite registration is optional.
+    public static func run(_ benchmarks: [Benchmark], arguments: [String], executableName: String = "benchmarks",
+                           metadata: BenchmarkCommandMetadata = .init(), isolation: isolated (any Actor)? = #isolation) async throws -> BenchmarkCommandResult
+    {
+        try await run(BenchmarkSuite(benchmarks: benchmarks), arguments: arguments, executableName: executableName, metadata: metadata, isolation: isolation)
+    }
+
+    /// Thin executable convenience for ordinary benchmark arrays.
+    public static func main(_ benchmarks: [Benchmark], metadata: BenchmarkCommandMetadata = .init(), isolation: isolated (any Actor)? = #isolation) async {
+        do { try await main(BenchmarkSuite(benchmarks: benchmarks), metadata: metadata, isolation: isolation) }
+        catch { FileHandle.standardError.write(Data("error: \(error)\n".utf8)); exit(1) }
     }
 
     public static let usage = """

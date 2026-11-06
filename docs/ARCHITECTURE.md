@@ -85,14 +85,15 @@ Batch-average ns/op is throughput evidence, not an individual-invocation latency
 distribution. Neither a high R² nor a narrow interval establishes preserved
 work, equivalent kernels or an undisturbed environment.
 
-Ordinary groups organize names. Explicit BenchmarkComparisonPlan entries name a baseline and
-request shuffled matched rounds in a BenchmarkSuite. Partial selections run
+Ordinary groups organize names. Explicit BenchmarkComparison definitions own their baseline and contenders
+and request shuffled matched rounds in an optional BenchmarkSuite. Partial selections run
 independently. Comparison member-order seeds are separate from the multiplier
 and bootstrap seeds. All comparison fixtures coexist through their rounds;
 independent fixtures are released after each case. Paired estimates use median within-round ratios
 and the interval for that estimator, not a ratio of independently fitted slopes.
-Matching round identity and compatible measured boundaries are required;
-consumer tests establish equivalent work. Cross-process campaign coordination
+Occurrence IDs and complete recorded rounds establish mechanical pairing;
+callers own whether comparing the declared operations is meaningful. Names may
+repeat and never identify results. Each placement gets independent setup and cleanup. Cross-process campaign coordination
 is outside the initial library scope.
 
 Only calibrated batches are initially collected. A future individual-operation
@@ -123,7 +124,7 @@ registered/direct equivalence or infer preservation of uninspected consumer kern
 
 ## Failure and persistence
 
-Setup or operation throws abort the suite immediately. Library execution throws
+Setup, operation or teardown throws abort the suite immediately. Library execution throws
 to its caller with benchmark/phase context; the CLI exits nonzero. An incomplete
 batch is never a successful timing observation. Cooperative cancellation also
 stops execution. No partial-results or continue-after-failure API is required
@@ -144,3 +145,8 @@ scheduling, failure semantics and work preservation.
 
 Criterion owns reusable measurement and statistical analysis. Consumers own
 application topology, benchmark definitions and numerical correctness.
+
+Definition/lifecycle usage is explained in the public DocC article
+[Definitions and lifecycle](../Sources/Criterion/Criterion.docc/DefinitionsAndLifecycle.md).
+The host lifecycle registers successful setup before checking cancellation again,
+so the prepared resource remains reachable for cleanup on all post-setup exits.

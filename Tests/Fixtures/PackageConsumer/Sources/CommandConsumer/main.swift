@@ -17,7 +17,6 @@ import CriterionCLI
 import Foundation
 
 enum DeliberateFailure: Error { case rejected }
-let contract = try BenchmarkContract(workloadID: "int", operation: "one addition", execution: .synchronous, mutationScope: .immutable)
 let forbidSetup = ProcessInfo.processInfo.environment["CRITERION_FORBID_SETUP"] == "1"
 let fail = ProcessInfo.processInfo.environment["CRITERION_FAIL"] == "1"
 let first = Benchmark("first", setup: {
@@ -37,8 +36,8 @@ let later = Benchmark("later", setup: {
     }
     return 10
 }) { $0 + 1 }
-let suite = try BenchmarkSuite(cases: [
-    .init(first, contract: contract), .init(later, contract: contract),
-    .init(unsupported: "gpu", contract: contract, reason: "fixture has no backend"),
+let suite = try BenchmarkSuite(benchmarks: [
+    first, later,
+    .unsupported("gpu", reason: "fixture has no backend"),
 ])
 await BenchmarkCommand.main(suite)

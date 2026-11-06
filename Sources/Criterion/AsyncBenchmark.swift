@@ -33,16 +33,18 @@ public extension Benchmark {
     /// reference-input mutation remain the caller's responsibility.
     @inlinable
     init<Input, Failure: Error>(
-        _ name: String,
+        _ name: String, description: String? = nil,
         setup: nonisolated(nonsending) @escaping () async throws -> Input,
+        teardown: nonisolated(nonsending) @escaping (Input) async throws -> Void = { _ in },
         operation: nonisolated(nonsending) @escaping (Input) async throws(Failure) -> some Any
     ) {
-        self.name = name
+        self.name = name; self.description = description; unsupportedReason = nil
         body = .asynchronous {
             let input = try await setup()
             return PreparedAsyncBenchmark(
                 warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
-                batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation) }
+                batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation) },
+                teardown: { try await teardown(input) }
             )
         }
     }
@@ -51,18 +53,30 @@ public extension Benchmark {
     /// as the async closure initializer, with a specialization opportunity.
     @inlinable
     init<Operation: AsyncBenchmarkOperation>(
-        _ name: String,
+        _ name: String, description: String? = nil,
         setup: nonisolated(nonsending) @escaping () async throws -> Operation.Input,
+        teardown: nonisolated(nonsending) @escaping (Operation.Input) async throws -> Void = { _ in },
         operation: Operation
     ) {
-        self.name = name
+        self.name = name; self.description = description; unsupportedReason = nil
         body = .asynchronous {
             let input = try await setup()
             return PreparedAsyncBenchmark(
                 warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
-                batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation.run) }
+                batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation.run) },
+                teardown: { try await teardown(input) }
             )
         }
+    }
+
+    /// Async operation without prepared input, inheriting caller isolation.
+    @inlinable
+    init<Failure: Error>(_ name: String, description: String? = nil,
+                         teardown: nonisolated(nonsending) @escaping () async throws -> Void = {},
+                         operation: nonisolated(nonsending) @escaping () async throws(Failure) -> some Any)
+    {
+        self.init(name, description: description, setup: { () }, teardown: { _ in try await teardown() },
+                  operation: { (_: Void) async throws(Failure) in try await operation() })
     }
 }
 
@@ -70,13 +84,15 @@ public extension Benchmark {
 struct PreparedAsyncBenchmark {
     @usableFromInline let warmup: nonisolated(nonsending) (Int) async throws -> Void
     @usableFromInline let batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
+    @usableFromInline let teardown: nonisolated(nonsending) () async throws -> Void
 
     @usableFromInline
     init(warmup: nonisolated(nonsending) @escaping (Int) async throws -> Void,
-         batch: nonisolated(nonsending) @escaping (Int) async throws -> BatchObservation)
+         batch: nonisolated(nonsending) @escaping (Int) async throws -> BatchObservation,
+         teardown: nonisolated(nonsending) @escaping () async throws -> Void = {})
     {
         self.warmup = warmup
-        self.batch = batch
+        self.batch = batch; self.teardown = teardown
     }
 }
 
@@ -90,6 +106,7 @@ public extension BenchmarkRunner {
         _ name: String, configuration: BenchmarkConfiguration = .standard,
         isolation: isolated (any Actor)? = #isolation,
         setup: nonisolated(nonsending) () async throws -> Input,
+        teardown: nonisolated(nonsending) (Input) async throws -> Void = { _ in },
         operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
     ) async throws -> BenchmarkResult {
         guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
@@ -101,9 +118,9 @@ public extension BenchmarkRunner {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error)
         }
-        return try await collectAsync(name: name, configuration: configuration, identity: identity, isolation: isolation,
-                                      warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
-                                      batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation) })
+        return try await BenchmarkLifecycle.runAsync(name, isolation: isolation, body: { try await collectAsync(name: name, configuration: configuration, identity: identity, isolation: isolation,
+                                                                                                                warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
+                                                                                                                batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation) }) }, teardown: { try await teardown(input) })
     }
 
     /// Direct concrete async operation path with nonescaping setup, using the
@@ -113,6 +130,7 @@ public extension BenchmarkRunner {
         _ name: String, configuration: BenchmarkConfiguration = .standard,
         isolation: isolated (any Actor)? = #isolation,
         setup: nonisolated(nonsending) () async throws -> Operation.Input,
+        teardown: nonisolated(nonsending) (Operation.Input) async throws -> Void = { _ in },
         operation: Operation
     ) async throws -> BenchmarkResult {
         guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
@@ -124,9 +142,9 @@ public extension BenchmarkRunner {
         } catch {
             throw BenchmarkExecutionError(benchmark: name, phase: .setup, underlying: error)
         }
-        return try await collectAsync(name: name, configuration: configuration, identity: identity, isolation: isolation,
-                                      warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
-                                      batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation.run) })
+        return try await BenchmarkLifecycle.runAsync(name, isolation: isolation, body: { try await collectAsync(name: name, configuration: configuration, identity: identity, isolation: isolation,
+                                                                                                                warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation.run) },
+                                                                                                                batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation.run) }) }, teardown: { try await teardown(input) })
     }
 
     /// Executes selected sync/async cases sequentially on the caller's isolation
@@ -139,22 +157,9 @@ public extension BenchmarkRunner {
         isolation: isolated (any Actor)? = #isolation,
         matching: (String) -> Bool = { _ in true }
     ) async throws -> [BenchmarkResult] {
-        let identity = BenchmarkRunIdentity()
-        var results: [BenchmarkResult] = []
-        for benchmark in try selected(benchmarks, matching: matching) {
-            switch benchmark.body {
-            case let .synchronous(prepare):
-                let prepared = try MeasurementEngine.perform(benchmark.name, .setup, prepare)
-                try results.append(collect(name: benchmark.name, configuration: configuration, identity: identity,
-                                           warmup: prepared.warmup, batch: prepared.batch))
-            case let .asynchronous(prepare):
-                let prepared = try await MeasurementEngine.performAsync(benchmark.name, .setup, isolation: isolation, prepare)
-                let result = try await collectAsync(name: benchmark.name, configuration: configuration, identity: identity, isolation: isolation,
-                                                    warmup: prepared.warmup, batch: prepared.batch)
-                results.append(result)
-            }
-        }
-        return results
+        let selected = try selected(benchmarks, matching: matching)
+        guard !selected.isEmpty else { return [] }
+        return try await runAsync(BenchmarkSuite(benchmarks: selected), configuration: configuration, isolation: isolation).benchmarks.compactMap(\.result)
     }
 
     /// Executes an organizational group using qualified names. Cases remain
@@ -174,21 +179,10 @@ public extension BenchmarkRunner {
         isolation: isolated (any Actor)? = #isolation,
         matching: (String) -> Bool = { _ in true }
     ) async throws {
-        guard (1 ... maximumExactIterations).contains(iterations) else {
-            throw BenchmarkError.invalidConfiguration("smoke iterations must be in 1...2^53")
-        }
-        for benchmark in try selected(benchmarks, matching: matching) {
-            switch benchmark.body {
-            case let .synchronous(prepare):
-                let prepared = try MeasurementEngine.perform(benchmark.name, .setup, prepare)
-                try MeasurementEngine.perform(benchmark.name, .smoke) { try prepared.warmup(iterations) }
-            case let .asynchronous(prepare):
-                let prepared = try await MeasurementEngine.performAsync(benchmark.name, .setup, isolation: isolation, prepare)
-                try await MeasurementEngine.performAsync(benchmark.name, .smoke, isolation: isolation) {
-                    try await prepared.warmup(iterations)
-                }
-            }
-        }
+        try validateSmokeIterations(iterations)
+        let selected = try selected(benchmarks, matching: matching)
+        guard !selected.isEmpty else { return }
+        try await smokeAsync(BenchmarkSuite(benchmarks: selected), iterations: iterations, isolation: isolation)
     }
 }
 
