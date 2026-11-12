@@ -20,7 +20,9 @@ import Foundation
 enum AsyncOperationLoop {
     @inlinable
     static func repeatOperations<Input, Failure: Error>(
-        _ input: Input, iterations: Int, isolation _: isolated (any Actor)? = #isolation,
+        _ input: Input,
+        iterations: Int,
+        isolation _: isolated (any Actor)? = #isolation,
         operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
     ) async throws(Failure) {
         for _ in 0 ..< iterations {
@@ -37,7 +39,9 @@ enum AsyncOperationLoop {
 
     @inlinable
     static func timed<Input, Failure: Error>(
-        _ input: Input, iterations: Int, isolation: isolated (any Actor)? = #isolation,
+        _ input: Input,
+        iterations: Int,
+        isolation: isolated (any Actor)? = #isolation,
         operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
     ) async throws -> BatchObservation {
         let start = DispatchTime.now().uptimeNanoseconds
@@ -50,13 +54,20 @@ enum AsyncOperationLoop {
 
 extension MeasurementEngine {
     static func collectAsync(
-        name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(), id: UUID = UUID(), description: String? = nil,
+        id: UUID = UUID(),
+        name: String,
+        description: String? = nil,
+        identity: BenchmarkRunIdentity = .init(),
+        configuration: BenchmarkConfiguration,
         isolation: isolated (any Actor)? = #isolation,
         warmup: nonisolated(nonsending) (Int) async throws -> Void,
         batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
     ) async throws -> BenchmarkResult {
         if configuration.warmupIterations > 0 {
-            try await performAsync(name, .warmup, isolation: isolation) { try await warmup(configuration.warmupIterations) }
+            try await performAsync(name, .warmup, isolation: isolation) {
+                try await
+                    warmup(configuration.warmupIterations)
+            }
         }
         let calibration = try await performAsync(name, .calibration, isolation: isolation) {
             try await calibrateAsync(configuration: configuration, isolation: isolation, batch: batch)
@@ -69,12 +80,22 @@ extension MeasurementEngine {
             let sample = try await performAsync(name, .measurement, isolation: isolation) { try await batch(iterations) }
             samples.append(sample)
         }
-        return try finish(name: name, identity: identity, id: id, description: description, execution: .asynchronous, configuration: configuration,
-                          calibration: calibration, multipliers: multipliers, samples: samples)
+        return try finish(
+            id: id,
+            name: name,
+            description: description,
+            identity: identity,
+            execution: .asynchronous,
+            configuration: configuration,
+            calibration: calibration,
+            multipliers: multipliers,
+            samples: samples
+        )
     }
 
     static func calibrateAsync(
-        configuration: BenchmarkConfiguration, isolation _: isolated (any Actor)? = #isolation,
+        configuration: BenchmarkConfiguration,
+        isolation _: isolated (any Actor)? = #isolation,
         batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
     ) async throws -> CalibrationRecord {
         var state = CalibrationState(configuration)
@@ -88,7 +109,9 @@ extension MeasurementEngine {
     }
 
     static func performAsync<T>(
-        _ name: String, _ phase: BenchmarkPhase, isolation _: isolated (any Actor)? = #isolation,
+        _ name: String,
+        _ phase: BenchmarkPhase,
+        isolation _: isolated (any Actor)? = #isolation,
         _ body: nonisolated(nonsending) () async throws -> T
     ) async throws -> T {
         do {

@@ -65,6 +65,7 @@ enum Driver {
         let state = State()
         runBatch(state, count: 10) { Token($0) }
         precondition(state.live == 0 && state.completed == 10)
+
         do {
             try await runAsyncBatch(state, count: 10) { state in
                 MainActor.assertIsolated()
@@ -79,6 +80,7 @@ enum Driver {
         } catch ProbeFailure.expected {
             precondition(state.live == 0 && state.completed == 15)
         }
+
         let registeredAsync = AsyncRegisteredCase(state) { value in
             MainActor.assertIsolated()
             await Task.yield()
@@ -91,8 +93,10 @@ enum Driver {
         // Diagnostic mechanism costs, not benchmark estimates. Print each raw
         // batch duration; there are no thresholds or baseline subtraction.
         for (name, batch) in [
-            ("source-sink", sourceSink), ("output-only", outputOnly),
-            ("input-output", inputOutput), ("register-barrier", registerBarrier),
+            ("source-sink", sourceSink),
+            ("output-only", outputOnly),
+            ("input-output", inputOutput),
+            ("register-barrier", registerBarrier),
         ] {
             for _ in 0 ..< 7 {
                 let start = DispatchTime.now().uptimeNanoseconds
@@ -107,6 +111,7 @@ enum Driver {
             let duration = DispatchTime.now().uptimeNanoseconds - start
             print("mechanism-only,\(count),\(duration)")
         }
+
         print("lifetime, caller-isolation, suspension and fail-fast checks passed")
     }
 

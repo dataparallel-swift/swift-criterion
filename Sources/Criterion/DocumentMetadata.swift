@@ -31,6 +31,24 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
     public let teardownPolicy = "onceAfterSuccessfulSetup-excluded-evenOnFailure"
     public let warmupPolicy = "fixedCount-excluded"
     public let outputPolicy = "observeAndReleaseEveryOperation-included"
+
+    private var identifiers: [(String, String)] {
+        [("collection", collection),
+         ("timeUnit", timeUnit),
+         ("operationUnit", operationUnit),
+         ("absoluteEstimator", absoluteEstimator),
+         ("slopeInterval", slopeInterval),
+         ("comparisonEstimator", comparisonEstimator),
+         ("comparisonInterval", comparisonInterval),
+         ("randomGenerator", randomGenerator),
+         ("schedule", schedule),
+         ("calibration", calibration),
+         ("fixturePolicy", fixturePolicy),
+         ("teardownPolicy", teardownPolicy),
+         ("warmupPolicy", warmupPolicy),
+         ("outputPolicy", outputPolicy)]
+    }
+
     public init() {}
 
     /// Let-property defaults would otherwise make synthesized decoding ignore
@@ -39,7 +57,10 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
         self.init()
         let values = try decoder.container(keyedBy: MethodKey.self)
         for (key, expected) in identifiers {
-            try requireDocument(values.decode(String.self, forKey: MethodKey(key)) == expected, "unsupported method \(key)")
+            try requireDocument(
+                values.decode(String.self, forKey: MethodKey(key)) == expected,
+                "unsupported method \(key)"
+            )
         }
     }
 
@@ -49,18 +70,11 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
             try values.encode(value, forKey: MethodKey(key))
         }
     }
-
-    private var identifiers: [(String, String)] {
-        [("collection", collection), ("timeUnit", timeUnit), ("operationUnit", operationUnit),
-         ("absoluteEstimator", absoluteEstimator), ("slopeInterval", slopeInterval),
-         ("comparisonEstimator", comparisonEstimator), ("comparisonInterval", comparisonInterval),
-         ("randomGenerator", randomGenerator), ("schedule", schedule), ("calibration", calibration),
-         ("fixturePolicy", fixturePolicy), ("teardownPolicy", teardownPolicy), ("warmupPolicy", warmupPolicy), ("outputPolicy", outputPolicy)]
-    }
 }
 
 private struct MethodKey: CodingKey {
     let stringValue: String
+
     var intValue: Int? {
         nil
     }
@@ -84,6 +98,12 @@ public enum BenchmarkEvidence: Sendable, Equatable, Codable {
     case known(String)
     case unavailable(reason: String)
 
+    private enum CodingKeys: CodingKey {
+        case status
+        case value
+        case reason
+    }
+
     func validate() throws {
         switch self {
         case let .known(value): try requireText(value, "provenance value")
@@ -91,7 +111,6 @@ public enum BenchmarkEvidence: Sendable, Equatable, Codable {
         }
     }
 
-    private enum CodingKeys: CodingKey { case status, value, reason }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         switch try values.decode(String.self, forKey: .status) {
@@ -106,8 +125,12 @@ public enum BenchmarkEvidence: Sendable, Equatable, Codable {
         try validate()
         var values = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .known(value): try values.encode("known", forKey: .status); try values.encode(value, forKey: .value)
-        case let .unavailable(reason): try values.encode("unavailable", forKey: .status); try values.encode(reason, forKey: .reason)
+        case let .known(value):
+            try values.encode("known", forKey: .status)
+            try values.encode(value, forKey: .value)
+        case let .unavailable(reason):
+            try values.encode("unavailable", forKey: .status)
+            try values.encode(reason, forKey: .reason)
         }
     }
 }
@@ -117,13 +140,21 @@ public struct BenchmarkSource: Sendable, Codable, Equatable {
     public let revision: BenchmarkEvidence
     /// Nil means unknown dirty state, not a clean checkout.
     public let dirty: Bool?
+
+    private struct Payload: Decodable {
+        let identifier: String
+        let revision: BenchmarkEvidence
+        let dirty: Bool?
+    }
+
     public init(identifier: String, revision: BenchmarkEvidence, dirty: Bool?) throws {
         try requireText(identifier, "source identifier")
         try revision.validate()
-        self.identifier = identifier; self.revision = revision; self.dirty = dirty
+        self.identifier = identifier
+        self.revision = revision
+        self.dirty = dirty
     }
 
-    private struct Payload: Decodable { let identifier: String; let revision: BenchmarkEvidence; let dirty: Bool? }
     public init(from decoder: any Decoder) throws {
         let p = try Payload(from: decoder)
         try self.init(identifier: p.identifier, revision: p.revision, dirty: p.dirty)
@@ -143,37 +174,69 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
     public let commandLine: [String]
     public let environment: [String: String]
 
+    private struct Payload: Decodable {
+        let identity: BenchmarkRunIdentity
+        let operatingSystem: String
+        let architecture: String
+        let logicalProcessorCount: Int
+        let toolchain: BenchmarkEvidence
+        let buildConfiguration: BenchmarkEvidence
+        let sources: [BenchmarkSource]
+        let commandLine: [String]
+        let environment: [String: String]
+    }
+
     /// Requires nonblank OS/architecture, a positive processor count and unique,
     /// nonempty source identifiers. Include a `criterion` source entry; its
     /// revision may be explicitly unavailable. Environment entries are supplied
     /// intentionally by the caller, not copied from the whole process environment.
-    public init(identity: BenchmarkRunIdentity, operatingSystem: String, architecture: String, logicalProcessorCount: Int,
-                toolchain: BenchmarkEvidence, buildConfiguration: BenchmarkEvidence, sources: [BenchmarkSource],
-                commandLine: [String], environment: [String: String] = [:]) throws
-    {
-        try requireText(operatingSystem, "operating system"); try requireText(architecture, "architecture")
+    public init(
+        identity: BenchmarkRunIdentity,
+        operatingSystem: String,
+        architecture: String,
+        logicalProcessorCount: Int,
+        toolchain: BenchmarkEvidence,
+        buildConfiguration: BenchmarkEvidence,
+        sources: [BenchmarkSource],
+        commandLine: [String],
+        environment: [String: String] = [:]
+    ) throws {
+        try requireText(operatingSystem, "operating system")
+        try requireText(architecture, "architecture")
         try requireDocument(logicalProcessorCount > 0, "processor count must be positive")
-        try toolchain.validate(); try buildConfiguration.validate()
-        try requireDocument(Set(sources.map(\.identifier)).count == sources.count && sources.contains { $0.identifier == "criterion" },
-                            "unique sources including criterion are required")
+        try toolchain.validate()
+        try buildConfiguration.validate()
+        try requireDocument(
+            Set(sources.map(\.identifier)).count == sources.count && sources.contains { $0.identifier == "criterion" },
+            "unique sources including criterion are required"
+        )
         for key in environment.keys {
             try requireText(key, "environment key")
         }
-        self.identity = identity; self.operatingSystem = operatingSystem; self.architecture = architecture
-        self.logicalProcessorCount = logicalProcessorCount; self.toolchain = toolchain; self.buildConfiguration = buildConfiguration
-        self.sources = sources; self.commandLine = commandLine; self.environment = environment
-    }
 
-    private struct Payload: Decodable {
-        let identity: BenchmarkRunIdentity; let operatingSystem: String; let architecture: String; let logicalProcessorCount: Int
-        let toolchain: BenchmarkEvidence; let buildConfiguration: BenchmarkEvidence; let sources: [BenchmarkSource]
-        let commandLine: [String]; let environment: [String: String]
+        self.identity = identity
+        self.operatingSystem = operatingSystem
+        self.architecture = architecture
+        self.logicalProcessorCount = logicalProcessorCount
+        self.toolchain = toolchain
+        self.buildConfiguration = buildConfiguration
+        self.sources = sources
+        self.commandLine = commandLine
+        self.environment = environment
     }
 
     public init(from decoder: any Decoder) throws {
         let p = try Payload(from: decoder)
-        try self.init(identity: p.identity, operatingSystem: p.operatingSystem, architecture: p.architecture,
-                      logicalProcessorCount: p.logicalProcessorCount, toolchain: p.toolchain, buildConfiguration: p.buildConfiguration,
-                      sources: p.sources, commandLine: p.commandLine, environment: p.environment)
+        try self.init(
+            identity: p.identity,
+            operatingSystem: p.operatingSystem,
+            architecture: p.architecture,
+            logicalProcessorCount: p.logicalProcessorCount,
+            toolchain: p.toolchain,
+            buildConfiguration: p.buildConfiguration,
+            sources: p.sources,
+            commandLine: p.commandLine,
+            environment: p.environment
+        )
     }
 }

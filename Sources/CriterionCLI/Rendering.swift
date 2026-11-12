@@ -40,19 +40,25 @@ extension BenchmarkCommand {
             case let .available(fit):
                 var row = "\(label(entry.id)): \(number(fit.slopeNanoseconds)) ns/op"
                 switch result.statistics.slopeBootstrap {
-                case let .available(lower, upper, _): row += " (95% CI \(number(lower))…\(number(upper)))"
-                case let .unavailable(reason, _): row += " (CI unavailable: \(reason.rawValue))"
+                case let .available(lower, upper, _):
+                    row += " (95% CI \(number(lower))…\(number(upper)))"
+                case let .unavailable(reason, _):
+                    row += " (CI unavailable: \(reason.rawValue))"
                 }
                 rows.append(row)
-            case let .unavailable(reason, _): rows.append("\(label(entry.id)): timing unavailable (\(reason.rawValue))")
+            case let .unavailable(reason, _):
+                rows.append("\(label(entry.id)): timing unavailable (\(reason.rawValue))")
             }
         }
         for estimate in document.comparisonEstimates {
             let comparison = document.comparisons.first { $0.id == estimate.comparisonID }!
             switch estimate.estimate {
             case let .available(median, lower, upper, rounds, _):
-                rows.append("\(comparison.name): \(label(comparison.baselineID))/\(label(estimate.contenderID)) \(number(median))× (95% CI \(number(lower))…\(number(upper)); \(rounds) rounds)")
-            case let .unavailable(reason): rows.append("\(comparison.name): \(label(estimate.contenderID)) comparison unavailable (\(reason))")
+                rows.append(
+                    "\(comparison.name): \(label(comparison.baselineID))/\(label(estimate.contenderID)) \(number(median))× (95% CI \(number(lower))…\(number(upper)); \(rounds) rounds)"
+                )
+            case let .unavailable(reason):
+                rows.append("\(comparison.name): \(label(estimate.contenderID)) comparison unavailable (\(reason))")
             }
         }
         return rows.joined(separator: "\n")

@@ -30,27 +30,36 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
     public let resamples: Int
     public let maximumAttempts: Int
     public let seed: UInt64
+    public static let standard = try! StatisticsConfiguration()
+
+    private enum CodingKeys: CodingKey {
+        case resamples
+        case maximumAttempts
+        case seed
+    }
 
     /// Requires positive resamples and an attempt budget at least that large.
-    public init(resamples: Int = 2000, maximumAttempts: Int = 20000,
-                seed: UInt64 = 0x243F_6A88_85A3_08D3) throws
-    {
+    public init(
+        resamples: Int = 2000,
+        maximumAttempts: Int = 20000,
+        seed: UInt64 = 0x243F_6A88_85A3_08D3
+    ) throws {
         guard resamples > 0, maximumAttempts >= resamples else {
             throw BenchmarkError.invalidConfiguration("bootstrap requires 0 < resamples <= maximumAttempts")
         }
+
         self.resamples = resamples
         self.maximumAttempts = maximumAttempts
         self.seed = seed
     }
 
-    public static let standard = try! StatisticsConfiguration()
-
-    private enum CodingKeys: CodingKey { case resamples, maximumAttempts, seed }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(resamples: values.decode(Int.self, forKey: .resamples),
-                      maximumAttempts: values.decode(Int.self, forKey: .maximumAttempts),
-                      seed: values.decode(UInt64.self, forKey: .seed))
+        try self.init(
+            resamples: values.decode(Int.self, forKey: .resamples),
+            maximumAttempts: values.decode(Int.self, forKey: .maximumAttempts),
+            seed: values.decode(UInt64.self, forKey: .seed)
+        )
     }
 }
 
@@ -65,16 +74,32 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
     public let maximumIterationsPerBatch: Int
     public let scheduleSeed: UInt64
     public let statistics: StatisticsConfiguration
+    public static let standard = try! BenchmarkConfiguration()
+
+    private enum CodingKeys: CodingKey {
+        case samples
+        case targetSampleNanoseconds
+        case batchMultipliers
+        case warmupIterations
+        case maximumCalibrationBatches
+        case maximumIterationsPerBatch
+        case scheduleSeed
+        case statistics
+    }
 
     /// Requires distinct positive multipliers (at least two), enough samples to
     /// cover every level, a positive target and calibration budget, and an
     /// iteration limit in `max(batchMultipliers)...2^53`. Warmup may be zero.
-    public init(samples: Int = 40, targetSampleNanoseconds: UInt64 = 100_000_000,
-                batchMultipliers: [Int] = [1, 2, 3, 4, 5], warmupIterations: Int = 1,
-                maximumCalibrationBatches: Int = 20, maximumIterationsPerBatch: Int = 1 << 30,
-                scheduleSeed: UInt64 = 0xA076_1D64_78BD_642F,
-                statistics: StatisticsConfiguration = .standard) throws
-    {
+    public init(
+        samples: Int = 40,
+        targetSampleNanoseconds: UInt64 = 100_000_000,
+        batchMultipliers: [Int] = [1, 2, 3, 4, 5],
+        warmupIterations: Int = 1,
+        maximumCalibrationBatches: Int = 20,
+        maximumIterationsPerBatch: Int = 1 << 30,
+        scheduleSeed: UInt64 = 0xA076_1D64_78BD_642F,
+        statistics: StatisticsConfiguration = .standard
+    ) throws {
         guard batchMultipliers.count >= 2, Set(batchMultipliers).count == batchMultipliers.count,
               batchMultipliers.allSatisfy({ $0 > 0 }), samples >= batchMultipliers.count,
               targetSampleNanoseconds > 0, maximumCalibrationBatches > 0,
@@ -84,6 +109,7 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
         else {
             throw BenchmarkError.invalidConfiguration("invalid sample levels, warmup, target or iteration/calibration limits")
         }
+
         self.samples = samples
         self.targetSampleNanoseconds = targetSampleNanoseconds
         self.batchMultipliers = batchMultipliers
@@ -94,23 +120,18 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
         self.statistics = statistics
     }
 
-    public static let standard = try! BenchmarkConfiguration()
-
-    private enum CodingKeys: CodingKey {
-        case samples, targetSampleNanoseconds, batchMultipliers, warmupIterations
-        case maximumCalibrationBatches, maximumIterationsPerBatch, scheduleSeed, statistics
-    }
-
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(samples: values.decode(Int.self, forKey: .samples),
-                      targetSampleNanoseconds: values.decode(UInt64.self, forKey: .targetSampleNanoseconds),
-                      batchMultipliers: values.decode([Int].self, forKey: .batchMultipliers),
-                      warmupIterations: values.decode(Int.self, forKey: .warmupIterations),
-                      maximumCalibrationBatches: values.decode(Int.self, forKey: .maximumCalibrationBatches),
-                      maximumIterationsPerBatch: values.decode(Int.self, forKey: .maximumIterationsPerBatch),
-                      scheduleSeed: values.decode(UInt64.self, forKey: .scheduleSeed),
-                      statistics: values.decode(StatisticsConfiguration.self, forKey: .statistics))
+        try self.init(
+            samples: values.decode(Int.self, forKey: .samples),
+            targetSampleNanoseconds: values.decode(UInt64.self, forKey: .targetSampleNanoseconds),
+            batchMultipliers: values.decode([Int].self, forKey: .batchMultipliers),
+            warmupIterations: values.decode(Int.self, forKey: .warmupIterations),
+            maximumCalibrationBatches: values.decode(Int.self, forKey: .maximumCalibrationBatches),
+            maximumIterationsPerBatch: values.decode(Int.self, forKey: .maximumIterationsPerBatch),
+            scheduleSeed: values.decode(UInt64.self, forKey: .scheduleSeed),
+            statistics: values.decode(StatisticsConfiguration.self, forKey: .statistics)
+        )
     }
 }
 
@@ -123,6 +144,15 @@ public struct BatchObservation: Sendable, Codable, Equatable {
     public let iterations: Int
     public let elapsedNanoseconds: UInt64
 
+    private enum CodingKeys: CodingKey {
+        case iterations
+        case elapsedNanoseconds
+    }
+
+    public var nanosecondsPerOperation: Double {
+        Double(elapsedNanoseconds) / Double(iterations)
+    }
+
     /// Requires `1...2^53` iterations. Zero elapsed time is retained as raw
     /// evidence; it does not establish a positive timing estimate.
     public init(iterations: Int, elapsedNanoseconds: UInt64) throws {
@@ -133,14 +163,11 @@ public struct BatchObservation: Sendable, Codable, Equatable {
         self.elapsedNanoseconds = elapsedNanoseconds
     }
 
-    public var nanosecondsPerOperation: Double {
-        Double(elapsedNanoseconds) / Double(iterations)
-    }
-
-    private enum CodingKeys: CodingKey { case iterations, elapsedNanoseconds }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(iterations: values.decode(Int.self, forKey: .iterations),
-                      elapsedNanoseconds: values.decode(UInt64.self, forKey: .elapsedNanoseconds))
+        try self.init(
+            iterations: values.decode(Int.self, forKey: .iterations),
+            elapsedNanoseconds: values.decode(UInt64.self, forKey: .elapsedNanoseconds)
+        )
     }
 }

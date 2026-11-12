@@ -19,13 +19,20 @@ import Foundation
 /// retain the library's benchmark/phase context instead.
 public struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
     public let description: String
+
     public init(_ description: String) {
         self.description = description
     }
 }
 
 struct BenchmarkArguments {
-    enum Action { case measure, help, list, smoke }
+    enum Action {
+        case measure
+        case help
+        case list
+        case smoke
+    }
+
     var action: Action = .measure
     var filters: [String] = []
     var smokeIterations = 1
@@ -38,16 +45,34 @@ struct BenchmarkArguments {
         var seen = Set<String>()
         var actions = 0
         var index = 0
-        let valueOptions: Set = ["--filter", "--smoke-iterations", "--samples", "--target-ms", "--warmup", "--resamples",
-                                 "--bootstrap-attempts", "--seed", "--bootstrap-seed", "--round-seed", "--max-iterations",
-                                 "--max-calibration-batches", "--output"]
+        let valueOptions: Set = [
+            "--filter",
+            "--smoke-iterations",
+            "--samples",
+            "--target-ms",
+            "--warmup",
+            "--resamples",
+            "--bootstrap-attempts",
+            "--seed",
+            "--bootstrap-seed",
+            "--round-seed",
+            "--max-iterations",
+            "--max-calibration-batches",
+            "--output",
+        ]
         while index < arguments.count {
             let option = arguments[index] == "-h" ? "--help" : arguments[index]
             guard option == "--filter" || seen.insert(option).inserted else { throw BenchmarkCommandError("duplicate option: \(option)") }
             switch option {
-            case "--help": action = .help; actions += 1
-            case "--list": action = .list; actions += 1
-            case "--smoke": action = .smoke; actions += 1
+            case "--help":
+                action = .help
+                actions += 1
+            case "--list":
+                action = .list
+                actions += 1
+            case "--smoke":
+                action = .smoke
+                actions += 1
             default:
                 guard valueOptions.contains(option) else { throw BenchmarkCommandError("unknown option: \(option)") }
                 index += 1
@@ -94,14 +119,21 @@ struct BenchmarkArguments {
         let resamples = try integer("--resamples", defaults.statistics.resamples)
         let (attempts, overflow) = resamples.multipliedReportingOverflow(by: 10)
         guard !overflow else { throw BenchmarkCommandError("resample budget overflows") }
-        let statistics = try StatisticsConfiguration(resamples: resamples,
-                                                     maximumAttempts: integer("--bootstrap-attempts", max(defaults.statistics.maximumAttempts, attempts)),
-                                                     seed: seed("--bootstrap-seed", defaults.statistics.seed))
-        configuration = try .init(samples: integer("--samples", defaults.samples), targetSampleNanoseconds: target,
-                                  batchMultipliers: defaults.batchMultipliers, warmupIterations: integer("--warmup", defaults.warmupIterations),
-                                  maximumCalibrationBatches: integer("--max-calibration-batches", defaults.maximumCalibrationBatches),
-                                  maximumIterationsPerBatch: integer("--max-iterations", defaults.maximumIterationsPerBatch),
-                                  scheduleSeed: seed("--seed", defaults.scheduleSeed), statistics: statistics)
+        let statistics = try StatisticsConfiguration(
+            resamples: resamples,
+            maximumAttempts: integer("--bootstrap-attempts", max(defaults.statistics.maximumAttempts, attempts)),
+            seed: seed("--bootstrap-seed", defaults.statistics.seed)
+        )
+        configuration = try .init(
+            samples: integer("--samples", defaults.samples),
+            targetSampleNanoseconds: target,
+            batchMultipliers: defaults.batchMultipliers,
+            warmupIterations: integer("--warmup", defaults.warmupIterations),
+            maximumCalibrationBatches: integer("--max-calibration-batches", defaults.maximumCalibrationBatches),
+            maximumIterationsPerBatch: integer("--max-iterations", defaults.maximumIterationsPerBatch),
+            scheduleSeed: seed("--seed", defaults.scheduleSeed),
+            statistics: statistics
+        )
         if values["--round-seed"] != nil {
             comparisonSeed = try seed("--round-seed", 0)
         }

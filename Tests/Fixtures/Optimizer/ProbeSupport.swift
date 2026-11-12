@@ -30,7 +30,9 @@ public func sourceObserve(_ value: borrowing some Any) {
 @inlinable
 @inline(__always)
 public func runBatch<Input>(
-    _ input: Input, count: Int, operation: (Input) -> some Any
+    _ input: Input,
+    count: Int,
+    operation: (Input) -> some Any
 ) {
     withUnsafePointer(to: input) { storage in
         for _ in 0 ..< count {
@@ -96,7 +98,8 @@ public struct ErasedOperation {
 /// non-Sendable inputs can remain on the caller's actor. No Task per operation.
 @inlinable
 public func runAsyncBatch<Input>(
-    _ input: Input, count: Int,
+    _ input: Input,
+    count: Int,
     isolation _: isolated (any Actor)? = #isolation,
     operation: nonisolated(nonsending) (Input) async throws -> some Any
 ) async rethrows {

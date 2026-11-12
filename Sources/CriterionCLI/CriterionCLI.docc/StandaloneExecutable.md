@@ -55,8 +55,12 @@ let loop = Benchmark("loop", setup: { Array(0..<1024) }) { values in
     return total
 }
 let suite = try BenchmarkSuite(comparisons: [
-    BenchmarkComparison("sum", baseline: reduce, contenders: [loop],
-                        description: "Sum one array of 1024 integers")
+    BenchmarkComparison(
+        "sum",
+        description: "Sum one array of 1024 integers",
+        baseline: reduce,
+        contenders: [loop]
+    )
 ])
 await BenchmarkCommand.main(suite)
 ```

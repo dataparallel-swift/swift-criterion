@@ -17,7 +17,15 @@ import Dispatch
 import Foundation
 
 /// The stage in which execution failed. Setup and analysis are outside timing.
-public enum BenchmarkPhase: String, Sendable { case setup, warmup, calibration, measurement, analysis, smoke, teardown }
+public enum BenchmarkPhase: String, Sendable {
+    case setup
+    case warmup
+    case calibration
+    case measurement
+    case analysis
+    case smoke
+    case teardown
+}
 
 /// Aborts execution of the case and suite. The original error, including a
 /// cooperative cancellation error, is available without string conversion.
@@ -35,13 +43,16 @@ public struct BenchmarkExecutionError: Error {
 }
 
 public enum CalibrationTermination: String, Sendable, Equatable, Codable {
-    case targetReached, iterationLimit, batchLimit
+    case targetReached
+    case iterationLimit
+    case batchLimit
 }
 
 /// Synchronous elapsed work, or completion of a native async operation including
 /// its suspension/resumption costs. Neither mode implies a particular executor.
 public enum BenchmarkExecution: String, Sendable, Codable, Equatable {
-    case synchronous, asynchronous
+    case synchronous
+    case asynchronous
 }
 
 /// Ordered calibration evidence, excluded from the statistical sample set.
@@ -57,9 +68,9 @@ public struct CalibrationRecord: Sendable, Equatable, Codable {
 /// multipliers and samples are in actual execution order. Persistence and
 /// comparison provenance are supplied by the result-document layer.
 public struct BenchmarkResult: Sendable, Equatable, Codable {
-    public let name: String
     /// Unique execution occurrence, independent of display name or definition reuse.
     public let id: UUID
+    public let name: String
     public let description: String?
     public let identity: BenchmarkRunIdentity
     public let execution: BenchmarkExecution
@@ -76,9 +87,11 @@ public struct BenchmarkResult: Sendable, Equatable, Codable {
 enum OperationLoop {
     @inlinable
     @inline(__always)
-    static func repeatOperations<Input, Failure: Error>(_ input: Input, iterations: Int,
-                                                        operation: (Input) throws(Failure) -> some Any) throws(Failure)
-    {
+    static func repeatOperations<Input, Failure: Error>(
+        _ input: Input,
+        iterations: Int,
+        operation: (Input) throws(Failure) -> some Any
+    ) throws(Failure) {
         try withUnsafePointer(to: input) { (storage: UnsafePointer<Input>) throws(Failure) in
             for _ in 0 ..< iterations {
                 // C returns the identical pointer at runtime. Binding, alignment
@@ -93,9 +106,11 @@ enum OperationLoop {
 
     @inlinable
     @inline(__always)
-    static func timed<Input, Failure: Error>(_ input: Input, iterations: Int,
-                                             operation: (Input) throws(Failure) -> some Any) throws -> BatchObservation
-    {
+    static func timed<Input, Failure: Error>(
+        _ input: Input,
+        iterations: Int,
+        operation: (Input) throws(Failure) -> some Any
+    ) throws -> BatchObservation {
         let start = DispatchTime.now().uptimeNanoseconds
         try repeatOperations(input, iterations: iterations, operation: operation)
         let end = DispatchTime.now().uptimeNanoseconds
@@ -107,10 +122,15 @@ enum OperationLoop {
 /// The engine dispatches once per batch. Tests supply deterministic batch
 /// durations here, exercising calibration/scheduling without clock thresholds.
 enum MeasurementEngine {
-    static func collect(name: String, configuration: BenchmarkConfiguration, identity: BenchmarkRunIdentity = .init(), id: UUID = UUID(), description: String? = nil,
-                        warmup: (Int) throws -> Void,
-                        batch: (Int) throws -> BatchObservation) throws -> BenchmarkResult
-    {
+    static func collect(
+        id: UUID = UUID(),
+        name: String,
+        description: String? = nil,
+        identity: BenchmarkRunIdentity = .init(),
+        configuration: BenchmarkConfiguration,
+        warmup: (Int) throws -> Void,
+        batch: (Int) throws -> BatchObservation
+    ) throws -> BenchmarkResult {
         if configuration.warmupIterations > 0 {
             try perform(name, .warmup) { try warmup(configuration.warmupIterations) }
         }
@@ -125,13 +145,23 @@ enum MeasurementEngine {
             let sample = try perform(name, .measurement) { try batch(iterations) }
             samples.append(sample)
         }
-        return try finish(name: name, identity: identity, id: id, description: description, execution: .synchronous, configuration: configuration,
-                          calibration: calibration, multipliers: multipliers, samples: samples)
+        return try finish(
+            id: id,
+            name: name,
+            description: description,
+            identity: identity,
+            execution: .synchronous,
+            configuration: configuration,
+            calibration: calibration,
+            multipliers: multipliers,
+            samples: samples
+        )
     }
 
-    static func calibrate(configuration: BenchmarkConfiguration,
-                          batch: (Int) throws -> BatchObservation) throws -> CalibrationRecord
-    {
+    static func calibrate(
+        configuration: BenchmarkConfiguration,
+        batch: (Int) throws -> BatchObservation
+    ) throws -> CalibrationRecord {
         var state = CalibrationState(configuration)
         while true {
             try Task.checkCancellation()
@@ -141,7 +171,11 @@ enum MeasurementEngine {
         }
     }
 
-    static func iterationCount(base: Int, multiplier: Int, configuration: BenchmarkConfiguration) throws -> Int {
+    static func iterationCount(
+        base: Int,
+        multiplier: Int,
+        configuration: BenchmarkConfiguration
+    ) throws -> Int {
         let (iterations, overflow) = base.multipliedReportingOverflow(by: multiplier)
         guard !overflow, iterations > 0, iterations <= configuration.maximumIterationsPerBatch else {
             throw BenchmarkError.invalidConfiguration("batch iteration count overflow")
@@ -149,14 +183,32 @@ enum MeasurementEngine {
         return iterations
     }
 
-    static func finish(name: String, identity: BenchmarkRunIdentity, id: UUID = UUID(), description: String? = nil, execution: BenchmarkExecution, configuration: BenchmarkConfiguration,
-                       calibration: CalibrationRecord, multipliers: [Int], samples: [BatchObservation]) throws -> BenchmarkResult
-    {
+    static func finish(
+        id: UUID = UUID(),
+        name: String,
+        description: String? = nil,
+        identity: BenchmarkRunIdentity,
+        execution: BenchmarkExecution,
+        configuration: BenchmarkConfiguration,
+        calibration: CalibrationRecord,
+        multipliers: [Int],
+        samples: [BatchObservation]
+    ) throws -> BenchmarkResult {
         let statistics = try perform(name, .analysis) {
             try BenchmarkStatistics.analyze(samples, configuration: configuration.statistics)
         }
-        return BenchmarkResult(name: name, id: id, description: description, identity: identity, execution: execution, configuration: configuration, calibration: calibration,
-                               batchMultipliers: multipliers, samples: samples, statistics: statistics)
+        return BenchmarkResult(
+            id: id,
+            name: name,
+            description: description,
+            identity: identity,
+            execution: execution,
+            configuration: configuration,
+            calibration: calibration,
+            batchMultipliers: multipliers,
+            samples: samples,
+            statistics: statistics
+        )
     }
 
     static func schedule(_ configuration: BenchmarkConfiguration) -> [Int] {
@@ -171,7 +223,11 @@ enum MeasurementEngine {
         return result
     }
 
-    static func perform<T>(_ name: String, _ phase: BenchmarkPhase, _ body: () throws -> T) throws -> T {
+    static func perform<T>(
+        _ name: String,
+        _ phase: BenchmarkPhase,
+        _ body: () throws -> T
+    ) throws -> T {
         do {
             try Task.checkCancellation()
             let result = try body()
@@ -205,6 +261,7 @@ struct CalibrationState {
         guard sample.iterations == iterations else {
             throw BenchmarkError.invalidObservation("calibration count does not match the requested batch")
         }
+
         observations.append(sample)
         let termination: CalibrationTermination? = if sample.elapsedNanoseconds >= target {
             .targetReached
@@ -216,9 +273,14 @@ struct CalibrationState {
             nil
         }
         if let termination {
-            return CalibrationRecord(targetNanoseconds: target, observations: observations,
-                                     baseIterations: iterations, termination: termination)
+            return CalibrationRecord(
+                targetNanoseconds: target,
+                observations: observations,
+                baseIterations: iterations,
+                termination: termination
+            )
         }
+
         // Bound before conversion/product, including zero elapsed batches.
         let scale = Int(min(16, max(2, target / max(sample.elapsedNanoseconds, 1))))
         iterations = iterations > limit / scale ? limit : iterations * scale

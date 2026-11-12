@@ -37,7 +37,9 @@ public struct LinearFit: Sendable, Equatable, Codable {
 }
 
 public enum RegressionFailure: String, Sendable, Equatable, Codable {
-    case insufficientIterationLevels, nonPositiveSlope, nonfiniteFit
+    case insufficientIterationLevels
+    case nonPositiveSlope
+    case nonfiniteFit
 }
 
 /// A nonpositive fit is retained diagnostically but is not a timing estimate.
@@ -54,7 +56,8 @@ public enum RegressionAnalysis: Sendable, Equatable, Codable {
 }
 
 public enum BootstrapFailure: String, Sendable, Equatable, Codable {
-    case regressionUnavailable, attemptBudgetExhausted
+    case regressionUnavailable
+    case attemptBudgetExhausted
 }
 
 /// Bootstrap accounting includes discarded draws with unidentifiable slopes.
@@ -83,30 +86,45 @@ public enum BenchmarkStatistics {
     /// Throws for empty evidence. Unidentifiable, nonfinite or nonpositive fits
     /// are explicit unavailable estimates; bootstrap retries never exceed the
     /// configured budget. Quantiles use linear interpolation at `(n-1)*p`.
-    public static func analyze(_ samples: [BatchObservation],
-                               configuration: StatisticsConfiguration = .standard) throws -> TimingStatistics
-    {
+    public static func analyze(
+        _ samples: [BatchObservation],
+        configuration: StatisticsConfiguration = .standard
+    ) throws -> TimingStatistics {
         guard !samples.isEmpty else { throw BenchmarkError.emptyObservations }
         let values = samples.map(\.nanosecondsPerOperation)
         let ordered = values.sorted()
         let average = mean(values)
         let variance = values.reduce(0) { $0 + ($1 - average) * ($1 - average) }
         let descriptive = DescriptiveStatistics(
-            count: values.count, p10: percentile(ordered, 0.10), p25: percentile(ordered, 0.25),
-            median: percentile(ordered, 0.50), p75: percentile(ordered, 0.75), p90: percentile(ordered, 0.90),
-            mean: average, standardDeviation: values.count > 1 ? (variance / Double(values.count - 1)).squareRoot() : nil
+            count: values.count,
+            p10: percentile(ordered, 0.10),
+            p25: percentile(ordered, 0.25),
+            median: percentile(ordered, 0.50),
+            p75: percentile(ordered, 0.75),
+            p90: percentile(ordered, 0.90),
+            mean: average,
+            standardDeviation: values.count > 1 ? (variance / Double(values.count - 1)).squareRoot() : nil
         )
+
         let regression: RegressionAnalysis = if let fit = linearFit(samples) {
             fit.slopeNanoseconds > 0 ? .available(fit) : .unavailable(.nonPositiveSlope, fit: fit)
         } else {
-            .unavailable(Set(samples.map(\.iterations)).count < 2 ? .insufficientIterationLevels : .nonfiniteFit,
-                         fit: nil)
+            .unavailable(
+                Set(samples.map(\.iterations)).count < 2 ? .insufficientIterationLevels : .nonfiniteFit,
+                fit: nil
+            )
         }
         guard case .available = regression else {
-            return TimingStatistics(descriptive: descriptive, regression: regression,
-                                    slopeBootstrap: .unavailable(.regressionUnavailable,
-                                                                 diagnostics: .init(requested: configuration.resamples, accepted: 0, attempted: 0)))
+            return TimingStatistics(
+                descriptive: descriptive,
+                regression: regression,
+                slopeBootstrap: .unavailable(
+                    .regressionUnavailable,
+                    diagnostics: .init(requested: configuration.resamples, accepted: 0, attempted: 0)
+                )
+            )
         }
+
         var random = BenchmarkRandom(seed: configuration.seed)
         var estimates: [Double] = []
         var draw: [BatchObservation] = []
@@ -123,17 +141,32 @@ public enum BenchmarkStatistics {
                 estimates.append(fit.slopeNanoseconds)
             }
         }
-        let diagnostics = BootstrapDiagnostics(requested: configuration.resamples,
-                                               accepted: estimates.count, attempted: attempts)
+
+        let diagnostics = BootstrapDiagnostics(
+            requested: configuration.resamples,
+            accepted: estimates.count,
+            attempted: attempts
+        )
         let interval: SlopeBootstrap
         if estimates.count == configuration.resamples {
             estimates.sort()
-            interval = .available(lower: percentile(estimates, 0.025), upper: percentile(estimates, 0.975),
-                                  diagnostics: diagnostics)
+            interval = .available(
+                lower: percentile(estimates, 0.025),
+                upper: percentile(estimates, 0.975),
+                diagnostics: diagnostics
+            )
         } else {
-            interval = .unavailable(.attemptBudgetExhausted, diagnostics: diagnostics)
+            interval = .unavailable(
+                .attemptBudgetExhausted,
+                diagnostics: diagnostics
+            )
         }
-        return TimingStatistics(descriptive: descriptive, regression: regression, slopeBootstrap: interval)
+
+        return TimingStatistics(
+            descriptive: descriptive,
+            regression: regression,
+            slopeBootstrap: interval
+        )
     }
 
     static func percentile(_ ordered: [Double], _ fraction: Double) -> Double {
@@ -158,8 +191,10 @@ public enum BenchmarkStatistics {
         let xs = samples.map { Double($0.iterations - originX) }
         let ys = samples.map { sample in
             sample.elapsedNanoseconds >= originY
-                ? Double(sample.elapsedNanoseconds - originY) : -Double(originY - sample.elapsedNanoseconds)
+                ?  Double(sample.elapsedNanoseconds - originY)
+                : -Double(originY - sample.elapsedNanoseconds)
         }
+
         let meanX = mean(xs)
         let meanY = mean(ys)
         let variance = xs.reduce(0) { $0 + ($1 - meanX) * ($1 - meanX) }
@@ -167,6 +202,7 @@ public enum BenchmarkStatistics {
         let covariance = zip(xs, ys).reduce(0) { $0 + ($1.0 - meanX) * ($1.1 - meanY) }
         let slope = covariance / variance
         let intercept = (Double(originY) - slope * Double(originX)) + (meanY - slope * meanX)
+
         let total = ys.reduce(0) { $0 + ($1 - meanY) * ($1 - meanY) }
         let residual = zip(xs, ys).reduce(0) {
             let error = ($1.1 - meanY) - slope * ($1.0 - meanX)
@@ -174,7 +210,12 @@ public enum BenchmarkStatistics {
         }
         let rSquared = total == 0 ? nil : 1 - residual / total
         guard slope.isFinite, intercept.isFinite, residual.isFinite, rSquared?.isFinite != false else { return nil }
-        return LinearFit(slopeNanoseconds: slope, interceptNanoseconds: intercept,
-                         rSquared: rSquared, residualSumOfSquares: residual)
+
+        return LinearFit(
+            slopeNanoseconds: slope,
+            interceptNanoseconds: intercept,
+            rSquared: rSquared,
+            residualSumOfSquares: residual
+        )
     }
 }

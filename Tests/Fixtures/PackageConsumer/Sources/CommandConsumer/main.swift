@@ -37,7 +37,8 @@ let later = Benchmark("later", setup: {
     return 10
 }) { $0 + 1 }
 let suite = try BenchmarkSuite(benchmarks: [
-    first, later,
+    first,
+    later,
     .unsupported("gpu", reason: "fixture has no backend"),
 ])
 await BenchmarkCommand.main(suite)

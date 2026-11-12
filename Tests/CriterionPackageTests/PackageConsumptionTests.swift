@@ -16,7 +16,8 @@ import Criterion
 import Foundation
 import Testing
 
-@Test func libraryProductsCanBeConsumedByAStandaloneExecutable() throws {
+@Test
+func libraryProductsCanBeConsumedByAStandaloneExecutable() throws {
     let testsDirectory = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -31,10 +32,14 @@ import Testing
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = [
-        "swift", "run",
-        "--package-path", fixture.path,
-        "--configuration", "release",
-        "--scratch-path", scratch.path,
+        "swift",
+        "run",
+        "--package-path",
+        fixture.path,
+        "--configuration",
+        "release",
+        "--scratch-path",
+        scratch.path,
         "PackageConsumer",
     ]
     let pipe = Pipe()
@@ -51,13 +56,18 @@ import Testing
     try verifyCommandConsumer(fixture: fixture, scratch: scratch)
 }
 
-private func invoke(_ arguments: [String], environment: [String: String] = [:]) throws -> (status: Int32, output: String) {
+private func invoke(
+    _ arguments: [String],
+    environment: [String: String] = [:]
+) throws -> (status: Int32, output: String) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = arguments
     process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, supplied in supplied }
     let pipe = Pipe()
-    process.standardOutput = pipe; process.standardError = pipe
+    process.standardOutput = pipe
+    process.standardError = pipe
+
     try process.run()
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
@@ -65,11 +75,21 @@ private func invoke(_ arguments: [String], environment: [String: String] = [:]) 
 }
 
 private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
-    let build = ["swift", "build", "--package-path", fixture.path, "--configuration", "release", "--scratch-path", scratch.path]
+    let build = [
+        "swift",
+        "build",
+        "--package-path",
+        fixture.path,
+        "--configuration",
+        "release",
+        "--scratch-path",
+        scratch.path,
+    ]
     let compiled = try invoke(build + ["--product", "CommandConsumer"])
     try #require(compiled.status == 0, "Command consumer build failed: \(compiled.output)")
     let bin = try invoke(build + ["--show-bin-path"])
     let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/CommandConsumer"
+
     let listed = try invoke([executable, "--list"], environment: ["CRITERION_FORBID_SETUP": "1"])
     #expect(listed.status == 0 && listed.output.contains("gpu [unsupported:"))
     let help = try invoke([executable, "--help"], environment: ["CRITERION_FORBID_SETUP": "1"])
@@ -84,6 +104,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     try #require(measured.status == 0, "Command failed: \(measured.output)")
     let document = try BenchmarkDocument.read(from: output)
     #expect(document.benchmarks.count == 3 && document.benchmarks[2].result == nil)
+
     let failed = scratch.appendingPathComponent("failed.json")
     let failure = try invoke([executable] + arguments + ["--output", failed.path], environment: ["CRITERION_FAIL": "1"])
     #expect(failure.status != 0 && failure.output.contains("first failed during warmup"))
@@ -93,22 +114,43 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(try BenchmarkDocument.read(from: output) == document)
 }
 
-@Test func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+@Test
+func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
     let example = root.appendingPathComponent("Examples/Comparisons")
-    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-example-\(UUID().uuidString)")
+    let scratch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("criterion-example-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: scratch) }
     let common = ["--package-path", example.path, "--configuration", "release", "--scratch-path", scratch.path]
+
     let answers = try invoke(["swift", "test"] + common)
     try #require(answers.status == 0, "Example answer checks failed: \(answers.output)")
     let build = try invoke(["swift", "build"] + common + ["--product", "TimingBenchmarks"])
     try #require(build.status == 0, "Example build failed: \(build.output)")
     let bin = try invoke(["swift", "build"] + common + ["--show-bin-path"])
     let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/TimingBenchmarks"
+
     let output = scratch.appendingPathComponent("example.json")
-    let result = try invoke([executable, "--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--round-seed", "42",
-                             "--max-iterations", "10", "--output", output.path])
+    let result = try invoke([
+        executable,
+        "--samples",
+        "5",
+        "--target-ms",
+        "0.001",
+        "--resamples",
+        "10",
+        "--round-seed",
+        "42",
+        "--max-iterations",
+        "10",
+        "--output",
+        output.path,
+    ])
     try #require(result.status == 0, "Example execution failed: \(result.output)")
+
     let document = try BenchmarkDocument.read(from: output)
     #expect(document.comparisons.count == 1 && document.comparisons[0].rounds.count == 5)
     #expect(document.comparisons[0].ordering == .shuffledRoundsV1(seed: 42))

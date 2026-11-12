@@ -20,10 +20,15 @@ private func observations(_ pairs: [(Int, UInt64)]) throws -> [BatchObservation]
     try pairs.map { try BatchObservation(iterations: $0.0, elapsedNanoseconds: $0.1) }
 }
 
-@Test func regressionAndQuantilesMatchKnownLinearData() throws {
+@Test
+func regressionAndQuantilesMatchKnownLinearData() throws {
     let samples = try observations((1 ... 5).map { ($0 * 10, UInt64(100 + 50 * $0)) })
     let result = try BenchmarkStatistics.analyze(samples, configuration: .init(resamples: 200))
-    guard case let .available(fit) = result.regression else { Issue.record("fit unavailable"); return }
+
+    guard case let .available(fit) = result.regression else {
+        Issue.record("fit unavailable")
+        return
+    }
     #expect(abs(fit.slopeNanoseconds - 5) < 1e-12)
     #expect(abs(fit.interceptNanoseconds - 100) < 1e-12)
     #expect(fit.rSquared == 1)
@@ -31,14 +36,17 @@ private func observations(_ pairs: [(Int, UInt64)]) throws -> [BatchObservation]
     #expect(abs(result.descriptive.p10 - 7.2) < 1e-12)
     #expect(abs(result.descriptive.median - 8.333_333_333_333_334) < 1e-12)
     #expect(result.descriptive.p90 == 13)
+
     guard case let .available(lower, upper, diagnostics) = result.slopeBootstrap else {
-        Issue.record("interval unavailable"); return
+        Issue.record("interval unavailable")
+        return
     }
     #expect(abs(lower - 5) < 1e-12 && abs(upper - 5) < 1e-12)
     #expect(diagnostics.accepted == 200 && diagnostics.attempted >= 200)
 }
 
-@Test func regressionDiagnosticsAndDescriptiveSpread() throws {
+@Test
+func regressionDiagnosticsAndDescriptiveSpread() throws {
     let result = try BenchmarkStatistics.analyze(observations([(1, 8), (2, 9), (3, 15), (4, 16)]))
     let fit = try #require(result.regression.fit)
     #expect(fit.slopeNanoseconds == 3)
@@ -49,30 +57,36 @@ private func observations(_ pairs: [(Int, UInt64)]) throws -> [BatchObservation]
     #expect(try abs(#require(result.descriptive.standardDeviation) - (155.0 / 48).squareRoot()) < 1e-12)
 }
 
-@Test func unavailableFitsRetainRawDiagnostics() throws {
+@Test
+func unavailableFitsRetainRawDiagnostics() throws {
     #expect(throws: BenchmarkError.emptyObservations) { try BenchmarkStatistics.analyze([]) }
     let single = try BenchmarkStatistics.analyze(observations([(1, 5)]))
     #expect(single.descriptive.standardDeviation == nil)
     #expect(single.regression == .unavailable(.insufficientIterationLevels, fit: nil))
     let sameLevel = try BenchmarkStatistics.analyze(observations([(2, 5), (2, 9)]))
     #expect(sameLevel.regression == .unavailable(.insufficientIterationLevels, fit: nil))
+
     for samples in [[(1, UInt64(0)), (2, 0)], [(1, 10), (2, 5)]] {
         let result = try BenchmarkStatistics.analyze(observations(samples))
         guard case let .unavailable(.nonPositiveSlope, fit) = result.regression else {
-            Issue.record("nonpositive slope accepted"); continue
+            Issue.record("nonpositive slope accepted")
+            continue
         }
         #expect(try #require(fit).slopeNanoseconds <= 0)
         guard case let .unavailable(.regressionUnavailable, diagnostics) = result.slopeBootstrap else {
-            Issue.record("invalid regression bootstrapped"); continue
+            Issue.record("invalid regression bootstrapped")
+            continue
         }
         #expect(diagnostics.attempted == 0)
     }
+
     let zero = try BenchmarkStatistics.analyze(observations([(1, 0), (2, 0)]))
     #expect(zero.regression.fit?.rSquared == nil)
     #expect(zero.descriptive.mean == 0)
 }
 
-@Test func regressionCentersLargeIntegerCoordinatesBeforeConversion() throws {
+@Test
+func regressionCentersLargeIntegerCoordinatesBeforeConversion() throws {
     let elapsed = UInt64.max - 100
     let samples = try observations((1 ... 5).map { ((1 << 53) - 10 + $0, elapsed + UInt64(5 * $0)) })
     let fit = try #require(BenchmarkStatistics.analyze(samples).regression.fit)
@@ -81,25 +95,32 @@ private func observations(_ pairs: [(Int, UInt64)]) throws -> [BatchObservation]
     #expect(fit.residualSumOfSquares == 0)
 }
 
-@Test func bootstrapIsDeterministicBoundedAndRetainsNegativeDraws() throws {
+@Test
+func bootstrapIsDeterministicBoundedAndRetainsNegativeDraws() throws {
     let samples = try observations([(1, 10), (2, 3), (3, 40), (4, 20)])
     let configuration = try StatisticsConfiguration(resamples: 1000)
     let first = try BenchmarkStatistics.analyze(samples, configuration: configuration)
     #expect(try first == (BenchmarkStatistics.analyze(samples, configuration: configuration)))
     guard case let .available(lower, upper, _) = first.slopeBootstrap else {
-        Issue.record("interval unavailable"); return
+        Issue.record("interval unavailable")
+        return
     }
     #expect(lower < 0 && upper > 0)
-    let bounded = try BenchmarkStatistics.analyze(observations([(1, 10), (2, 20)]),
-                                                  configuration: .init(resamples: 20, maximumAttempts: 20))
+
+    let bounded = try BenchmarkStatistics.analyze(
+        observations([(1, 10), (2, 20)]),
+        configuration: .init(resamples: 20, maximumAttempts: 20)
+    )
     guard case let .unavailable(.attemptBudgetExhausted, diagnostics) = bounded.slopeBootstrap else {
-        Issue.record("degenerate draws did not exhaust fixed budget"); return
+        Issue.record("degenerate draws did not exhaust fixed budget")
+        return
     }
     #expect(diagnostics.attempted == 20)
     #expect(diagnostics.accepted > 0 && diagnostics.accepted < 20)
 }
 
-@Test func configurationAndObservationDecodingCannotBypassValidation() throws {
+@Test
+func configurationAndObservationDecodingCannotBypassValidation() throws {
     #expect(throws: (any Error).self) { try BenchmarkConfiguration(samples: 1) }
     #expect(throws: (any Error).self) { try BenchmarkConfiguration(batchMultipliers: [1, 1]) }
     #expect(throws: (any Error).self) { try BenchmarkConfiguration(batchMultipliers: [0, 2]) }
@@ -111,6 +132,7 @@ private func observations(_ pairs: [(Int, UInt64)]) throws -> [BatchObservation]
     #expect(throws: (any Error).self) { try BenchmarkConfiguration(maximumIterationsPerBatch: 1) }
     #expect(throws: (any Error).self) { try StatisticsConfiguration(resamples: 0) }
     #expect(throws: (any Error).self) { try StatisticsConfiguration(resamples: 10, maximumAttempts: 9) }
+
     let decoder = JSONDecoder()
     let encoder = JSONEncoder()
     let config = BenchmarkConfiguration.standard
@@ -120,16 +142,22 @@ private func observations(_ pairs: [(Int, UInt64)]) throws -> [BatchObservation]
     #expect(throws: (any Error).self) {
         try decoder.decode(BenchmarkConfiguration.self, from: JSONSerialization.data(withJSONObject: object))
     }
-    for json in [#"{"iterations":0,"elapsedNanoseconds":10}"#,
-                 #"{"iterations":-1,"elapsedNanoseconds":10}"#,
-                 #"{"iterations":9007199254740993,"elapsedNanoseconds":10}"#,
-                 #"{"iterations":1,"elapsedNanoseconds":-1}"#]
-    {
+
+    for json in [
+        #"{"iterations":0,"elapsedNanoseconds":10}"#,
+        #"{"iterations":-1,"elapsedNanoseconds":10}"#,
+        #"{"iterations":9007199254740993,"elapsedNanoseconds":10}"#,
+        #"{"iterations":1,"elapsedNanoseconds":-1}"#,
+    ] {
         #expect(throws: (any Error).self) { try decoder.decode(BatchObservation.self, from: Data(json.utf8)) }
     }
     let sample = try BatchObservation(iterations: 1, elapsedNanoseconds: 0)
     #expect(try decoder.decode(BatchObservation.self, from: encoder.encode(sample)) == sample)
+
     #expect(throws: (any Error).self) {
-        try decoder.decode(StatisticsConfiguration.self, from: Data(#"{"resamples":0,"maximumAttempts":20,"seed":0}"#.utf8))
+        try decoder.decode(
+            StatisticsConfiguration.self,
+            from: Data(#"{"resamples":0,"maximumAttempts":20,"seed":0}"#.utf8)
+        )
     }
 }

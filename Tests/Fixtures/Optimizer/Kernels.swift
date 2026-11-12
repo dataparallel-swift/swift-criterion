@@ -102,6 +102,7 @@ public func collection(_ input: [UInt64], _ count: Int) {
 
 final class Payload {
     let values: [UInt64]
+
     init(_ values: [UInt64]) {
         self.values = values
     }

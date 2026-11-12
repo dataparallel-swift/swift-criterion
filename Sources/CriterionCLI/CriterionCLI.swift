@@ -23,23 +23,37 @@ public struct BenchmarkCommandMetadata: Sendable {
     public let sources: [BenchmarkSource]
     public let environment: [String: String]
 
-    public init(toolchain: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
-                buildConfiguration: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
-                sources: [BenchmarkSource] = [], environment: [String: String] = [:])
-    {
-        self.toolchain = toolchain; self.buildConfiguration = buildConfiguration
-        self.sources = sources; self.environment = environment
+    public init(
+        toolchain: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
+        buildConfiguration: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
+        sources: [BenchmarkSource] = [],
+        environment: [String: String] = [:]
+    ) {
+        self.toolchain = toolchain
+        self.buildConfiguration = buildConfiguration
+        self.sources = sources
+        self.environment = environment
     }
 
-    func provenance(_ identity: BenchmarkRunIdentity, commandLine: [String]) throws -> BenchmarkProvenance {
+    func provenance(
+        _ identity: BenchmarkRunIdentity,
+        commandLine: [String]
+    ) throws -> BenchmarkProvenance {
         var sources = sources
         if !sources.contains(where: { $0.identifier == "criterion" }) {
             try sources.append(.init(identifier: "criterion", revision: .unavailable(reason: "not stamped by executable"), dirty: nil))
         }
-        return try .init(identity: identity, operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
-                         architecture: Self.architecture, logicalProcessorCount: ProcessInfo.processInfo.processorCount,
-                         toolchain: toolchain, buildConfiguration: buildConfiguration, sources: sources,
-                         commandLine: commandLine, environment: environment)
+        return try .init(
+            identity: identity,
+            operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
+            architecture: Self.architecture,
+            logicalProcessorCount: ProcessInfo.processInfo.processorCount,
+            toolchain: toolchain,
+            buildConfiguration: buildConfiguration,
+            sources: sources,
+            commandLine: commandLine,
+            environment: environment
+        )
     }
 
     private static var architecture: String {
@@ -72,9 +86,13 @@ public enum BenchmarkCommand {
     /// fixed-count execution, skips unsupported cases, and forbids output/budget
     /// options. Empty selections, invalid options and execution failures throw.
     /// Runs inherit caller isolation; no task or blocking bridge is introduced.
-    public static func run(_ suite: BenchmarkSuite, arguments: [String], executableName: String = "benchmarks",
-                           metadata: BenchmarkCommandMetadata = .init(), isolation: isolated (any Actor)? = #isolation) async throws -> BenchmarkCommandResult
-    {
+    public static func run(
+        _ suite: BenchmarkSuite,
+        arguments: [String],
+        executableName: String = "benchmarks",
+        metadata: BenchmarkCommandMetadata = .init(),
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> BenchmarkCommandResult {
         let options = try BenchmarkArguments(arguments)
         if options.action == .help {
             return .init(text: usage, document: nil)
@@ -100,8 +118,13 @@ public enum BenchmarkCommand {
         if let output = options.output, FileManager.default.fileExists(atPath: output) {
             throw BenchmarkCommandError("refusing existing output: \(output)")
         }
-        let result = try await BenchmarkRunner.runAsync(suite, configuration: options.configuration, comparisonSeed: options.comparisonSeed,
-                                                        isolation: isolation, matching: options.matches)
+        let result = try await BenchmarkRunner.runAsync(
+            suite,
+            configuration: options.configuration,
+            comparisonSeed: options.comparisonSeed,
+            isolation: isolation,
+            matching: options.matches
+        )
         let document = try result.document(provenance: metadata.provenance(result.identity, commandLine: [executableName] + arguments))
         var text = render(document)
         if let output = options.output {
@@ -114,12 +137,19 @@ public enum BenchmarkCommand {
     /// Thin executable entry point. Reads argv, writes stdout/stderr, and exits
     /// nonzero on any argument, execution or publication failure. Library/test
     /// callers that need error handling should use `run`.
-    public static func main(_ suite: BenchmarkSuite, metadata: BenchmarkCommandMetadata = .init(),
-                            isolation: isolated (any Actor)? = #isolation) async
-    {
+    public static func main(
+        _ suite: BenchmarkSuite,
+        metadata: BenchmarkCommandMetadata = .init(),
+        isolation: isolated (any Actor)? = #isolation
+    ) async {
         do {
-            let result = try await run(suite, arguments: Array(CommandLine.arguments.dropFirst()),
-                                       executableName: CommandLine.arguments[0], metadata: metadata, isolation: isolation)
+            let result = try await run(
+                suite,
+                arguments: Array(CommandLine.arguments.dropFirst()),
+                executableName: CommandLine.arguments[0],
+                metadata: metadata,
+                isolation: isolation
+            )
             print(result.text)
         } catch {
             let message = if let failure = error as? BenchmarkExecutionError {
@@ -133,16 +163,33 @@ public enum BenchmarkCommand {
     }
 
     /// Array convenience; suite registration is optional.
-    public static func run(_ benchmarks: [Benchmark], arguments: [String], executableName: String = "benchmarks",
-                           metadata: BenchmarkCommandMetadata = .init(), isolation: isolated (any Actor)? = #isolation) async throws -> BenchmarkCommandResult
-    {
-        try await run(BenchmarkSuite(benchmarks: benchmarks), arguments: arguments, executableName: executableName, metadata: metadata, isolation: isolation)
+    public static func run(
+        _ benchmarks: [Benchmark],
+        arguments: [String],
+        executableName: String = "benchmarks",
+        metadata: BenchmarkCommandMetadata = .init(),
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> BenchmarkCommandResult {
+        try await run(
+            BenchmarkSuite(benchmarks: benchmarks),
+            arguments: arguments,
+            executableName: executableName,
+            metadata: metadata,
+            isolation: isolation
+        )
     }
 
     /// Thin executable convenience for ordinary benchmark arrays.
-    public static func main(_ benchmarks: [Benchmark], metadata: BenchmarkCommandMetadata = .init(), isolation: isolated (any Actor)? = #isolation) async {
+    public static func main(
+        _ benchmarks: [Benchmark],
+        metadata: BenchmarkCommandMetadata = .init(),
+        isolation: isolated (any Actor)? = #isolation
+    ) async {
         do { try await main(BenchmarkSuite(benchmarks: benchmarks), metadata: metadata, isolation: isolation) }
-        catch { FileHandle.standardError.write(Data("error: \(error)\n".utf8)); exit(1) }
+        catch {
+            FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+            exit(1)
+        }
     }
 
     public static let usage = """

@@ -23,10 +23,19 @@ public struct BenchmarkComparison {
     public let contenders: [Benchmark]
     public let description: String?
     public let orderSeed: UInt64
-    public init(_ name: String = "comparison", baseline: Benchmark, contenders: [Benchmark], description: String? = nil,
-                orderSeed: UInt64 = 0xD1B5_4A32_D192_ED03)
-    {
-        self.name = name; self.baseline = baseline; self.contenders = contenders; self.description = description; self.orderSeed = orderSeed
+
+    public init(
+        _ name: String = "comparison",
+        description: String? = nil,
+        baseline: Benchmark,
+        contenders: [Benchmark],
+        orderSeed: UInt64 = 0xD1B5_4A32_D192_ED03
+    ) {
+        self.name = name
+        self.baseline = baseline
+        self.contenders = contenders
+        self.description = description
+        self.orderSeed = orderSeed
     }
 
     var members: [Benchmark] {
@@ -43,7 +52,11 @@ public struct BenchmarkSuite {
 
     /// Validates nonblank labels/reasons, nonempty suites and comparisons with
     /// at least one contender. Does not run setup or judge workload equivalence.
-    public init(benchmarks: [Benchmark] = [], groups: [BenchmarkGroup] = [], comparisons: [BenchmarkComparison] = []) throws {
+    public init(
+        benchmarks: [Benchmark] = [],
+        groups: [BenchmarkGroup] = [],
+        comparisons: [BenchmarkComparison] = []
+    ) throws {
         self.benchmarks = try benchmarks + groups.flatMap { try BenchmarkRunner.qualified($0) }
         self.comparisons = comparisons
         try requireDocument(!self.benchmarks.isEmpty || !comparisons.isEmpty, "empty suite")
@@ -80,8 +93,12 @@ public struct BenchmarkSuite {
                 units += selected.map(SuiteUnit.individual)
             }
         }
+
         let entries = units.flatMap { unit -> [SuiteEntry] in
-            switch unit { case let .individual(entry): [entry]; case let .comparison(_, entries): entries }
+            switch unit {
+            case let .individual(entry): [entry]
+            case let .comparison(_, entries): entries
+            }
         }
         try requireDocument(!entries.isEmpty, "no benchmark cases selected")
         return .init(entries: entries, units: units)
@@ -90,17 +107,37 @@ public struct BenchmarkSuite {
 
 extension Benchmark {
     func qualified(_ prefix: String) -> Self {
-        Self(name: "\(prefix)/\(name)", body: body, description: description, unsupportedReason: unsupportedReason)
+        Self(
+            name: "\(prefix)/\(name)",
+            description: description,
+            unsupportedReason: unsupportedReason,
+            body: body
+        )
     }
 }
 
-struct SuiteEntry { let id = UUID(); let benchmark: Benchmark; init(_ benchmark: Benchmark) {
-    self.benchmark = benchmark
-}; var name: String {
-    benchmark.name
-} }
-struct SuiteSelection { let entries: [SuiteEntry]; let units: [SuiteUnit] }
-enum SuiteUnit { case individual(SuiteEntry), comparison(BenchmarkComparison, [SuiteEntry]) }
+struct SuiteEntry {
+    let id = UUID()
+    let benchmark: Benchmark
+
+    init(_ benchmark: Benchmark) {
+        self.benchmark = benchmark
+    }
+
+    var name: String {
+        benchmark.name
+    }
+}
+
+struct SuiteSelection {
+    let entries: [SuiteEntry]
+    let units: [SuiteUnit]
+}
+
+enum SuiteUnit {
+    case individual(SuiteEntry)
+    case comparison(BenchmarkComparison, [SuiteEntry])
+}
 
 /// Complete returned evidence. Occurrence IDs distinguish repeated labels.
 public struct BenchmarkSuiteResult: Sendable {
@@ -108,9 +145,15 @@ public struct BenchmarkSuiteResult: Sendable {
     public let benchmarks: [BenchmarkRecord]
     public let executionOrder: [BenchmarkExecutionReference]
     public let comparisons: [BenchmarkComparisonRecord]
+
     public func document(provenance: BenchmarkProvenance) throws -> BenchmarkDocument {
         try requireDocument(provenance.identity == identity, "suite provenance identity mismatch")
-        return try .init(provenance: provenance, benchmarks: benchmarks, executionOrder: executionOrder, comparisons: comparisons)
+        return try .init(
+            provenance: provenance,
+            benchmarks: benchmarks,
+            executionOrder: executionOrder,
+            comparisons: comparisons
+        )
     }
 }
 
@@ -119,16 +162,26 @@ struct SuiteEvidence {
     var records: [UUID: BenchmarkRecord] = [:]
     var order: [BenchmarkExecutionReference] = []
     var comparisons: [BenchmarkComparisonRecord] = []
+
     mutating func append(_ result: BenchmarkResult) throws {
         records[result.id] = try .init(result: result)
     }
 
     mutating func unsupported(_ entry: SuiteEntry) throws {
-        records[entry.id] = try .init(unsupported: entry.name, id: entry.id, description: entry.benchmark.description,
-                                      reason: entry.benchmark.unsupportedReason!)
+        records[entry.id] = try .init(
+            id: entry.id,
+            unsupported: entry.name,
+            description: entry.benchmark.description,
+            reason: entry.benchmark.unsupportedReason!
+        )
     }
 
     func finish(_ selection: SuiteSelection) -> BenchmarkSuiteResult {
-        .init(identity: identity, benchmarks: selection.entries.map { records[$0.id]! }, executionOrder: order, comparisons: comparisons)
+        BenchmarkSuiteResult(
+            identity: identity,
+            benchmarks: selection.entries.map { records[$0.id]! },
+            executionOrder: order,
+            comparisons: comparisons
+        )
     }
 }

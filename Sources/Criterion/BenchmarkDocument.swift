@@ -28,18 +28,32 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
 
     /// Supply the actual measurement timeline. Comparisons require explicit,
     /// contiguous rounds within that timeline and consistent occurrence/configuration evidence.
-    public init(provenance: BenchmarkProvenance, benchmarks: [BenchmarkRecord],
-                executionOrder: [BenchmarkExecutionReference], comparisons: [BenchmarkComparisonRecord] = []) throws
-    {
-        schemaVersion = Self.currentSchemaVersion; method = .init()
-        self.provenance = provenance; self.benchmarks = benchmarks
-        self.executionOrder = executionOrder; self.comparisons = comparisons
-        comparisonEstimates = try Self.validate(provenance: provenance, benchmarks: benchmarks, order: executionOrder, comparisons: comparisons)
+    public init(
+        provenance: BenchmarkProvenance,
+        benchmarks: [BenchmarkRecord],
+        executionOrder: [BenchmarkExecutionReference],
+        comparisons: [BenchmarkComparisonRecord] = []
+    ) throws {
+        self.schemaVersion = Self.currentSchemaVersion
+        self.method = .init()
+        self.provenance = provenance
+        self.benchmarks = benchmarks
+        self.executionOrder = executionOrder
+        self.comparisons = comparisons
+        self.comparisonEstimates = try Self.validate(
+            provenance: provenance,
+            benchmarks: benchmarks,
+            order: executionOrder,
+            comparisons: comparisons
+        )
     }
 
     /// Convenience for the sequential suite runner. This records sequential
     /// batches only; it never infers comparison rounds from matching indices.
-    public static func sequential(provenance: BenchmarkProvenance, benchmarks: [BenchmarkRecord]) throws -> Self {
+    public static func sequential(
+        provenance: BenchmarkProvenance,
+        benchmarks: [BenchmarkRecord]
+    ) throws -> Self {
         try Self(provenance: provenance, benchmarks: benchmarks, executionOrder: benchmarks.flatMap { record in
             (record.result?.samples.indices ?? 0 ..< 0).map { .init(benchmarkID: record.id, sampleIndex: $0) }
         })
@@ -59,8 +73,13 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         let order = try p.decode([BenchmarkExecutionReference].self, forKey: .executionOrder)
         let comparisons = try p.decode([BenchmarkComparisonRecord].self, forKey: .comparisons)
         let estimates = try p.decode([BenchmarkComparisonEstimate].self, forKey: .comparisonEstimates)
+
         try self.init(provenance: provenance, benchmarks: benchmarks, executionOrder: order, comparisons: comparisons)
-        try requireDocument(comparisonEstimates.count == estimates.count && zip(comparisonEstimates, estimates).allSatisfy { $0.agrees(with: $1) }, "comparison estimates disagree with raw rounds")
+        try requireDocument(
+            comparisonEstimates.count == estimates.count
+                && zip(comparisonEstimates, estimates).allSatisfy { $0.agrees(with: $1) },
+            "comparison estimates disagree with raw rounds"
+        )
     }
 
     /// Encodes validated evidence using sorted, readable JSON keys.
@@ -87,9 +106,12 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         try FileManager.default.linkItem(at: temporary, to: url)
     }
 
-    private static func validate(provenance: BenchmarkProvenance, benchmarks: [BenchmarkRecord],
-                                 order: [BenchmarkExecutionReference], comparisons: [BenchmarkComparisonRecord]) throws -> [BenchmarkComparisonEstimate]
-    {
+    private static func validate(
+        provenance: BenchmarkProvenance,
+        benchmarks: [BenchmarkRecord],
+        order: [BenchmarkExecutionReference],
+        comparisons: [BenchmarkComparisonRecord]
+    ) throws -> [BenchmarkComparisonEstimate] {
         try requireDocument(!benchmarks.isEmpty, "empty run")
         try requireDocument(Set(benchmarks.map(\.id)).count == benchmarks.count, "duplicate occurrence IDs")
         let records = Dictionary(uniqueKeysWithValues: benchmarks.map { ($0.id, $0) })
@@ -103,14 +125,21 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
                 }
             }
         }
-        try requireDocument(Set(order) == expected && order.count == expected.count, "timeline must contain every raw sample exactly once")
+
+        try requireDocument(
+            Set(order) == expected && order.count == expected.count,
+            "timeline must contain every raw sample exactly once"
+        )
         var next: [UUID: Int] = [:]
         for reference in order {
-            try requireDocument(reference.sampleIndex == next[reference.benchmarkID, default: 0], "case samples out of order")
+            try requireDocument(
+                reference.sampleIndex == next[reference.benchmarkID, default: 0],
+                "case samples out of order"
+            )
             next[reference.benchmarkID, default: 0] += 1
         }
-        try requireDocument(Set(comparisons.map(\.id)).count == comparisons.count,
-                            "duplicate comparison identity")
+
+        try requireDocument(Set(comparisons.map(\.id)).count == comparisons.count, "duplicate comparison identity")
         var roundIDs = Set<UUID>()
         var assigned = Set<UUID>()
         var estimates: [BenchmarkComparisonEstimate] = []
@@ -118,20 +147,32 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         for comparison in comparisons {
             try requireText(comparison.name, "comparison name")
             let members = [comparison.baselineID] + comparison.contenderIDs
-            try requireDocument(!comparison.contenderIDs.isEmpty && Set(members).count == members.count, "comparison requires distinct members")
+            try requireDocument(
+                !comparison.contenderIDs.isEmpty && Set(members).count == members.count,
+                "comparison requires distinct members"
+            )
             for member in members {
                 try requireDocument(records[member] != nil, "unknown comparison occurrence")
                 try requireDocument(assigned.insert(member).inserted, "occurrence shared across comparisons")
             }
             if members.contains(where: { records[$0]!.result == nil }) {
                 try requireDocument(comparison.rounds.isEmpty, "unsupported comparison must not claim rounds")
-                estimates += comparison.contenderIDs.map { .init(comparisonID: comparison.id, contenderID: $0,
-                                                                 estimate: .unavailable(reason: "comparison contains unsupported members")) }
+                estimates += comparison.contenderIDs.map {
+                    .init(
+                        comparisonID: comparison.id,
+                        contenderID: $0,
+                        estimate: .unavailable(reason: "comparison contains unsupported members")
+                    )
+                }
                 continue
             }
+
             let base = records[comparison.baselineID]!.result!
             for member in members {
-                try requireDocument(records[member]!.result!.configuration == base.configuration, "comparison configurations differ")
+                try requireDocument(
+                    records[member]!.result!.configuration == base.configuration,
+                    "comparison configurations differ"
+                )
             }
             try requireDocument(comparison.rounds.count == base.samples.count, "rounds must cover all samples")
             var orderRandom: BenchmarkRandom?
@@ -148,11 +189,16 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
                     try requireDocument(round.executionOrder == shuffled, "round order disagrees with seeded shuffle")
                     orderRandom = random
                 }
-                try requireDocument(Set(round.executionOrder) == Set(references) && round.executionOrder.count == members.count,
-                                    "round must contain each member exactly once at its sample index")
+                try requireDocument(
+                    Set(round.executionOrder) == Set(references) && round.executionOrder.count == members.count,
+                    "round must contain each member exactly once at its sample index"
+                )
                 try requireDocument(round.multiplier == base.batchMultipliers[index], "incorrect round multiplier")
                 let offsets = round.executionOrder.compactMap { positions[$0] }
-                try requireDocument(offsets.count == members.count && offsets[0] > previous, "rounds not in execution order")
+                try requireDocument(
+                    offsets.count == members.count && offsets[0] > previous,
+                    "rounds not in execution order"
+                )
                 for offset in offsets.indices.dropFirst() {
                     try requireDocument(offsets[offset] == offsets[offset - 1] + 1, "round is not contiguous")
                 }
@@ -174,13 +220,18 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
                         bootstrap.append(BenchmarkStatistics.percentile(draw, 0.5))
                     }
                     bootstrap.sort()
-                    estimate = .available(median: BenchmarkStatistics.percentile(ratios.sorted(), 0.5),
-                                          lower: BenchmarkStatistics.percentile(bootstrap, 0.025),
-                                          upper: BenchmarkStatistics.percentile(bootstrap, 0.975), rounds: ratios.count, resamples: config.resamples)
+                    estimate = .available(
+                        median: BenchmarkStatistics.percentile(ratios.sorted(), 0.5),
+                        lower: BenchmarkStatistics.percentile(bootstrap, 0.025),
+                        upper: BenchmarkStatistics.percentile(bootstrap, 0.975),
+                        rounds: ratios.count,
+                        resamples: config.resamples
+                    )
                 }
                 estimates.append(.init(comparisonID: comparison.id, contenderID: contender, estimate: estimate))
             }
         }
+
         return estimates
     }
 }

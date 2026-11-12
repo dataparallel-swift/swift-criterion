@@ -22,19 +22,26 @@ public struct BenchmarkRunIdentity: Sendable, Codable, Hashable {
     /// Wall-clock provenance in Unix seconds, independent of monotonic timing.
     public let startedAtUnixSeconds: Double
 
-    public init() {
-        runID = UUID()
-        processID = processToken
-        startedAtUnixSeconds = Date().timeIntervalSince1970
+    private enum CodingKeys: CodingKey {
+        case runID
+        case processID
+        case startedAtUnixSeconds
     }
 
-    private enum CodingKeys: CodingKey { case runID, processID, startedAtUnixSeconds }
+    public init() {
+        self.runID = UUID()
+        self.processID = processToken
+        self.startedAtUnixSeconds = Date().timeIntervalSince1970
+    }
+
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         runID = try values.decode(UUID.self, forKey: .runID)
         processID = try values.decode(UUID.self, forKey: .processID)
         startedAtUnixSeconds = try values.decode(Double.self, forKey: .startedAtUnixSeconds)
-        guard startedAtUnixSeconds.isFinite else { throw BenchmarkDocumentError.invalid("nonfinite run timestamp") }
+        guard startedAtUnixSeconds.isFinite else {
+            throw BenchmarkDocumentError.invalid("nonfinite run timestamp")
+        }
     }
 }
 

@@ -23,7 +23,8 @@ let package = Package(
     targets: [
         .target(name: "BenchmarkDefinitions", dependencies: [.product(name: "Criterion", package: "swift-criterion")]),
         .executableTarget(name: "TimingBenchmarks", dependencies: [
-            "BenchmarkDefinitions", .product(name: "CriterionCLI", package: "swift-criterion"),
+            "BenchmarkDefinitions",
+            .product(name: "CriterionCLI", package: "swift-criterion"),
         ]),
         .testTarget(name: "BenchmarkDefinitionsTests", dependencies: ["BenchmarkDefinitions"]),
     ],

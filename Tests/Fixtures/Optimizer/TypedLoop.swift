@@ -29,7 +29,10 @@ public func coreTypedRepeat(_ input: UInt64, _ iterations: Int) throws(LoopFailu
 
 @_silgen_name("native_typed_repeat")
 public nonisolated(nonsending) func nativeTypedRepeat(_ input: UInt64, _ iterations: Int) async throws(LoopFailure) {
-    try await AsyncOperationLoop.repeatOperations(input, iterations: iterations) { (value: UInt64) async throws(LoopFailure) -> UInt64 in
+    try await AsyncOperationLoop.repeatOperations(
+        input,
+        iterations: iterations
+    ) { (value: UInt64) async throws(LoopFailure) -> UInt64 in
         await Task.yield()
         if value & (1 << 63) != 0 {
             throw .rejected(value)

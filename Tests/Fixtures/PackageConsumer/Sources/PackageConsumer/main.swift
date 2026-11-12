@@ -17,8 +17,11 @@ import CriterionCLI
 import Foundation
 
 let configuration = try BenchmarkConfiguration(
-    samples: 4, targetSampleNanoseconds: 1, batchMultipliers: [1, 2],
-    maximumCalibrationBatches: 2, maximumIterationsPerBatch: 16,
+    samples: 4,
+    targetSampleNanoseconds: 1,
+    batchMultipliers: [1, 2],
+    maximumCalibrationBatches: 2,
+    maximumIterationsPerBatch: 16,
     statistics: .init(resamples: 20, maximumAttempts: 200)
 )
 let benchmark = Benchmark("sum", setup: { [1, 2, 3] }) { values in values.reduce(0, +) }
@@ -66,20 +69,31 @@ let asynchronous = Benchmark("asynchronous", setup: { state }) { value in
 
 let mixed = try await BenchmarkRunner.runAsync([benchmark, asynchronous], configuration: configuration)
 precondition(mixed.map(\.execution) == [.synchronous, .asynchronous] && state.calls > 0)
-let directAsync = try await BenchmarkRunner.measureAsync("typed-async", configuration: configuration,
-                                                         setup: { 1 }, operation: AsyncTypedOperation())
+let directAsync = try await BenchmarkRunner.measureAsync(
+    "typed-async",
+    configuration: configuration,
+    setup: { 1 },
+    operation: AsyncTypedOperation()
+)
 precondition(directAsync.execution == .asynchronous)
 do {
-    try await BenchmarkRunner.smokeAsync([Benchmark("typed-async-failure", setup: { -7 }, operation: AsyncTypedOperation())])
+    try await BenchmarkRunner.smokeAsync(
+        [Benchmark("typed-async-failure", setup: { -7 }, operation: AsyncTypedOperation())]
+    )
     preconditionFailure("typed async operation should fail")
 } catch let error as BenchmarkExecutionError {
     precondition(error.underlying as? ConsumerFailure == .rejected(-7))
 }
 
 let provenance = try BenchmarkProvenance(
-    identity: mixed[0].identity, operatingSystem: "Linux", architecture: "aarch64", logicalProcessorCount: 1,
-    toolchain: .unavailable(reason: "consumer fixture"), buildConfiguration: .known("release"),
-    sources: [.init(identifier: "criterion", revision: .unavailable(reason: "local dependency"), dirty: nil)], commandLine: []
+    identity: mixed[0].identity,
+    operatingSystem: "Linux",
+    architecture: "aarch64",
+    logicalProcessorCount: 1,
+    toolchain: .unavailable(reason: "consumer fixture"),
+    buildConfiguration: .known("release"),
+    sources: [.init(identifier: "criterion", revision: .unavailable(reason: "local dependency"), dirty: nil)],
+    commandLine: []
 )
 let records = try mixed.map { try BenchmarkRecord(result: $0) }
 let document = try BenchmarkDocument.sequential(provenance: provenance, benchmarks: records)

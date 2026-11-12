@@ -43,10 +43,19 @@ public struct AwaitedSum: AsyncBenchmarkOperation {
 /// Shared by the timing executable and consumer correctness tests. A future
 /// memory executable can import this module without linking CriterionCLI.
 public func makeBenchmarks() throws -> BenchmarkSuite {
-    let reduce = Benchmark("reduce", setup: { Array(0 ..< 1024) }, operation: ReduceSum())
-    let loop = Benchmark("loop", setup: { Array(0 ..< 1024) }, operation: LoopSum())
+    let reduce  = Benchmark("reduce", setup: { Array(0 ..< 1024) }, operation: ReduceSum())
+    let loop    = Benchmark("loop", setup: { Array(0 ..< 1024) }, operation: LoopSum())
     let awaited = Benchmark("async/sum", setup: { Array(0 ..< 1024) }, operation: AwaitedSum())
-    return try .init(benchmarks: [.unsupported("sum/gpu", reason: "example has no GPU backend"), awaited], comparisons: [
-        .init("sum", baseline: reduce, contenders: [loop], description: "Sum one array of 1024 integers"),
-    ])
+
+    return try .init(
+        benchmarks: [.unsupported("sum/gpu", reason: "example has no GPU backend"), awaited],
+        comparisons: [
+            .init(
+                "sum",
+                description: "Sum one array of 1024 integers",
+                baseline: reduce,
+                contenders: [loop]
+            ),
+        ]
+    )
 }

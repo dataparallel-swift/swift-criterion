@@ -33,7 +33,12 @@ public func coreDirect(_ input: UInt64, _ configuration: BenchmarkConfiguration)
 
 @_silgen_name("core_direct_concrete")
 public func coreDirectConcrete(_ input: UInt64, _ configuration: BenchmarkConfiguration) throws -> BenchmarkResult {
-    try BenchmarkRunner.measure("direct-concrete", configuration: configuration, setup: { input }, operation: CoreScalar())
+    try BenchmarkRunner.measure(
+        "direct-concrete",
+        configuration: configuration,
+        setup: { input },
+        operation: CoreScalar()
+    )
 }
 
 @_silgen_name("core_registered_closure")
@@ -59,6 +64,7 @@ public func coreRegisteredArray(_ input: [UInt64]) -> Benchmark {
 
 final class CorePayload {
     let values: [UInt64]
+
     init(_ values: [UInt64]) {
         self.values = values
     }
@@ -130,13 +136,20 @@ public func coreRegisteredThrowing(_ input: UInt64) -> Benchmark {
 
 @_silgen_name("core_group")
 public func coreGroup(_ input: UInt64, _ configuration: BenchmarkConfiguration) throws -> [BenchmarkResult] {
-    try BenchmarkRunner.run(BenchmarkGroup("group", benchmarks: [
-        coreRegisteredConcrete(input), coreRegisteredClosure(input), coreRegisteredThrowing(input),
-    ]), configuration: configuration)
+    try BenchmarkRunner.run(
+        BenchmarkGroup("group", benchmarks: [
+            coreRegisteredConcrete(input),
+            coreRegisteredClosure(input),
+            coreRegisteredThrowing(input),
+        ]),
+        configuration: configuration
+    )
 }
 
 @_silgen_name("core_suite")
 public func coreSuite(_ input: UInt64, _ configuration: BenchmarkConfiguration) throws -> BenchmarkSuiteResult {
-    let suite = try BenchmarkSuite(comparisons: [.init("mix", baseline: coreRegisteredConcrete(input), contenders: [coreRegisteredClosure(input)])])
+    let suite = try BenchmarkSuite(
+        comparisons: [.init("mix", baseline: coreRegisteredConcrete(input), contenders: [coreRegisteredClosure(input)])]
+    )
     return try BenchmarkRunner.run(suite, configuration: configuration)
 }

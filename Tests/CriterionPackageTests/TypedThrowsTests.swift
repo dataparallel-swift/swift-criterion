@@ -62,20 +62,40 @@ private struct UntypedKernel: BenchmarkOperation {
 }
 
 @Test func typedOperationsWorkAcrossPublicPathsAndRetainFailurePayloads() throws {
-    let config = try BenchmarkConfiguration(samples: 2, targetSampleNanoseconds: 1,
-                                            batchMultipliers: [1, 2], warmupIterations: 0, maximumCalibrationBatches: 1,
-                                            maximumIterationsPerBatch: 2, statistics: .init(resamples: 20, maximumAttempts: 200))
+    let config = try BenchmarkConfiguration(
+        samples: 2,
+        targetSampleNanoseconds: 1,
+        batchMultipliers: [1, 2],
+        warmupIterations: 0,
+        maximumCalibrationBatches: 1,
+        maximumIterationsPerBatch: 2,
+        statistics: .init(resamples: 20, maximumAttempts: 200)
+    )
+
     for input in [1, -7] {
         let closure = Benchmark("typed-closure", setup: { input }, operation: kernel)
         let concrete = Benchmark("typed-concrete", setup: { input }, operation: TypedKernel())
         let paths: [() throws -> Void] = [
             { _ = try BenchmarkRunner.run([closure], configuration: config) },
             { _ = try BenchmarkRunner.run([concrete], configuration: config) },
-            { _ = try BenchmarkRunner.measure("typed-direct", configuration: config, setup: { input }, operation: kernel) },
-            { _ = try BenchmarkRunner.measure("typed-direct-concrete", configuration: config, setup: { input }, operation: TypedKernel()) },
+            {
+                _ = try BenchmarkRunner.measure(
+                    "typed-direct",
+                    configuration: config,
+                    setup: { input },
+                    operation: kernel
+                )
+            },
+            { _ = try BenchmarkRunner.measure(
+                "typed-direct-concrete",
+                configuration: config,
+                setup: { input },
+                operation: TypedKernel()
+            ) },
             { try BenchmarkRunner.smoke([closure]) },
             { try BenchmarkRunner.smoke([concrete]) },
         ]
+
         for (index, path) in paths.enumerated() {
             do {
                 try path()

@@ -18,6 +18,7 @@
 /// https://prng.di.unimi.it/splitmix64.c (see docs/EXTRACTION.md).
 struct BenchmarkRandom {
     var state: UInt64
+
     init(seed: UInt64) {
         state = seed
     }

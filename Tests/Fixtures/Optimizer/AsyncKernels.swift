@@ -42,6 +42,7 @@ struct NativeArray: AsyncBenchmarkOperation {
 
 final class NativePayload {
     let values: [UInt64]
+
     init(_ values: [UInt64]) {
         self.values = values
     }
@@ -72,8 +73,16 @@ struct NativeTyped: AsyncBenchmarkOperation {
 }
 
 @_silgen_name("native_direct")
-public nonisolated(nonsending) func nativeDirect(_ input: UInt64, _ configuration: BenchmarkConfiguration) async throws -> BenchmarkResult {
-    try await BenchmarkRunner.measureAsync("direct", configuration: configuration, setup: { input }, operation: NativeScalar())
+public nonisolated(nonsending) func nativeDirect(
+    _ input: UInt64,
+    _ configuration: BenchmarkConfiguration
+) async throws -> BenchmarkResult {
+    try await BenchmarkRunner.measureAsync(
+        "direct",
+        configuration: configuration,
+        setup: { input },
+        operation: NativeScalar()
+    )
 }
 
 @_silgen_name("native_registered")
@@ -115,14 +124,27 @@ public func nativeOwned(_ input: [UInt64]) -> Benchmark {
 }
 
 @_silgen_name("native_group")
-public nonisolated(nonsending) func nativeGroup(_ input: UInt64, _ configuration: BenchmarkConfiguration) async throws -> [BenchmarkResult] {
-    try await BenchmarkRunner.runAsync(BenchmarkGroup("mixed", benchmarks: [
-        Benchmark("sync", setup: { input }) { asyncMix($0) }, nativeRegistered(input), nativeSuspending(input),
-    ]), configuration: configuration)
+public nonisolated(nonsending) func nativeGroup(
+    _ input: UInt64,
+    _ configuration: BenchmarkConfiguration
+) async throws -> [BenchmarkResult] {
+    try await BenchmarkRunner.runAsync(
+        BenchmarkGroup("mixed", benchmarks: [
+            Benchmark("sync", setup: { input }) { asyncMix($0) },
+            nativeRegistered(input),
+            nativeSuspending(input),
+        ]),
+        configuration: configuration
+    )
 }
 
 @_silgen_name("native_suite")
-public nonisolated(nonsending) func nativeSuite(_ input: UInt64, _ configuration: BenchmarkConfiguration) async throws -> BenchmarkSuiteResult {
-    let suite = try BenchmarkSuite(comparisons: [.init("mix", baseline: nativeRegistered(input), contenders: [nativeSuspending(input)])])
+public nonisolated(nonsending) func nativeSuite(
+    _ input: UInt64,
+    _ configuration: BenchmarkConfiguration
+) async throws -> BenchmarkSuiteResult {
+    let suite = try BenchmarkSuite(
+        comparisons: [.init("mix", baseline: nativeRegistered(input), contenders: [nativeSuspending(input)])]
+    )
     return try await BenchmarkRunner.runAsync(suite, configuration: configuration)
 }
