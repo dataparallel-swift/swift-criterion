@@ -128,7 +128,7 @@ public extension BenchmarkRunner {
         teardown: nonisolated(nonsending) (Input) async throws -> Void = { _ in },
         operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
     ) async throws -> BenchmarkResult {
-        guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
+        try validateBenchmarkName(name)
         let identity = BenchmarkRunIdentity()
         let input: Input
         do {
@@ -164,7 +164,7 @@ public extension BenchmarkRunner {
         teardown: nonisolated(nonsending) (Operation.Input) async throws -> Void = { _ in },
         operation: Operation
     ) async throws -> BenchmarkResult {
-        guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
+        try validateBenchmarkName(name)
         let identity = BenchmarkRunIdentity()
         let input: Operation.Input
         do {

@@ -173,12 +173,7 @@ public enum BenchmarkCommand {
                 exit(1)
             }
         } catch {
-            let message = if let failure = error as? BenchmarkExecutionError {
-                "\(failure.benchmark) failed during \(failure.phase.rawValue): \(failure.underlying)"
-            } else {
-                String(describing: error)
-            }
-            writeError("error: \(message)")
+            writeError("error: \(error)")
             exit(1)
         }
     }

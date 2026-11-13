@@ -51,7 +51,8 @@ public struct BenchmarkSuite {
     public let comparisons: [BenchmarkComparison]
 
     /// Validates nonblank labels/reasons, nonempty suites and comparisons with
-    /// at least one contender. Does not run setup or judge workload equivalence.
+    /// at least one contender. Throws BenchmarkError for invalid definitions.
+    /// Does not run setup or judge workload equivalence.
     public init(
         benchmarks: [Benchmark] = [],
         groups: [BenchmarkGroup] = [],
@@ -59,16 +60,20 @@ public struct BenchmarkSuite {
     ) throws {
         self.benchmarks = try benchmarks + groups.flatMap { try BenchmarkRunner.qualified($0) }
         self.comparisons = comparisons
-        try requireDocument(!self.benchmarks.isEmpty || !comparisons.isEmpty, "empty suite")
+
+        guard !self.benchmarks.isEmpty || !comparisons.isEmpty else {
+            throw BenchmarkError.invalidDefinition("empty suite")
+        }
         for comparison in comparisons {
-            try requireText(comparison.name, "comparison name")
-            try requireDocument(!comparison.contenders.isEmpty, "comparison requires a contender")
+            try validateBenchmarkName(comparison.name, field: "comparison name")
+            guard !comparison.contenders.isEmpty else {
+                throw BenchmarkError.invalidDefinition(
+                    "comparison \(String(reflecting: comparison.name)) requires a contender"
+                )
+            }
         }
         for benchmark in self.benchmarks + comparisons.flatMap(\.members) {
-            try requireText(benchmark.name, "benchmark name")
-            if let reason = benchmark.unsupportedReason {
-                try requireText(reason, "unsupported reason")
-            }
+            try validateBenchmarkDefinition(benchmark)
         }
     }
 
@@ -100,7 +105,7 @@ public struct BenchmarkSuite {
             case let .comparison(_, entries): entries
             }
         }
-        try requireDocument(!entries.isEmpty, "no benchmark cases selected")
+        guard !entries.isEmpty else { throw BenchmarkError.noBenchmarksSelected }
         return .init(entries: entries, units: units)
     }
 }

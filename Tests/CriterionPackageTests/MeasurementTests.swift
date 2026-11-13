@@ -410,7 +410,7 @@ func directSetupErrorsAndInvalidGroupNamesHaveNoOperationEffects() throws {
         setupRan = true
         return 1
     }) { $0 }
-    #expect(throws: BenchmarkError.invalidBenchmarkNames) {
+    #expect(throws: BenchmarkError.invalidName(field: "benchmark name", value: "")) {
         try BenchmarkRunner.run(BenchmarkGroup("group", benchmarks: [invalid]))
     }
     #expect(!setupRan)

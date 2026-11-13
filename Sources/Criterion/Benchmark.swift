@@ -184,7 +184,7 @@ public enum BenchmarkRunner {
         teardown: (Input) throws -> Void = { _ in },
         operation: (Input) throws(Failure) -> some Any
     ) throws -> BenchmarkResult {
-        guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
+        try validateBenchmarkName(name)
         let identity = BenchmarkRunIdentity()
         let input: Input
         do {
@@ -217,7 +217,7 @@ public enum BenchmarkRunner {
         teardown: (Operation.Input) throws -> Void = { _ in },
         operation: Operation
     ) throws -> BenchmarkResult {
-        guard !name.isEmpty else { throw BenchmarkError.invalidBenchmarkNames }
+        try validateBenchmarkName(name)
         let identity = BenchmarkRunIdentity()
         let input: Operation.Input
         do {
@@ -277,7 +277,7 @@ public enum BenchmarkRunner {
     }
 
     /// Runs an organizational group sequentially, using qualified names for
-    /// filtering, results and error context. Group/case names must be nonempty.
+    /// filtering, results and error context. Group/case names must be nonblank.
     public static func run(
         _ group: BenchmarkGroup,
         configuration: BenchmarkConfiguration = .standard,
@@ -302,16 +302,16 @@ public enum BenchmarkRunner {
     }
 
     static func selected(_ benchmarks: [Benchmark], matching: (String) -> Bool) throws -> [Benchmark] {
-        let names = benchmarks.map(\.name)
-        guard names.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-            throw BenchmarkError.invalidBenchmarkNames
+        for benchmark in benchmarks {
+            try validateBenchmarkDefinition(benchmark)
         }
         return benchmarks.filter { matching($0.name) }
     }
 
     static func qualified(_ group: BenchmarkGroup) throws -> [Benchmark] {
-        guard !group.name.isEmpty, group.benchmarks.allSatisfy({ !$0.name.isEmpty }) else {
-            throw BenchmarkError.invalidBenchmarkNames
+        try validateBenchmarkName(group.name, field: "group name")
+        for benchmark in group.benchmarks {
+            try validateBenchmarkDefinition(benchmark)
         }
 
         return group.benchmarks.map {

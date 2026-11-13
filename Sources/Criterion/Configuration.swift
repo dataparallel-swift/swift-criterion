@@ -14,15 +14,48 @@
 
 import Foundation
 
-/// Invalid configuration, selection or raw evidence. Execution errors carry phase context
-/// separately in ``BenchmarkExecutionError``.
-public enum BenchmarkError: Error, Equatable, Sendable {
-    case invalidConfiguration(String)
+/// Invalid runtime configuration, benchmark definitions, selection or raw observations.
+/// Persisted evidence uses ``BenchmarkDocumentError`` instead. Execution errors
+/// carry benchmark/phase context in ``BenchmarkExecutionError``. Descriptions are
+/// readable diagnostics; match cases and fields rather than parsing their text.
+public enum BenchmarkError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// A configuration field violates its stated requirement.
+    case invalidConfiguration(field: ConfigurationField, value: String, requirement: String)
     case invalidObservation(String)
     case emptyObservations
-    case invalidBenchmarkNames
+    /// A benchmark, group or comparison label is empty or contains only whitespace.
+    case invalidName(field: String, value: String)
+    case invalidDefinition(String)
+    case noBenchmarksSelected
     case clockWentBackwards
     case requiresAsyncRunner(String)
+
+    /// Field identifiers independent of a command-line spelling or diagnostic text.
+    public enum ConfigurationField: String, Sendable {
+        case samples
+        case targetSampleNanoseconds
+        case batchMultipliers
+        case warmupIterations
+        case maximumCalibrationBatches
+        case maximumIterationsPerBatch
+        case resamples
+        case maximumAttempts
+        case smokeIterations
+    }
+
+    public var description: String {
+        switch self {
+        case let .invalidConfiguration(field, value, requirement):
+            "\(field.rawValue) (\(value)) \(requirement)"
+        case let .invalidObservation(message): "invalid observation: \(message)"
+        case .emptyObservations: "at least one observation is required"
+        case let .invalidName(field, value): "\(field) must not be blank; got \(String(reflecting: value))"
+        case let .invalidDefinition(message): "invalid benchmark definition: \(message)"
+        case .noBenchmarksSelected: "no benchmark cases selected"
+        case .clockWentBackwards: "the monotonic clock went backwards during measurement"
+        case let .requiresAsyncRunner(name): "benchmark \(String(reflecting: name)) requires an async runner"
+        }
+    }
 }
 
 /// Settings for a deterministic 95% percentile pairs-bootstrap slope interval.
@@ -44,8 +77,11 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
         maximumAttempts: Int = 20000,
         seed: UInt64 = 0x243F_6A88_85A3_08D3
     ) throws {
-        guard resamples > 0, maximumAttempts >= resamples else {
-            throw BenchmarkError.invalidConfiguration("bootstrap requires 0 < resamples <= maximumAttempts")
+        guard resamples > 0 else {
+            throw BenchmarkError.invalidConfiguration(field: .resamples, value: "\(resamples)", requirement: "must be positive")
+        }
+        guard maximumAttempts >= resamples else {
+            throw BenchmarkError.invalidConfiguration(field: .maximumAttempts, value: "\(maximumAttempts)", requirement: "must be at least the requested resamples (\(resamples))")
         }
 
         self.resamples = resamples
@@ -55,11 +91,13 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            resamples: values.decode(Int.self, forKey: .resamples),
-            maximumAttempts: values.decode(Int.self, forKey: .maximumAttempts),
-            seed: values.decode(UInt64.self, forKey: .seed)
-        )
+        self = try documentEvidence {
+            try Self(
+                resamples: values.decode(Int.self, forKey: .resamples),
+                maximumAttempts: values.decode(Int.self, forKey: .maximumAttempts),
+                seed: values.decode(UInt64.self, forKey: .seed)
+            )
+        }
     }
 }
 
@@ -100,15 +138,32 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
         scheduleSeed: UInt64 = 0xA076_1D64_78BD_642F,
         statistics: StatisticsConfiguration = .standard
     ) throws {
-        guard batchMultipliers.count >= 2, Set(batchMultipliers).count == batchMultipliers.count,
-              batchMultipliers.allSatisfy({ $0 > 0 }), samples >= batchMultipliers.count,
-              targetSampleNanoseconds > 0, maximumCalibrationBatches > 0,
-              maximumIterationsPerBatch >= (batchMultipliers.max() ?? 0),
-              maximumIterationsPerBatch <= maximumExactIterations,
-              warmupIterations >= 0, warmupIterations <= maximumIterationsPerBatch
-        else {
-            throw BenchmarkError.invalidConfiguration("invalid sample levels, warmup, target or iteration/calibration limits")
+        func require(
+            _ condition: Bool,
+            _ field: BenchmarkError.ConfigurationField,
+            _ value: some CustomStringConvertible,
+            _ requirement: String
+        ) throws {
+            guard condition else {
+                throw BenchmarkError.invalidConfiguration(field: field, value: "\(value)", requirement: requirement)
+            }
         }
+
+        try require(batchMultipliers.count >= 2, .batchMultipliers, batchMultipliers, "must contain at least two levels")
+        try require(Set(batchMultipliers).count == batchMultipliers.count, .batchMultipliers, batchMultipliers, "must contain distinct levels")
+        try require(batchMultipliers.allSatisfy { $0 > 0 }, .batchMultipliers, batchMultipliers, "must contain only positive levels")
+        try require(samples >= batchMultipliers.count, .samples, samples, "must be at least the number of batch multipliers (\(batchMultipliers.count))")
+        try require(targetSampleNanoseconds > 0, .targetSampleNanoseconds, targetSampleNanoseconds, "must be positive")
+        try require(maximumCalibrationBatches > 0, .maximumCalibrationBatches, maximumCalibrationBatches, "must be positive")
+        try require(maximumIterationsPerBatch >= batchMultipliers.max()!, .maximumIterationsPerBatch, maximumIterationsPerBatch, "must be at least the largest batch multiplier (\(batchMultipliers.max()!))")
+        try require(maximumIterationsPerBatch <= maximumExactIterations, .maximumIterationsPerBatch, maximumIterationsPerBatch, "must be at most 2^53")
+        try require(warmupIterations >= 0, .warmupIterations, warmupIterations, "must be nonnegative")
+        try require(
+            warmupIterations <= maximumIterationsPerBatch,
+            .warmupIterations,
+            warmupIterations,
+            "must be at most the batch iteration limit (\(maximumIterationsPerBatch))"
+        )
 
         self.samples = samples
         self.targetSampleNanoseconds = targetSampleNanoseconds
@@ -122,16 +177,18 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            samples: values.decode(Int.self, forKey: .samples),
-            targetSampleNanoseconds: values.decode(UInt64.self, forKey: .targetSampleNanoseconds),
-            batchMultipliers: values.decode([Int].self, forKey: .batchMultipliers),
-            warmupIterations: values.decode(Int.self, forKey: .warmupIterations),
-            maximumCalibrationBatches: values.decode(Int.self, forKey: .maximumCalibrationBatches),
-            maximumIterationsPerBatch: values.decode(Int.self, forKey: .maximumIterationsPerBatch),
-            scheduleSeed: values.decode(UInt64.self, forKey: .scheduleSeed),
-            statistics: values.decode(StatisticsConfiguration.self, forKey: .statistics)
-        )
+        self = try documentEvidence {
+            try Self(
+                samples: values.decode(Int.self, forKey: .samples),
+                targetSampleNanoseconds: values.decode(UInt64.self, forKey: .targetSampleNanoseconds),
+                batchMultipliers: values.decode([Int].self, forKey: .batchMultipliers),
+                warmupIterations: values.decode(Int.self, forKey: .warmupIterations),
+                maximumCalibrationBatches: values.decode(Int.self, forKey: .maximumCalibrationBatches),
+                maximumIterationsPerBatch: values.decode(Int.self, forKey: .maximumIterationsPerBatch),
+                scheduleSeed: values.decode(UInt64.self, forKey: .scheduleSeed),
+                statistics: values.decode(StatisticsConfiguration.self, forKey: .statistics)
+            )
+        }
     }
 }
 
@@ -165,9 +222,11 @@ public struct BatchObservation: Sendable, Codable, Equatable {
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            iterations: values.decode(Int.self, forKey: .iterations),
-            elapsedNanoseconds: values.decode(UInt64.self, forKey: .elapsedNanoseconds)
-        )
+        self = try documentEvidence {
+            try Self(
+                iterations: values.decode(Int.self, forKey: .iterations),
+                elapsedNanoseconds: values.decode(UInt64.self, forKey: .elapsedNanoseconds)
+            )
+        }
     }
 }

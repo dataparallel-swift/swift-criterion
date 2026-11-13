@@ -18,24 +18,36 @@ public extension BenchmarkResult {
     /// Checks calibration, the effective schedule and every derived statistic.
     /// Bootstrap recomputation costs the same order of work as original analysis.
     /// Floating estimates permit relative error 1e-10 or absolute error 1e-12;
-    /// statuses, counts and budgets must match exactly. Inconsistent evidence throws.
+    /// statuses, counts and budgets must match exactly. Inconsistent evidence throws
+    /// BenchmarkDocumentError.
     func validate() throws {
-        try requireText(name, "benchmark name")
-        var state = CalibrationState(configuration)
-        var terminal: CalibrationRecord?
-        for observation in calibration.observations {
-            try requireDocument(terminal == nil, "calibration continued after termination")
-            terminal = try state.record(observation)
+        try documentEvidence {
+            try requireText(name, "benchmark name")
+            var state = CalibrationState(configuration)
+            var terminal: CalibrationRecord?
+            for observation in calibration.observations {
+                try requireDocument(terminal == nil, "calibration continued after termination")
+                terminal = try state.record(observation)
+            }
+            try requireDocument(terminal == calibration, "inconsistent calibration record")
+
+            try requireDocument(
+                batchMultipliers == MeasurementEngine.schedule(configuration),
+                "inconsistent seeded schedule"
+            )
+            try requireDocument(samples.count == configuration.samples, "incorrect sample count")
+            for (sample, multiplier) in zip(samples, batchMultipliers) {
+                let count = try MeasurementEngine.iterationCount(
+                    base: calibration.baseIterations,
+                    multiplier: multiplier,
+                    configuration: configuration
+                )
+                try requireDocument(sample.iterations == count, "incorrect sample iteration count")
+            }
+
+            let expected = try BenchmarkStatistics.analyze(samples, configuration: configuration.statistics)
+            try requireDocument(statistics.agrees(with: expected), "statistics disagree with raw observations")
         }
-        try requireDocument(terminal == calibration, "inconsistent calibration record")
-        try requireDocument(batchMultipliers == MeasurementEngine.schedule(configuration), "inconsistent seeded schedule")
-        try requireDocument(samples.count == configuration.samples, "incorrect sample count")
-        for (sample, multiplier) in zip(samples, batchMultipliers) {
-            let count = try MeasurementEngine.iterationCount(base: calibration.baseIterations, multiplier: multiplier, configuration: configuration)
-            try requireDocument(sample.iterations == count, "incorrect sample iteration count")
-        }
-        let expected = try BenchmarkStatistics.analyze(samples, configuration: configuration.statistics)
-        try requireDocument(statistics.agrees(with: expected), "statistics disagree with raw observations")
     }
 }
 

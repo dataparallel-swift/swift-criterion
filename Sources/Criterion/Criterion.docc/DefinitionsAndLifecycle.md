@@ -45,3 +45,22 @@ retains execution and cleanup failures together, or multiple cleanup failures.
 Failure aborts the whole suite, including remaining independent declarations, and
 no successful document is published. See ``Benchmark`` for the exact lifecycle contract.
 This teardown is once per occurrence, not a mutable-input reset between operations.
+
+Configuration and definition failures throw ``BenchmarkError`` before setup.
+Benchmark, group and comparison names must contain non-whitespace text; accepted
+labels retain their original spelling. Unsupported reasons must also be nonblank.
+Repeated names remain allowed. An empty array selection returns no results;
+selecting nothing from a suite throws ``BenchmarkError/noBenchmarksSelected``.
+
+``BenchmarkError/invalidConfiguration(field:value:requirement:)`` identifies the
+field, supplied value and requirement. Error descriptions are readable diagnostics;
+use the error cases and fields for programmatic handling rather than parsing text.
+The CLI translates configuration fields into flag names without repeating the
+library's validation rules.
+
+Evidence validation and semantic decoding failures use ``BenchmarkDocumentError``.
+Malformed JSON, missing keys and type mismatches retain Swift's `DecodingError`
+and its coding path. Publication failures use ``BenchmarkPublicationError`` and
+retain the destination and underlying error. All public Criterion error types
+provide readable `CustomStringConvertible` descriptions; Foundation's
+`LocalizedError` presentation is not currently provided.

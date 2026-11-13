@@ -129,7 +129,7 @@ public extension BenchmarkRunner {
 extension BenchmarkRunner {
     static func validateSmokeIterations(_ count: Int) throws {
         guard (1 ... maximumExactIterations).contains(count) else {
-            throw BenchmarkError.invalidConfiguration("smoke iterations must be in 1...2^53")
+            throw BenchmarkError.invalidConfiguration(field: .smokeIterations, value: "\(count)", requirement: "must be in 1...2^53")
         }
     }
 

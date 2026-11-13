@@ -98,6 +98,14 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(filtered.status == 0 && filtered.output.contains("0 cases, 1 unsupported"))
     let invalid = try invoke([executable, "--invalid"])
     #expect(invalid.status != 0 && invalid.output.contains("unknown option"))
+    let invalidSamples = try invoke([executable, "--samples", "3"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    #expect(invalidSamples.status == 1)
+    #expect(invalidSamples.output.contains("error: --samples (3) must be at least the number of batch multipliers (5)"))
+    #expect(
+        !invalidSamples.output.contains("invalidConfiguration(")
+            && !invalidSamples.output.contains("setup must not run")
+    )
+
     let arguments = ["--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
     let output = scratch.appendingPathComponent("success.json")
     let measured = try invoke([executable] + arguments + ["--output", output.path])

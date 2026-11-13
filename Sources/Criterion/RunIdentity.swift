@@ -48,10 +48,16 @@ public struct BenchmarkRunIdentity: Sendable, Codable, Hashable {
 private let processToken = UUID()
 
 /// Invalid, incompatible or unsupported persisted evidence.
-public enum BenchmarkDocumentError: Error, Equatable, Sendable {
+public enum BenchmarkDocumentError: Error, Equatable, Sendable, CustomStringConvertible {
     case unsupportedVersion(Int)
     case invalid(String)
-    case incompatibleComparison(String)
+
+    public var description: String {
+        switch self {
+        case let .unsupportedVersion(version): "unsupported benchmark document schema version: \(version)"
+        case let .invalid(message): "invalid benchmark evidence: \(message)"
+        }
+    }
 }
 
 func requireDocument(_ condition: Bool, _ message: String) throws {
@@ -59,5 +65,36 @@ func requireDocument(_ condition: Bool, _ message: String) throws {
 }
 
 func requireText(_ text: String, _ field: String) throws {
-    try requireDocument(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "empty \(field)")
+    try requireDocument(hasBenchmarkText(text), "empty \(field)")
+}
+
+/// Shared text rule for runtime labels and persisted text; the boundary chooses
+/// the error category. Labels retain their original whitespace when nonblank.
+@usableFromInline
+func hasBenchmarkText(_ text: String) -> Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
+@usableFromInline
+func validateBenchmarkName(_ name: String, field: String = "benchmark name") throws {
+    guard hasBenchmarkText(name) else { throw BenchmarkError.invalidName(field: field, value: name) }
+}
+
+func validateBenchmarkDefinition(_ benchmark: Benchmark) throws {
+    try validateBenchmarkName(benchmark.name)
+    if let reason = benchmark.unsupportedReason, !hasBenchmarkText(reason) {
+        throw BenchmarkError.invalidDefinition(
+            "unsupported reason for \(String(reflecting: benchmark.name)) must not be blank; got \(String(reflecting: reason))"
+        )
+    }
+}
+
+/// Translate runtime policy failures only at the evidence boundary. JSON syntax,
+/// missing keys and type mismatches keep their original DecodingError context.
+func documentEvidence<T>(_ body: () throws -> T) throws -> T {
+    do {
+        return try body()
+    } catch let error as BenchmarkError {
+        throw BenchmarkDocumentError.invalid(error.description)
+    }
 }

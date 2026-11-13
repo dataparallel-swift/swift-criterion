@@ -15,7 +15,7 @@
 import Criterion
 import Foundation
 
-/// Command-line syntax, selection or publication errors. Measurement failures
+/// Command-line syntax, selection or configuration errors. Measurement failures
 /// retain the library's benchmark/phase context instead.
 public struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
     public let description: String
@@ -108,7 +108,7 @@ struct BenchmarkArguments {
             return parsed
         }
         smokeIterations = try integer("--smoke-iterations", 1)
-        guard smokeIterations > 0, smokeIterations <= 1 << 53 else { throw BenchmarkCommandError("invalid smoke iteration count") }
+        guard smokeIterations > 0, smokeIterations <= 1 << 53 else { throw BenchmarkCommandError("--smoke-iterations (\(smokeIterations)) must be in 1...2^53") }
         let defaults = BenchmarkConfiguration.standard
         var target = defaults.targetSampleNanoseconds
         if let value = values["--target-ms"] {
@@ -118,28 +118,46 @@ struct BenchmarkArguments {
         }
         let resamples = try integer("--resamples", defaults.statistics.resamples)
         let (attempts, overflow) = resamples.multipliedReportingOverflow(by: 10)
-        guard !overflow else { throw BenchmarkCommandError("resample budget overflows") }
-        let statistics = try StatisticsConfiguration(
-            resamples: resamples,
-            maximumAttempts: integer("--bootstrap-attempts", max(defaults.statistics.maximumAttempts, attempts)),
-            seed: seed("--bootstrap-seed", defaults.statistics.seed)
-        )
-        configuration = try .init(
-            samples: integer("--samples", defaults.samples),
-            targetSampleNanoseconds: target,
-            batchMultipliers: defaults.batchMultipliers,
-            warmupIterations: integer("--warmup", defaults.warmupIterations),
-            maximumCalibrationBatches: integer("--max-calibration-batches", defaults.maximumCalibrationBatches),
-            maximumIterationsPerBatch: integer("--max-iterations", defaults.maximumIterationsPerBatch),
-            scheduleSeed: seed("--seed", defaults.scheduleSeed),
-            statistics: statistics
-        )
+        guard !overflow else { throw BenchmarkCommandError("--resamples (\(resamples)) overflows the default bootstrap attempt budget") }
+        do {
+            let statistics = try StatisticsConfiguration(
+                resamples: resamples,
+                maximumAttempts: integer("--bootstrap-attempts", max(defaults.statistics.maximumAttempts, attempts)),
+                seed: seed("--bootstrap-seed", defaults.statistics.seed)
+            )
+            configuration = try .init(
+                samples: integer("--samples", defaults.samples),
+                targetSampleNanoseconds: target,
+                batchMultipliers: defaults.batchMultipliers,
+                warmupIterations: integer("--warmup", defaults.warmupIterations),
+                maximumCalibrationBatches: integer("--max-calibration-batches", defaults.maximumCalibrationBatches),
+                maximumIterationsPerBatch: integer("--max-iterations", defaults.maximumIterationsPerBatch),
+                scheduleSeed: seed("--seed", defaults.scheduleSeed),
+                statistics: statistics
+            )
+        } catch let BenchmarkError.invalidConfiguration(field, value, requirement) {
+            throw BenchmarkCommandError("\(Self.option(for: field)) (\(value)) \(requirement)")
+        }
         if values["--round-seed"] != nil {
             comparisonSeed = try seed("--round-seed", 0)
         }
         output = values["--output"]
         if let output, output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw BenchmarkCommandError("output path must not be empty")
+        }
+    }
+
+    private static func option(for field: BenchmarkError.ConfigurationField) -> String {
+        switch field {
+        case .samples: "--samples"
+        case .targetSampleNanoseconds: "--target-ms (converted to nanoseconds)"
+        case .batchMultipliers: "batchMultipliers"
+        case .warmupIterations: "--warmup"
+        case .maximumCalibrationBatches: "--max-calibration-batches"
+        case .maximumIterationsPerBatch: "--max-iterations"
+        case .resamples: "--resamples"
+        case .maximumAttempts: "--bootstrap-attempts"
+        case .smokeIterations: "--smoke-iterations"
         }
     }
 

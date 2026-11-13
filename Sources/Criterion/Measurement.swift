@@ -30,10 +30,14 @@ public enum BenchmarkPhase: String, Sendable {
 /// Aborts execution of the case and suite. The original error, including a
 /// cooperative cancellation error, is available without string conversion.
 /// Operation errors are erased only after leaving the typed repetition loop.
-public struct BenchmarkExecutionError: Error {
+public struct BenchmarkExecutionError: Error, CustomStringConvertible {
     public let benchmark: String
     public let phase: BenchmarkPhase
     public let underlying: any Error
+
+    public var description: String {
+        "\(benchmark) failed during \(phase.rawValue): \(underlying)"
+    }
 
     public init(benchmark: String, phase: BenchmarkPhase, underlying: any Error) {
         self.benchmark = benchmark
@@ -178,7 +182,10 @@ enum MeasurementEngine {
     ) throws -> Int {
         let (iterations, overflow) = base.multipliedReportingOverflow(by: multiplier)
         guard !overflow, iterations > 0, iterations <= configuration.maximumIterationsPerBatch else {
-            throw BenchmarkError.invalidConfiguration("batch iteration count overflow")
+            throw BenchmarkError.invalidObservation(
+                "batch iteration count for base \(base) and multiplier \(multiplier) "
+                    + "must be in 1...\(configuration.maximumIterationsPerBatch)"
+            )
         }
         return iterations
     }

@@ -210,7 +210,15 @@ func pairedEstimatorUsesMedianOfRoundRatiosAndRetainsUnavailable() throws {
     let doc = try document()
     let result = try #require(doc.benchmarks[0].result)
     let encoder = JSONEncoder()
-    for path in ["statistics", "calibration", "batchMultipliers", "samples"] {
+
+    for path in [
+        "statistics",
+        "calibration",
+        "calibrationObservation",
+        "configuration",
+        "batchMultipliers",
+        "samples",
+    ] {
         var raw = try #require(JSONSerialization.jsonObject(with: encoder.encode(result)) as? [String: Any])
         switch path {
         case "statistics":
@@ -223,11 +231,21 @@ func pairedEstimatorUsesMedianOfRoundRatiosAndRetainsUnavailable() throws {
             var calibration = try #require(raw[path] as? [String: Any])
             calibration["baseIterations"] = 999
             raw[path] = calibration
+        case "calibrationObservation":
+            var calibration = try #require(raw["calibration"] as? [String: Any])
+            var observations = try #require(calibration["observations"] as? [[String: Any]])
+            observations[0]["iterations"] = 2
+            calibration["observations"] = observations
+            raw["calibration"] = calibration
+        case "configuration":
+            var configuration = try #require(raw[path] as? [String: Any])
+            configuration["samples"] = 0
+            raw[path] = configuration
         case "batchMultipliers": raw[path] = [2, 2, 2, 2]
         default: raw[path] = []
         }
         let data = try JSONSerialization.data(withJSONObject: raw)
-        #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkResult.self, from: data) }
+        #expect(throws: BenchmarkDocumentError.self) { try JSONDecoder().decode(BenchmarkResult.self, from: data) }
     }
 
     let duplicateOrder = doc.executionOrder + [doc.executionOrder[0]]
