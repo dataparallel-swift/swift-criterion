@@ -216,7 +216,7 @@ public enum BenchmarkCommand {
       --smoke                   Execute without timing or statistical analysis
       --smoke-iterations N      Operations per smoke case (default 1)
       --samples N               Statistical batches per case (default 40, minimum 5)
-      --target-ms MS            Target duration of largest batch (default 100)
+      --target-ms MS            Calibration threshold for largest batch (default 100)
       --warmup N                Unmeasured warmup operations (default 1)
       --resamples N             Bootstrap draws (default 2000)
       --bootstrap-attempts N    Maximum slope-bootstrap attempts
@@ -226,6 +226,9 @@ public enum BenchmarkCommand {
       --max-iterations N        Hard operation count per batch
       --max-calibration-batches N  Calibration batch budget
       --output PATH             Publish JSON on success; preflight, never overwrite
+
+    Calibration can overshoot the threshold or stop below it at a configured limit.
+    Sample durations and total run time are not bounded by --target-ms.
 
     Publication failure exits nonzero. Complete JSON is saved to a recovery file
     in the system temporary directory, or printed to stderr if recovery fails.

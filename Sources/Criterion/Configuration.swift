@@ -105,6 +105,11 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
 /// declared operations, including any fixed-length loop inside the operation.
 public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
     public let samples: Int
+    /// Calibration threshold scaled to the largest batch multiplier, in nanoseconds.
+    /// Calibration compares a measured base batch against this value divided by
+    /// the largest multiplier (rounded down, with a one-nanosecond minimum).
+    /// Growth can overshoot; calibration limits can stop it below the threshold.
+    /// This does not bound subsequent sample durations or total run time.
     public let targetSampleNanoseconds: UInt64
     public let batchMultipliers: [Int]
     public let warmupIterations: Int

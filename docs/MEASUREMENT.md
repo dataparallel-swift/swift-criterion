@@ -87,10 +87,15 @@ ownership rather than general direct-call or sync/async cost equivalence.
 Warmup executes a configured number of whole operations without clock reads.
 Calibration starts at one operation and compares elapsed time with the target
 divided by the largest multiplier (rounded down, with a one-nanosecond minimum).
-It grows by a factor from two through sixteen, stopping at the first reached
-target or a configured limit. Every selected base count has actually been timed;
-the trace and termination reason remain in the result. Limits prevent runaway
-calibration but do not guarantee any wall-time bound on a user's operation.
+It grows by an integer factor from two through sixteen, stopping at the first
+measured base batch that reaches this threshold or at a configured limit. The
+configured target is therefore a calibration stopping threshold scaled to the
+largest multiplier, rather than an expected duration or a time limit. Growth can
+overshoot it, and limits can stop calibration below it. Subsequent sample
+durations can differ as operation cost changes. Every selected base count has
+actually been timed; the trace and termination reason remain in the result.
+Limits prevent runaway calibration but do not guarantee any wall-time bound on
+a user's operation.
 
 Sampling shuffles one copy of the multiplier set per block, then truncates only
 the final block. Every complete block is balanced; configuration ensures the first
