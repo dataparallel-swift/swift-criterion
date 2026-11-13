@@ -98,12 +98,13 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     /// Publishes a complete file without replacing an existing destination.
     /// A temporary sibling and atomic hard-link creation prevent partial output
     /// and the check-then-write race. The destination must support hard links.
+    /// Throws BenchmarkPublicationError identifying the requested destination.
     public func write(to url: URL) throws {
-        let data = try json()
-        let temporary = url.deletingLastPathComponent().appendingPathComponent(".criterion-\(UUID().uuidString).tmp")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        try data.write(to: temporary, options: .withoutOverwriting)
-        try FileManager.default.linkItem(at: temporary, to: url)
+        do {
+            try Self.publish(json(), to: url)
+        } catch {
+            throw BenchmarkPublicationError(destination: url, underlying: error)
+        }
     }
 
     private static func validate(

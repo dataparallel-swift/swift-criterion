@@ -54,6 +54,7 @@ CriterionCLI supplies the standalone executable interface.
 - <doc:PersistingResults>
 - ``BenchmarkDocument``
 - ``BenchmarkDocumentError``
+- ``BenchmarkPublicationError``
 - ``BenchmarkRunIdentity``
 - ``BenchmarkMethod``
 - ``BenchmarkProvenance``

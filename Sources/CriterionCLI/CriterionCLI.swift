@@ -75,6 +75,25 @@ public struct BenchmarkCommandMetadata: Sendable {
 public struct BenchmarkCommandResult: Sendable {
     public let text: String
     public let document: BenchmarkDocument?
+    /// Requested destination, preflighted before collection but not yet written.
+    public let outputURL: URL?
+
+    init(text: String, document: BenchmarkDocument?, outputURL: URL? = nil) {
+        self.text = text
+        self.document = document
+        self.outputURL = outputURL
+    }
+
+    /// Publishes a completed timing document at the requested destination.
+    /// Returns nil when no output was requested. Failure leaves this result
+    /// available to the caller for retry or recovery at another path.
+    /// Throws BenchmarkPublicationError; existing destinations are never replaced.
+    @discardableResult
+    public func publish() throws -> URL? {
+        guard let outputURL, let document else { return nil }
+        try document.write(to: outputURL)
+        return outputURL
+    }
 }
 
 /// Standalone command policy. The core library never reads arguments or exits.
@@ -82,7 +101,8 @@ public enum BenchmarkCommand {
     /// Parses explicit option arguments (excluding argv[0]). Repeated --filter
     /// values match literal substrings with OR semantics. Listing/filtering does
     /// not run setup. Full runs return text and a validated document; --output
-    /// publishes only on success and refuses existing paths. --smoke performs
+    /// is preflighted before setup. Call the returned result's publish() to write
+    /// it, or retain its document if publication fails. --smoke performs
     /// fixed-count execution, skips unsupported cases, and forbids output/budget
     /// options. Empty selections, invalid options and execution failures throw.
     /// Runs inherit caller isolation; no task or blocking bridge is introduced.
@@ -115,8 +135,9 @@ public enum BenchmarkCommand {
             let supported = selected.filter { $0.unsupportedReason == nil }.count
             return .init(text: "Smoke passed: \(supported) cases, \(selected.count - supported) unsupported; \(options.smokeIterations) operations per case.", document: nil)
         }
-        if let output = options.output, FileManager.default.fileExists(atPath: output) {
-            throw BenchmarkCommandError("refusing existing output: \(output)")
+        let outputURL = options.output.map { URL(fileURLWithPath: $0) }
+        if let outputURL {
+            try BenchmarkDocument.preflightWrite(to: outputURL)
         }
         let result = try await BenchmarkRunner.runAsync(
             suite,
@@ -126,17 +147,14 @@ public enum BenchmarkCommand {
             matching: options.matches
         )
         let document = try result.document(provenance: metadata.provenance(result.identity, commandLine: [executableName] + arguments))
-        var text = render(document)
-        if let output = options.output {
-            try document.write(to: URL(fileURLWithPath: output))
-            text += "\nJSON: \(output)"
-        }
-        return .init(text: text, document: document)
+        return .init(text: render(document), document: document, outputURL: outputURL)
     }
 
     /// Thin executable entry point. Reads argv, writes stdout/stderr, and exits
     /// nonzero on any argument, execution or publication failure. Library/test
-    /// callers that need error handling should use `run`.
+    /// callers that need error handling should use `run`, then publish separately.
+    /// Publication failure saves complete JSON in the system temporary directory,
+    /// or prints it to stderr if recovery fails. Recovery still exits nonzero.
     public static func main(
         _ suite: BenchmarkSuite,
         metadata: BenchmarkCommandMetadata = .init(),
@@ -151,13 +169,16 @@ public enum BenchmarkCommand {
                 isolation: isolation
             )
             print(result.text)
+            if !publish(result, output: { print($0) }, errorOutput: writeError) {
+                exit(1)
+            }
         } catch {
             let message = if let failure = error as? BenchmarkExecutionError {
                 "\(failure.benchmark) failed during \(failure.phase.rawValue): \(failure.underlying)"
             } else {
                 String(describing: error)
             }
-            FileHandle.standardError.write(Data("error: \(message)\n".utf8))
+            writeError("error: \(message)")
             exit(1)
         }
     }
@@ -209,6 +230,9 @@ public enum BenchmarkCommand {
       --round-seed N            Override comparison member-order seeds
       --max-iterations N        Hard operation count per batch
       --max-calibration-batches N  Calibration batch budget
-      --output PATH             Publish JSON on success; never overwrite
+      --output PATH             Publish JSON on success; preflight, never overwrite
+
+    Publication failure exits nonzero. Complete JSON is saved to a recovery file
+    in the system temporary directory, or printed to stderr if recovery fails.
     """
 }

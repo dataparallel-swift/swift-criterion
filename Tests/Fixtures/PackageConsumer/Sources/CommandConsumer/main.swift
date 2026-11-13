@@ -16,11 +16,26 @@ import Criterion
 import CriterionCLI
 import Foundation
 
+#if os(Linux)
+    import Glibc
+#else
+    import Darwin
+#endif
+
+// Permission checks must also exercise an unprivileged process when Linux tests
+// run as container root. This affects only the explicit test-fixture mode.
+if ProcessInfo.processInfo.environment["CRITERION_UNPRIVILEGED"] == "1", geteuid() == 0 {
+    precondition(setgid(65534) == 0 && setuid(65534) == 0)
+}
+
 enum DeliberateFailure: Error { case rejected }
 let forbidSetup = ProcessInfo.processInfo.environment["CRITERION_FORBID_SETUP"] == "1"
 let fail = ProcessInfo.processInfo.environment["CRITERION_FAIL"] == "1"
 let first = Benchmark("first", setup: {
     precondition(!forbidSetup, "setup must not run")
+    if let path = ProcessInfo.processInfo.environment["CRITERION_OCCUPY_OUTPUT"] {
+        try Data("existing content".utf8).write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+    }
     return 7
 }) { value throws(DeliberateFailure) in
     if fail {

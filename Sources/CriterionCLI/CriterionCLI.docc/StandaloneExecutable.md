@@ -37,6 +37,9 @@ swift build -c release --product TimingBenchmarks
 configuration uses another location. ``BenchmarkCommand/usage`` describes flags.
 A smoke run performs fixed-count work without timing or statistical output.
 Listing/filtering does not set up unselected definitions. Output paths must be new.
+Before setup, the command checks the destination by creating, hard-linking and
+removing a probe in its parent directory. This catches common path, permission
+and filesystem problems early, but cannot reserve future space or permissions.
 The repository's `Examples/Standalone` package contains this introductory example.
 
 ## Compare implementations
@@ -83,9 +86,36 @@ successful setup, including failure/cancellation paths. Compare the lifecycle an
 cleanup-error contracts in Criterion's public API. It is not a per-operation reset.
 
 Use ``BenchmarkCommand``'s `run` overloads for explicit arguments and error handling;
-`main` reads argv, prints output and exits nonzero on any failure. Neither execution
-nor teardown failure publishes a successful document. Direct library callers can
-use `BenchmarkRunner.run`/`runAsync` on an array or a suite. Array runs return measured
+`run` preflights `--output` but does not publish. Keep the returned result and call
+``BenchmarkCommandResult/publish()`` separately:
+
+```swift
+import Foundation
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+let recoveryURL = URL(fileURLWithPath: "recovered-results.json")
+let result = try await BenchmarkCommand.run([sum], arguments: arguments)
+print(result.text)
+do {
+    try result.publish()
+} catch {
+    // The complete document remains available for retry at another destination.
+    if let document = result.document {
+        try document.write(to: recoveryURL)
+    }
+}
+```
+
+`main` reads argv and prints the summary to stdout before publication. If the
+requested write fails, it saves complete JSON to a uniquely named file in the
+system temporary directory and prints its path to stderr. Move or copy that file
+before the system cleans temporary storage. If recovery also fails, it prints
+the complete JSON between BEGIN/END markers on stderr so it can be copied to a
+file. Both publication failure paths exit nonzero; an existing destination is
+never replaced. Neither execution nor teardown failure publishes or recovers a
+successful document.
+
+Direct library callers can use `BenchmarkRunner.run`/`runAsync` on an array or a suite. Array runs return measured
 results; suite runs additionally retain unsupported and comparison evidence.
 
 Stamp toolchain, build flags, revisions and intentional environment settings with

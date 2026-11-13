@@ -107,3 +107,20 @@ Writing encodes a complete temporary sibling, then atomically creates the final
 name with a hard link. Existing destinations are never replaced. Failure removes
 the temporary file and leaves existing content intact. The filesystem must support
 hard links; this is atomic publication, not a power-loss durability guarantee.
+
+`BenchmarkDocument.preflightWrite(to:)` tests a new destination by creating,
+hard-linking and removing a probe in the parent directory. CriterionCLI performs
+this check before setup. The check does not reserve the destination: space,
+permissions and directory contents may change during collection. Preflight and
+publication failures carry the requested URL in `BenchmarkPublicationError`.
+
+Programmatic `BenchmarkCommand.run` separates collection from publication: it
+returns the document and requested output URL without writing them. The caller
+can call `BenchmarkCommandResult.publish()` and retain the result if writing
+fails. The executable prints its summary before publication. On publication
+failure it attempts a uniquely named recovery JSON file in the system temporary
+directory and prints the recovery path to stderr. If that fails too, it prints
+the complete JSON between BEGIN/END markers on stderr. Publication failure exits
+nonzero even when recovery succeeds. Recovery files persist for the user to move;
+they remain subject to the system's temporary-file cleanup policy. Execution or
+teardown failure never produces a successful document or recovery file.

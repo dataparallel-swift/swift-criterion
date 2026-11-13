@@ -35,6 +35,23 @@ private let quickArguments = [
     "10",
 ]
 
+@Test @MainActor
+func commandRejectsMissingOutputParentBeforeSetup() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let output = directory.appendingPathComponent("run.json")
+    var setups = 0
+    let suite = try commandSuite {
+        setups += 1
+        return 7
+    }
+
+    await #expect(throws: (any Error).self) {
+        try await BenchmarkCommand.run(suite, arguments: quickArguments + ["--output", output.path])
+    }
+    #expect(setups == 0)
+    #expect(!FileManager.default.fileExists(atPath: directory.path))
+}
+
 @Test func commandParserRejectsMalformedAndConflictingOptions() throws {
     for arguments in [
         ["--unknown"],
@@ -85,7 +102,7 @@ private let quickArguments = [
 }
 
 @Test @MainActor
-func commandFullRunRecordsEffectiveSettingsAndPublishesOnlyOnSuccess() async throws {
+func commandFullRunSeparatesMeasurementFromPublication() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -97,7 +114,10 @@ func commandFullRunRecordsEffectiveSettingsAndPublishesOnlyOnSuccess() async thr
     #expect(document.provenance.commandLine == ["my-bench"] + arguments)
     #expect(document.benchmarks[0].result?.configuration.samples == 5)
     #expect(result.text.contains("ns/op") || result.text.contains("timing unavailable"))
-    #expect(result.text.contains("unsupported") && result.text.contains("JSON:"))
+    #expect(result.text.contains("unsupported") && !result.text.contains("JSON:"))
+    #expect(result.outputURL == path)
+    #expect(!FileManager.default.fileExists(atPath: path.path))
+    #expect(try result.publish() == path)
     #expect(try BenchmarkDocument.read(from: path) == document)
 
     enum Deliberate: Error { case failure }
@@ -157,4 +177,85 @@ func teardownFailureCannotPublishSuccessfulCommandDocument() async throws {
         try await BenchmarkCommand.run([benchmark], arguments: quickArguments + ["--output", path.path])
     }
     #expect(!FileManager.default.fileExists(atPath: path.path))
+}
+
+@Test @MainActor
+func commandPublicationRaceRecoversCompleteJSONOrDumpsIt() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let destination = directory.appendingPathComponent("requested.json")
+    let original = Data("do not overwrite".utf8)
+    let suite = try commandSuite {
+        try original.write(to: destination, options: .withoutOverwriting)
+        return 7
+    }
+
+    let result = try await BenchmarkCommand.run(suite, arguments: quickArguments + ["--output", destination.path])
+    let document = try #require(result.document)
+    #expect(try Data(contentsOf: destination) == original)
+    #expect(throws: BenchmarkPublicationError.self) { try result.publish() }
+
+    var output: [String] = []
+    var errors: [String] = []
+    let succeeded = BenchmarkCommand.publish(
+        result,
+        temporaryDirectory: directory,
+        output: { output.append($0) },
+        errorOutput: { errors.append($0) }
+    )
+    #expect(!succeeded && output.isEmpty)
+    #expect(errors[0].contains(destination.path))
+    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    let recovery = try #require(files.first { $0.lastPathComponent.hasPrefix("criterion-recovery-") })
+    #expect(try BenchmarkDocument.read(from: recovery) == document)
+    // Listings resolve macOS's /var -> /private/var symlink; compare the path as published.
+    #expect(errors.last?.contains(directory.appendingPathComponent(recovery.lastPathComponent).path) == true)
+    #expect(files.count == 2) // Destination and complete recovery; no probe/temp siblings.
+
+    errors.removeAll()
+    let dumped = BenchmarkCommand.publish(
+        result,
+        temporaryDirectory: directory.appendingPathComponent("missing"),
+        output: { output.append($0) },
+        errorOutput: { errors.append($0) }
+    )
+    #expect(!dumped && output.isEmpty)
+    #expect(errors.contains("----- BEGIN CRITERION RESULT JSON -----"))
+    #expect(errors.last == "----- END CRITERION RESULT JSON -----")
+    let json = try #require(errors.first { $0.hasPrefix("{") })
+    #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: Data(json.utf8)) == document)
+    #expect(try Data(contentsOf: destination) == original)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 2)
+}
+
+@Test @MainActor
+func commandPreflightRejectsNondirectoryParentAndCleansSuccessfulProbe() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let parent = directory.appendingPathComponent("file")
+    try Data().write(to: parent)
+    var setups = 0
+    let suite = try commandSuite {
+        setups += 1
+        return 7
+    }
+
+    await #expect(throws: BenchmarkPublicationError.self) {
+        try await BenchmarkCommand.run(
+            suite,
+            arguments: quickArguments + ["--output", parent.appendingPathComponent("out.json").path]
+        )
+    }
+    #expect(setups == 0)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["file"])
+
+    let destination = directory.appendingPathComponent("out.json")
+    try BenchmarkDocument.preflightWrite(to: destination)
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["file"])
+
+    let measured = try await BenchmarkCommand.run(suite, arguments: quickArguments)
+    #expect(try measured.publish() == nil)
 }

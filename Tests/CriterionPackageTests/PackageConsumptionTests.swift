@@ -109,9 +109,46 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     let failure = try invoke([executable] + arguments + ["--output", failed.path], environment: ["CRITERION_FAIL": "1"])
     #expect(failure.status != 0 && failure.output.contains("first failed during warmup"))
     #expect(!failure.output.contains("LATER_CASE_STARTED") && !FileManager.default.fileExists(atPath: failed.path))
-    let existing = try invoke([executable] + arguments + ["--output", output.path], environment: ["CRITERION_FORBID_SETUP": "1"])
-    #expect(existing.status != 0 && existing.output.contains("refusing existing output"))
+    let existing = try invoke(
+        [executable] + arguments + ["--output", output.path],
+        environment: ["CRITERION_FORBID_SETUP": "1"]
+    )
+    #expect(existing.status != 0 && existing.output.contains(output.path))
     #expect(try BenchmarkDocument.read(from: output) == document)
+
+    let missing = scratch.appendingPathComponent("missing/out.json")
+    let preflight = try invoke(
+        [executable] + arguments + ["--output", missing.path],
+        environment: ["CRITERION_FORBID_SETUP": "1"]
+    )
+    #expect(preflight.status == 1 && preflight.output.contains(missing.path))
+    #expect(!preflight.output.contains("setup must not run"))
+
+    let unwritable = scratch.appendingPathComponent("unwritable")
+    try FileManager.default.createDirectory(at: unwritable, withIntermediateDirectories: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: unwritable.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: unwritable.path) }
+    let denied = unwritable.appendingPathComponent("out.json")
+    let permission = try invoke([executable] + arguments + ["--output", denied.path], environment: [
+        "CRITERION_UNPRIVILEGED": "1",
+        "CRITERION_FORBID_SETUP": "1",
+    ])
+    #expect(permission.status == 1 && permission.output.contains(denied.path))
+    #expect(!permission.output.contains("setup must not run"))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: unwritable.path).isEmpty)
+
+    let race = scratch.appendingPathComponent("occupied.json")
+    let publication = try invoke([executable] + arguments + ["--output", race.path], environment: ["CRITERION_OCCUPY_OUTPUT": race.path])
+    #expect(publication.status == 1 && publication.output.contains("first:"))
+    #expect(publication.output.contains(race.path))
+    let recoveryLine = try #require(publication.output.split(separator: "\n").first {
+        $0.hasPrefix("Complete benchmark JSON recovered to: ")
+    })
+    let recovery = URL(fileURLWithPath: String(recoveryLine.dropFirst("Complete benchmark JSON recovered to: ".count)))
+    defer { try? FileManager.default.removeItem(at: recovery) }
+    let recovered = try BenchmarkDocument.read(from: recovery)
+    #expect(recovered.benchmarks.count == 3)
+    #expect(try String(contentsOf: race, encoding: .utf8) == "existing content")
 }
 
 @Test
