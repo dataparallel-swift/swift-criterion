@@ -175,3 +175,10 @@ container wrapper is development tooling. The introductory Standalone example is
 a thin main and correctness tests.
 SwiftFormat and SwiftLint include `Examples/`. `scripts/build-docs.sh` validates
 both Criterion and CriterionCLI catalogs with warnings as errors.
+
+## Result format fixtures
+
+After an intentional result-schema change, run
+`scripts/regenerate-result-fixtures.sh`, review the JSON diff, then run
+`scripts/test-linux.sh`. See [Result documents](RESULTS.md#maintaining-the-format)
+for the fixture coverage and encoding conventions.

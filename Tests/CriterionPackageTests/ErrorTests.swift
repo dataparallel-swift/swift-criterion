@@ -26,14 +26,24 @@ func configurationDiagnosticsIdentifyEveryFailedCondition() throws {
         (.batchMultipliers, "[0, 2]", "positive", { _ = try BenchmarkConfiguration(batchMultipliers: [0, 2]) }),
         (.samples, "3", "multipliers (5)", { _ = try BenchmarkConfiguration(samples: 3) }),
         (.targetSampleNanoseconds, "0", "positive", { _ = try BenchmarkConfiguration(targetSampleNanoseconds: 0) }),
-        (.maximumCalibrationBatches, "0", "positive", { _ = try BenchmarkConfiguration(maximumCalibrationBatches: 0) }),
-        (.maximumIterationsPerBatch, "1", "multiplier (5)", { _ = try BenchmarkConfiguration(maximumIterationsPerBatch: 1) }),
-        (.maximumIterationsPerBatch, "9007199254740993", "2^53", { _ = try BenchmarkConfiguration(maximumIterationsPerBatch: (1 << 53) + 1) }),
+        (.maximumCalibrationBatches, "0", "1...(2^53 - 1)", {
+            _ = try BenchmarkConfiguration(maximumCalibrationBatches: 0)
+        }),
+        (.maximumIterationsPerBatch, "1", "multiplier (5)", {
+            _ = try BenchmarkConfiguration(maximumIterationsPerBatch: 1)
+        }),
+        (.maximumIterationsPerBatch, "9007199254740993", "2^53", {
+            _ = try BenchmarkConfiguration(maximumIterationsPerBatch: (1 << 53) + 1)
+        }),
         (.warmupIterations, "-1", "nonnegative", { _ = try BenchmarkConfiguration(warmupIterations: -1) }),
-        (.warmupIterations, "11", "limit (10)", { _ = try BenchmarkConfiguration(warmupIterations: 11, maximumIterationsPerBatch: 10) }),
-        (.resamples, "0", "positive", { _ = try StatisticsConfiguration(resamples: 0) }),
-        (.maximumAttempts, "9", "resamples (10)", { _ = try StatisticsConfiguration(resamples: 10, maximumAttempts: 9) }),
-        (.smokeIterations, "0", "1...2^53", { try BenchmarkRunner.smoke([], iterations: 0) }),
+        (.warmupIterations, "11", "limit (10)", {
+            _ = try BenchmarkConfiguration(warmupIterations: 11, maximumIterationsPerBatch: 10)
+        }),
+        (.resamples, "0", "1...(2^53 - 1)", { _ = try StatisticsConfiguration(resamples: 0) }),
+        (.maximumAttempts, "9", "resamples (10)", {
+            _ = try StatisticsConfiguration(resamples: 10, maximumAttempts: 9)
+        }),
+        (.smokeIterations, "0", "1...(2^53 - 1)", { try BenchmarkRunner.smoke([], iterations: 0) }),
     ]
 
     for (expectedField, expectedValue, requirementFragment, operation) in cases {
@@ -145,12 +155,16 @@ func definitionAndSelectionFailuresAreRuntimeErrors() async throws {
 func decodingSemanticErrorsRemainDistinctFromMalformedJSON() throws {
     let decoder = JSONDecoder()
     #expect(throws: BenchmarkDocumentError.self) {
-        try decoder.decode(StatisticsConfiguration.self, from: Data(#"{"resamples":0,"maximumAttempts":1,"seed":0}"#.utf8))
+        try decoder.decode(
+            StatisticsConfiguration.self,
+            from: Data(#"{"resamples":0,"maximumAttempts":1,"seed":"0"}"#.utf8)
+        )
     }
     #expect(throws: BenchmarkDocumentError.self) {
-        try decoder.decode(BatchObservation.self, from: Data(#"{"iterations":0,"elapsedNanoseconds":1}"#.utf8))
+        try decoder.decode(BatchObservation.self, from: Data(#"{"iterations":0,"elapsedNanoseconds":"1"}"#.utf8))
     }
-    for json in [#"{"iterations":"one","elapsedNanoseconds":1}"#, #"{"iterations":1}"#, "{"] {
+
+    for json in [#"{"iterations":"one","elapsedNanoseconds":"1"}"#, #"{"iterations":1}"#, "{"] {
         #expect(throws: DecodingError.self) { try decoder.decode(BatchObservation.self, from: Data(json.utf8)) }
     }
 
@@ -168,10 +182,13 @@ func commandConfigurationErrorsUseFlagNames() throws {
     for (arguments, fragment) in [
         (["--samples", "3"], "--samples (3) must be at least the number of batch multipliers (5)"),
         (["--warmup", "-1"], "--warmup (-1) must be nonnegative"),
-        (["--max-calibration-batches", "0"], "--max-calibration-batches (0) must be positive"),
+        (["--max-calibration-batches", "0"], "--max-calibration-batches (0) must be in 1...(2^53 - 1)"),
         (["--max-iterations", "1"], "--max-iterations (1) must be at least"),
-        (["--resamples", "0"], "--resamples (0) must be positive"),
-        (["--resamples", "10", "--bootstrap-attempts", "9"], "--bootstrap-attempts (9) must be at least the requested resamples (10)"),
+        (["--resamples", "0"], "--resamples (0) must be in 1...(2^53 - 1)"),
+        (
+            ["--resamples", "10", "--bootstrap-attempts", "9"],
+            "--bootstrap-attempts (9) must be at least the requested resamples (10)"
+        ),
     ] {
         do {
             _ = try BenchmarkArguments(arguments)

@@ -14,9 +14,11 @@
 
 import Foundation
 
-/// The only measurement/statistical protocol accepted by schema version 2.
+/// The only evidence protocol accepted by schema version 3.
 /// Identifiers are persisted rather than inferred from field names.
 public struct BenchmarkMethod: Codable, Sendable, Equatable {
+    public let integerEncoding = "decimalUInt64Strings-safeIntegerCounts-v1"
+    public let enumEncoding = "namedTaggedObjects-v1"
     public let collection = "calibratedBatch"
     public let timeUnit = "nanoseconds"
     public let operationUnit = "declaredOperation"
@@ -33,20 +35,24 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
     public let outputPolicy = "observeAndReleaseEveryOperation-included"
 
     private var identifiers: [(String, String)] {
-        [("collection", collection),
-         ("timeUnit", timeUnit),
-         ("operationUnit", operationUnit),
-         ("absoluteEstimator", absoluteEstimator),
-         ("slopeInterval", slopeInterval),
-         ("comparisonEstimator", comparisonEstimator),
-         ("comparisonInterval", comparisonInterval),
-         ("randomGenerator", randomGenerator),
-         ("schedule", schedule),
-         ("calibration", calibration),
-         ("fixturePolicy", fixturePolicy),
-         ("teardownPolicy", teardownPolicy),
-         ("warmupPolicy", warmupPolicy),
-         ("outputPolicy", outputPolicy)]
+        [
+            ("integerEncoding", integerEncoding),
+            ("enumEncoding", enumEncoding),
+            ("collection", collection),
+            ("timeUnit", timeUnit),
+            ("operationUnit", operationUnit),
+            ("absoluteEstimator", absoluteEstimator),
+            ("slopeInterval", slopeInterval),
+            ("comparisonEstimator", comparisonEstimator),
+            ("comparisonInterval", comparisonInterval),
+            ("randomGenerator", randomGenerator),
+            ("schedule", schedule),
+            ("calibration", calibration),
+            ("fixturePolicy", fixturePolicy),
+            ("teardownPolicy", teardownPolicy),
+            ("warmupPolicy", warmupPolicy),
+            ("outputPolicy", outputPolicy),
+        ]
     }
 
     public init() {}
@@ -186,7 +192,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         let environment: [String: String]
     }
 
-    /// Requires nonblank OS/architecture, a positive processor count and unique,
+    /// Requires nonblank OS/architecture, a processor count in `1...(2^53 - 1)` and unique,
     /// nonempty source identifiers. Include a `criterion` source entry; its
     /// revision may be explicitly unavailable. Environment entries are supplied
     /// intentionally by the caller, not copied from the whole process environment.
@@ -203,7 +209,10 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
     ) throws {
         try requireText(operatingSystem, "operating system")
         try requireText(architecture, "architecture")
-        try requireDocument(logicalProcessorCount > 0, "processor count must be positive")
+        try requireDocument(
+            logicalProcessorCount > 0 && logicalProcessorCount <= maximumExactIterations,
+            "processor count must be in 1...(2^53 - 1)"
+        )
         try toolchain.validate()
         try buildConfiguration.validate()
         try requireDocument(

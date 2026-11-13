@@ -113,7 +113,7 @@ func documentsRoundTripRawEvidenceAndExplicitOutcomes() throws {
         let decoded = try JSONDecoder().decode(BenchmarkDocument.self, from: original.json())
         #expect(decoded == original)
         #expect(decoded.method.timeUnit == "nanoseconds")
-        #expect(decoded.schemaVersion == 2)
+        #expect(decoded.schemaVersion == 3)
         #expect(decoded.benchmarks[0].result?.samples.count == 4)
         #expect(decoded.comparisonEstimates.count == (paired ? 1 : 0))
     }
@@ -411,10 +411,14 @@ func asynchronousDocumentsKeepExecutionBoundariesAndCommonRunIdentity() async th
 }
 
 @Test
-func schemaTwoRequiresOccurrenceIDsAndRejectsOldNameBasedDocuments() throws {
+func schemaThreeRequiresOccurrenceIDsAndRejectsPreviousVersions() throws {
     #expect(throws: BenchmarkDocumentError.unsupportedVersion(1)) {
         try JSONDecoder().decode(BenchmarkDocument.self, from: Data(#"{"schemaVersion":1}"#.utf8))
     }
+    #expect(throws: BenchmarkDocumentError.unsupportedVersion(2)) {
+        try JSONDecoder().decode(BenchmarkDocument.self, from: Data(#"{"schemaVersion":2}"#.utf8))
+    }
+
     let doc = try document()
     let duplicate = try mutate(doc) { value in
         var rows = value["benchmarks"] as! [[String: Any]]

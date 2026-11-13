@@ -220,9 +220,9 @@ public enum BenchmarkCommand {
       --warmup N                Unmeasured warmup operations (default 1)
       --resamples N             Bootstrap draws (default 2000)
       --bootstrap-attempts N    Maximum slope-bootstrap attempts
-      --seed N                  Multiplier schedule seed (decimal UInt64)
-      --bootstrap-seed N        Bootstrap seed (decimal UInt64)
-      --round-seed N            Override comparison member-order seeds
+      --seed N                  Multiplier schedule seed (decimal or 0x hexadecimal UInt64)
+      --bootstrap-seed N        Bootstrap seed (decimal or 0x hexadecimal UInt64)
+      --round-seed N            Member-order seed (decimal or 0x hex UInt64)
       --max-iterations N        Hard operation count per batch
       --max-calibration-batches N  Calibration batch budget
       --output PATH             Publish JSON on success; preflight, never overwrite

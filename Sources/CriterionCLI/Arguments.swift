@@ -104,11 +104,15 @@ struct BenchmarkArguments {
         }
         func seed(_ name: String, _ fallback: UInt64) throws -> UInt64 {
             guard let value = values[name] else { return fallback }
-            guard let parsed = UInt64(value) else { throw BenchmarkCommandError("invalid unsigned seed for \(name): \(value)") }
+            let hexadecimal = value.hasPrefix("0x") || value.hasPrefix("0X")
+            let digits = hexadecimal ? String(value.dropFirst(2)) : value
+            let alphabet = hexadecimal ? "0123456789abcdefABCDEF" : "0123456789"
+            guard digits.utf8.allSatisfy({ alphabet.utf8.contains($0) }),
+                  let parsed = UInt64(digits, radix: hexadecimal ? 16 : 10) else { throw BenchmarkCommandError("invalid unsigned seed for \(name): \(value)") }
             return parsed
         }
         smokeIterations = try integer("--smoke-iterations", 1)
-        guard smokeIterations > 0, smokeIterations <= 1 << 53 else { throw BenchmarkCommandError("--smoke-iterations (\(smokeIterations)) must be in 1...2^53") }
+        guard smokeIterations > 0, smokeIterations <= (1 << 53) - 1 else { throw BenchmarkCommandError("--smoke-iterations (\(smokeIterations)) must be in 1...(2^53 - 1)") }
         let defaults = BenchmarkConfiguration.standard
         var target = defaults.targetSampleNanoseconds
         if let value = values["--target-ms"] {

@@ -71,22 +71,38 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
         case seed
     }
 
-    /// Requires positive resamples and an attempt budget at least that large.
+    /// Requires positive resamples and an attempt budget at least that large,
+    /// both at most `2^53 - 1`.
     public init(
         resamples: Int = 2000,
         maximumAttempts: Int = 20000,
         seed: UInt64 = 0x243F_6A88_85A3_08D3
     ) throws {
-        guard resamples > 0 else {
-            throw BenchmarkError.invalidConfiguration(field: .resamples, value: "\(resamples)", requirement: "must be positive")
+        guard resamples > 0, resamples <= maximumExactIterations else {
+            throw BenchmarkError.invalidConfiguration(
+                field: .resamples,
+                value: "\(resamples)",
+                requirement: "must be in 1...(2^53 - 1)"
+            )
         }
-        guard maximumAttempts >= resamples else {
-            throw BenchmarkError.invalidConfiguration(field: .maximumAttempts, value: "\(maximumAttempts)", requirement: "must be at least the requested resamples (\(resamples))")
+        guard maximumAttempts >= resamples, maximumAttempts <= maximumExactIterations else {
+            throw BenchmarkError.invalidConfiguration(
+                field: .maximumAttempts,
+                value: "\(maximumAttempts)",
+                requirement: "must be at least the requested resamples (\(resamples)) and at most 2^53 - 1"
+            )
         }
 
         self.resamples = resamples
         self.maximumAttempts = maximumAttempts
         self.seed = seed
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(resamples, forKey: .resamples)
+        try values.encode(maximumAttempts, forKey: .maximumAttempts)
+        try values.encodeDecimalUInt64(seed, forKey: .seed)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -95,7 +111,7 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
             try Self(
                 resamples: values.decode(Int.self, forKey: .resamples),
                 maximumAttempts: values.decode(Int.self, forKey: .maximumAttempts),
-                seed: values.decode(UInt64.self, forKey: .seed)
+                seed: values.decodeDecimalUInt64(forKey: .seed)
             )
         }
     }
@@ -132,7 +148,8 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
 
     /// Requires distinct positive multipliers (at least two), enough samples to
     /// cover every level, a positive target and calibration budget, and an
-    /// iteration limit in `max(batchMultipliers)...2^53`. Warmup may be zero.
+    /// iteration limit in `max(batchMultipliers)...(2^53 - 1)`. All counts must
+    /// be at most `2^53 - 1`; warmup may be zero.
     public init(
         samples: Int = 40,
         targetSampleNanoseconds: UInt64 = 100_000_000,
@@ -155,13 +172,43 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
         }
 
         try require(batchMultipliers.count >= 2, .batchMultipliers, batchMultipliers, "must contain at least two levels")
-        try require(Set(batchMultipliers).count == batchMultipliers.count, .batchMultipliers, batchMultipliers, "must contain distinct levels")
-        try require(batchMultipliers.allSatisfy { $0 > 0 }, .batchMultipliers, batchMultipliers, "must contain only positive levels")
-        try require(samples >= batchMultipliers.count, .samples, samples, "must be at least the number of batch multipliers (\(batchMultipliers.count))")
+        try require(
+            Set(batchMultipliers).count == batchMultipliers.count,
+            .batchMultipliers,
+            batchMultipliers,
+            "must contain distinct levels"
+        )
+        try require(
+            batchMultipliers.allSatisfy { $0 > 0 },
+            .batchMultipliers,
+            batchMultipliers,
+            "must contain only positive levels"
+        )
+        try require(
+            samples >= batchMultipliers.count && samples <= maximumExactIterations,
+            .samples,
+            samples,
+            "must be at least the number of batch multipliers (\(batchMultipliers.count)) and at most 2^53 - 1"
+        )
         try require(targetSampleNanoseconds > 0, .targetSampleNanoseconds, targetSampleNanoseconds, "must be positive")
-        try require(maximumCalibrationBatches > 0, .maximumCalibrationBatches, maximumCalibrationBatches, "must be positive")
-        try require(maximumIterationsPerBatch >= batchMultipliers.max()!, .maximumIterationsPerBatch, maximumIterationsPerBatch, "must be at least the largest batch multiplier (\(batchMultipliers.max()!))")
-        try require(maximumIterationsPerBatch <= maximumExactIterations, .maximumIterationsPerBatch, maximumIterationsPerBatch, "must be at most 2^53")
+        try require(
+            maximumCalibrationBatches > 0 && maximumCalibrationBatches <= maximumExactIterations,
+            .maximumCalibrationBatches,
+            maximumCalibrationBatches,
+            "must be in 1...(2^53 - 1)"
+        )
+        try require(
+            maximumIterationsPerBatch >= batchMultipliers.max()!,
+            .maximumIterationsPerBatch,
+            maximumIterationsPerBatch,
+            "must be at least the largest batch multiplier (\(batchMultipliers.max()!))"
+        )
+        try require(
+            maximumIterationsPerBatch <= maximumExactIterations,
+            .maximumIterationsPerBatch,
+            maximumIterationsPerBatch,
+            "must be at most 2^53 - 1"
+        )
         try require(warmupIterations >= 0, .warmupIterations, warmupIterations, "must be nonnegative")
         try require(
             warmupIterations <= maximumIterationsPerBatch,
@@ -180,25 +227,38 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
         self.statistics = statistics
     }
 
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(samples, forKey: .samples)
+        try values.encodeDecimalUInt64(targetSampleNanoseconds, forKey: .targetSampleNanoseconds)
+        try values.encode(batchMultipliers, forKey: .batchMultipliers)
+        try values.encode(warmupIterations, forKey: .warmupIterations)
+        try values.encode(maximumCalibrationBatches, forKey: .maximumCalibrationBatches)
+        try values.encode(maximumIterationsPerBatch, forKey: .maximumIterationsPerBatch)
+        try values.encodeDecimalUInt64(scheduleSeed, forKey: .scheduleSeed)
+        try values.encode(statistics, forKey: .statistics)
+    }
+
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self = try documentEvidence {
             try Self(
                 samples: values.decode(Int.self, forKey: .samples),
-                targetSampleNanoseconds: values.decode(UInt64.self, forKey: .targetSampleNanoseconds),
+                targetSampleNanoseconds: values.decodeDecimalUInt64(forKey: .targetSampleNanoseconds),
                 batchMultipliers: values.decode([Int].self, forKey: .batchMultipliers),
                 warmupIterations: values.decode(Int.self, forKey: .warmupIterations),
                 maximumCalibrationBatches: values.decode(Int.self, forKey: .maximumCalibrationBatches),
                 maximumIterationsPerBatch: values.decode(Int.self, forKey: .maximumIterationsPerBatch),
-                scheduleSeed: values.decode(UInt64.self, forKey: .scheduleSeed),
+                scheduleSeed: values.decodeDecimalUInt64(forKey: .scheduleSeed),
                 statistics: values.decode(StatisticsConfiguration.self, forKey: .statistics)
             )
         }
     }
 }
 
-/// Keep integer iteration levels exactly representable in regression's Double x.
-let maximumExactIterations = 1 << 53
+/// Counts stay inside JSON's interoperable safe-integer range; iteration levels
+/// are consequently exact in regression's Double x as well.
+let maximumExactIterations = (1 << 53) - 1
 
 /// One complete batch in nanoseconds. Array order records execution order;
 /// a batch is never expanded into artificial invocation samples.
@@ -215,14 +275,20 @@ public struct BatchObservation: Sendable, Codable, Equatable {
         Double(elapsedNanoseconds) / Double(iterations)
     }
 
-    /// Requires `1...2^53` iterations. Zero elapsed time is retained as raw
+    /// Requires `1...(2^53 - 1)` iterations. Zero elapsed time is retained as raw
     /// evidence; it does not establish a positive timing estimate.
     public init(iterations: Int, elapsedNanoseconds: UInt64) throws {
         guard (1 ... maximumExactIterations).contains(iterations) else {
-            throw BenchmarkError.invalidObservation("iterations must be in 1...2^53")
+            throw BenchmarkError.invalidObservation("iterations must be in 1...(2^53 - 1)")
         }
         self.iterations = iterations
         self.elapsedNanoseconds = elapsedNanoseconds
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(iterations, forKey: .iterations)
+        try values.encodeDecimalUInt64(elapsedNanoseconds, forKey: .elapsedNanoseconds)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -230,7 +296,7 @@ public struct BatchObservation: Sendable, Codable, Equatable {
         self = try documentEvidence {
             try Self(
                 iterations: values.decode(Int.self, forKey: .iterations),
-                elapsedNanoseconds: values.decode(UInt64.self, forKey: .elapsedNanoseconds)
+                elapsedNanoseconds: values.decodeDecimalUInt64(forKey: .elapsedNanoseconds)
             )
         }
     }

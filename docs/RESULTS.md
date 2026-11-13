@@ -1,6 +1,6 @@
 # Result documents and comparison evidence
 
-This explanation describes the version 2 persistence model for contributors.
+This explanation describes the version 3 persistence model for contributors.
 For public usage, see the DocC **Persist benchmark results** guide and API reference.
 BenchmarkSuite collects shuffled matched rounds and CriterionCLI publishes their
 documents from a standalone executable.
@@ -9,19 +9,46 @@ documents from a standalone executable.
 
 `BenchmarkDocument` is one complete successful run, encoded as JSON. It requires
 `schemaVersion`, `method`, `provenance`, `benchmarks`, `executionOrder`, `comparisons`
-and `comparisonEstimates`. Readers accept version 2 only, check the version before
+and `comparisonEstimates`. Readers accept version 3 only, check the version before
 other fields, and throw for unsupported versions. Required evidence cannot be
 omitted. Unknown extra object keys are ignored for forward-compatible annotations;
 unknown method identifiers, execution modes, statuses and units are rejected.
 There is no migration or legacy native-protocol importer.
 
-The Codable representation of the public records defines field names. Enumerated
-outcomes use Swift's externally tagged representation: for example
-`{"unsupported":{"reason":"missing backend"}}`. A measured outcome contains
-its result under `measured._0`. Provenance evidence uses an explicit `status` of
-`known` with `value`, or `unavailable` with `reason`. Missing source revision or
-build information must have an unavailable reason; an absent dirty flag means
-unknown, not clean. Provenance includes the Criterion source alongside consumer
+The v3 representation uses explicit tags and named payload keys. Outcomes use
+`{"status":"measured","result":{...}}` or
+`{"status":"unsupported","reason":"missing backend"}`. Regression uses
+`status: "available"` with `fit`, or `status: "unavailable"` with `reason` and an
+optional diagnostic `fit`. Bootstrap intervals use `status`, `lower`, `upper`
+and `diagnostics` when available, or `status`, `reason` and `diagnostics` when
+unavailable. Comparison estimates use `status`, `median`, `lower`, `upper`,
+`rounds` and `resamples`, or `status` and `reason`. Member ordering uses
+`{"algorithm":"shuffledRoundsV1","seed":"12345"}`. Unknown tags are rejected;
+there are no Swift positional associated-value keys. Optional absent fields are
+omitted on encoding; readers also accept JSON null for those fields.
+
+Every full-width `UInt64` is a canonical decimal string: schedule, bootstrap and
+member-order seeds; configured/calibration nanosecond targets; and raw elapsed
+nanoseconds. Canonical strings contain only ASCII digits, with no leading zeroes
+except `"0"`, and must fit `UInt64`. Signs, spaces and radix prefixes are forbidden.
+JSON numbers are rejected for these fields. Public Swift properties remain
+numeric. The CLI
+accepts decimal or `0x`/`0X`-prefixed hexadecimal seeds, independently of this
+storage representation. Strings preserve exact evidence through JSON tools that
+otherwise round large integers to binary64.
+
+Counts and indices remain JSON numbers in `0...(2^53 - 1)`, with their existing
+positive/count-consistency requirements. Configuration bounds cover sample,
+calibration, iteration and bootstrap budgets; provenance bounds the processor
+count. Derived counts, multipliers and indices are checked against those bounded
+inputs and actual evidence. Statistical estimates and Unix timestamps remain
+binary64 JSON numbers; they do not promise exact integer arithmetic.
+`BenchmarkMethod.integerEncoding` and `.enumEncoding` identify these conventions.
+
+Provenance evidence uses an explicit `status` of `known` with `value`, or
+`unavailable` with `reason`. Missing source revision or build information must
+have an unavailable reason; an absent dirty flag means unknown, not clean.
+Provenance includes the Criterion source alongside consumer
 sources. Toolchain, OS, architecture, processor count, build configuration,
 command line and intentionally selected environment entries are caller supplied.
 The library neither spawns discovery commands nor captures the entire environment.
@@ -37,8 +64,10 @@ unsupported outcome. Names may repeat. Run/process identity is shared by the sui
 occurrence identity is new for every placement. Setup/operation/teardown failure
 aborts execution and has no successful document representation. Unsupported
 occurrences have explicit reasons and no timing values. Unavailable fits/intervals
-retain their measured evidence. Schema 1 used names/contracts; it is rejected by
-the schema-2 reader, without implicit migration.
+retain their measured evidence. Schemas 1 and 2 are rejected by the schema-3
+reader, without implicit migration.
+Schema 1 used names/contracts; schema 2 used synthesized enum payloads and numeric
+UInt64 values.
 
 ## Measurement meaning
 
@@ -124,3 +153,16 @@ the complete JSON between BEGIN/END markers on stderr. Publication failure exits
 nonzero even when recovery succeeds. Recovery files persist for the user to move;
 they remain subject to the system's temporary-file cleanup policy. Execution or
 teardown failure never produces a successful document or recovery file.
+
+## Maintaining the format
+
+The checked-in documents in `Tests/CriterionPackageTests/Fixtures/` pin available,
+unavailable and partially completed bootstrap evidence. Tests decode and validate
+those documents, then compare re-encoded JSON structurally, so whitespace and
+object-key ordering do not matter. A changed field name or tag requires a
+conscious schema decision rather than an unnoticed writer/reader refactor.
+
+The builder in `PersistedFormatTests.swift` supplies synthetic durations, fixed
+UUIDs and fixed provenance; it never times real operations. Ordinary tests never
+regenerate the fixtures. See [Development](DEVELOPMENT.md#result-format-fixtures)
+for the regeneration procedure.

@@ -29,7 +29,8 @@ let package = Package(
         .target(name: "CriterionCLI", dependencies: ["Criterion"]),
         .testTarget(
             name: "CriterionPackageTests",
-            dependencies: ["Criterion", "CriterionCLI"]
+            dependencies: ["Criterion", "CriterionCLI"],
+            resources: [.copy("Fixtures")]
         ),
     ],
     swiftLanguageModes: [.v6]

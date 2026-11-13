@@ -16,8 +16,10 @@ import Foundation
 
 /// A complete successful run. Failed suites throw rather than publish partial
 /// documents. Initializers and decoding validate evidence and recompute analysis.
+/// Schema 3 uses named enum tags and decimal strings for UInt64 evidence; older
+/// schemas are rejected without migration. See <doc:PersistingResults>.
 public struct BenchmarkDocument: Codable, Sendable, Equatable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
     public let schemaVersion: Int
     public let method: BenchmarkMethod
     public let provenance: BenchmarkProvenance

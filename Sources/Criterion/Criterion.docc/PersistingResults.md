@@ -34,8 +34,11 @@ Supply actual build/source evidence when available. Publish only intentional
 environment entries. CLI execution constructs this envelope automatically.
 ``BenchmarkDocument/write(to:)`` refuses an existing destination. Read it with
 ``BenchmarkDocument/read(from:)``; decoding validates evidence and recomputes analysis.
-Schema 2 uses occurrence IDs and rejects schema 1 explicitly; no implicit migration
-or name-based pairing occurs.
+Schema 3 rejects previous versions explicitly; no implicit migration or name-based
+pairing occurs. Seeds and raw nanosecond values are decimal JSON strings, preserving
+their full `UInt64` range through JSON tools. Counts and indices are numeric safe
+integers; statistical estimates remain floating point. Public Swift properties
+remain numeric. Outcomes and estimates use explicit status tags and named fields.
 
 ## Inspect evidence
 

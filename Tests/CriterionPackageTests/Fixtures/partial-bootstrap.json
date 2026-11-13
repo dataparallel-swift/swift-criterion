@@ -1,0 +1,333 @@
+{
+  "benchmarks" : [
+    {
+      "description" : "One synthetic operation",
+      "id" : "00000000-0000-0000-0000-000000000010",
+      "name" : "baseline",
+      "outcome" : {
+        "result" : {
+          "batchMultipliers" : [
+            2,
+            1
+          ],
+          "calibration" : {
+            "baseIterations" : 1,
+            "observations" : [
+              {
+                "elapsedNanoseconds" : "10",
+                "iterations" : 1
+              }
+            ],
+            "targetNanoseconds" : "1",
+            "termination" : "targetReached"
+          },
+          "configuration" : {
+            "batchMultipliers" : [
+              1,
+              2
+            ],
+            "maximumCalibrationBatches" : 3,
+            "maximumIterationsPerBatch" : 16,
+            "samples" : 2,
+            "scheduleSeed" : "18446744073709551615",
+            "statistics" : {
+              "maximumAttempts" : 16,
+              "resamples" : 16,
+              "seed" : "18446744073709551615"
+            },
+            "targetSampleNanoseconds" : "1",
+            "warmupIterations" : 0
+          },
+          "description" : "One synthetic operation",
+          "execution" : "synchronous",
+          "id" : "00000000-0000-0000-0000-000000000010",
+          "identity" : {
+            "processID" : "00000000-0000-0000-0000-000000000002",
+            "runID" : "00000000-0000-0000-0000-000000000001",
+            "startedAtUnixSeconds" : 1700000000.25
+          },
+          "name" : "baseline",
+          "samples" : [
+            {
+              "elapsedNanoseconds" : "45",
+              "iterations" : 2
+            },
+            {
+              "elapsedNanoseconds" : "25",
+              "iterations" : 1
+            }
+          ],
+          "statistics" : {
+            "descriptive" : {
+              "count" : 2,
+              "mean" : 23.75,
+              "median" : 23.75,
+              "p10" : 22.75,
+              "p25" : 23.125,
+              "p75" : 24.375,
+              "p90" : 24.75,
+              "standardDeviation" : 1.7677669529663689
+            },
+            "regression" : {
+              "fit" : {
+                "interceptNanoseconds" : 5,
+                "rSquared" : 1,
+                "residualSumOfSquares" : 0,
+                "slopeNanoseconds" : 20
+              },
+              "status" : "available"
+            },
+            "slopeBootstrap" : {
+              "diagnostics" : {
+                "accepted" : 10,
+                "attempted" : 16,
+                "requested" : 16
+              },
+              "reason" : "attemptBudgetExhausted",
+              "status" : "unavailable"
+            }
+          }
+        },
+        "status" : "measured"
+      }
+    },
+    {
+      "description" : "One synthetic operation",
+      "id" : "00000000-0000-0000-0000-000000000011",
+      "name" : "contender",
+      "outcome" : {
+        "result" : {
+          "batchMultipliers" : [
+            2,
+            1
+          ],
+          "calibration" : {
+            "baseIterations" : 1,
+            "observations" : [
+              {
+                "elapsedNanoseconds" : "10",
+                "iterations" : 1
+              }
+            ],
+            "targetNanoseconds" : "1",
+            "termination" : "targetReached"
+          },
+          "configuration" : {
+            "batchMultipliers" : [
+              1,
+              2
+            ],
+            "maximumCalibrationBatches" : 3,
+            "maximumIterationsPerBatch" : 16,
+            "samples" : 2,
+            "scheduleSeed" : "18446744073709551615",
+            "statistics" : {
+              "maximumAttempts" : 16,
+              "resamples" : 16,
+              "seed" : "18446744073709551615"
+            },
+            "targetSampleNanoseconds" : "1",
+            "warmupIterations" : 0
+          },
+          "description" : "One synthetic operation",
+          "execution" : "asynchronous",
+          "id" : "00000000-0000-0000-0000-000000000011",
+          "identity" : {
+            "processID" : "00000000-0000-0000-0000-000000000002",
+            "runID" : "00000000-0000-0000-0000-000000000001",
+            "startedAtUnixSeconds" : 1700000000.25
+          },
+          "name" : "contender",
+          "samples" : [
+            {
+              "elapsedNanoseconds" : "25",
+              "iterations" : 2
+            },
+            {
+              "elapsedNanoseconds" : "15",
+              "iterations" : 1
+            }
+          ],
+          "statistics" : {
+            "descriptive" : {
+              "count" : 2,
+              "mean" : 13.75,
+              "median" : 13.75,
+              "p10" : 12.75,
+              "p25" : 13.125,
+              "p75" : 14.375,
+              "p90" : 14.75,
+              "standardDeviation" : 1.7677669529663689
+            },
+            "regression" : {
+              "fit" : {
+                "interceptNanoseconds" : 5,
+                "rSquared" : 1,
+                "residualSumOfSquares" : 0,
+                "slopeNanoseconds" : 10
+              },
+              "status" : "available"
+            },
+            "slopeBootstrap" : {
+              "diagnostics" : {
+                "accepted" : 10,
+                "attempted" : 16,
+                "requested" : 16
+              },
+              "reason" : "attemptBudgetExhausted",
+              "status" : "unavailable"
+            }
+          }
+        },
+        "status" : "measured"
+      }
+    },
+    {
+      "id" : "00000000-0000-0000-0000-000000000012",
+      "name" : "GPU",
+      "outcome" : {
+        "reason" : "fixture has no GPU",
+        "status" : "unsupported"
+      }
+    }
+  ],
+  "comparisonEstimates" : [
+    {
+      "comparisonID" : "00000000-0000-0000-0000-000000000020",
+      "contenderID" : "00000000-0000-0000-0000-000000000011",
+      "estimate" : {
+        "lower" : 1.6666666666666667,
+        "median" : 1.7333333333333334,
+        "resamples" : 16,
+        "rounds" : 2,
+        "status" : "available",
+        "upper" : 1.8
+      }
+    }
+  ],
+  "comparisons" : [
+    {
+      "baselineID" : "00000000-0000-0000-0000-000000000010",
+      "contenderIDs" : [
+        "00000000-0000-0000-0000-000000000011"
+      ],
+      "description" : "Baseline over contender",
+      "id" : "00000000-0000-0000-0000-000000000020",
+      "name" : "synthetic comparison",
+      "ordering" : {
+        "algorithm" : "shuffledRoundsV1",
+        "seed" : "18446744073709551615"
+      },
+      "rounds" : [
+        {
+          "executionOrder" : [
+            {
+              "benchmarkID" : "00000000-0000-0000-0000-000000000011",
+              "sampleIndex" : 0
+            },
+            {
+              "benchmarkID" : "00000000-0000-0000-0000-000000000010",
+              "sampleIndex" : 0
+            }
+          ],
+          "id" : "00000000-0000-0000-0000-000000000030",
+          "multiplier" : 2
+        },
+        {
+          "executionOrder" : [
+            {
+              "benchmarkID" : "00000000-0000-0000-0000-000000000010",
+              "sampleIndex" : 1
+            },
+            {
+              "benchmarkID" : "00000000-0000-0000-0000-000000000011",
+              "sampleIndex" : 1
+            }
+          ],
+          "id" : "00000000-0000-0000-0000-000000000031",
+          "multiplier" : 1
+        }
+      ]
+    }
+  ],
+  "executionOrder" : [
+    {
+      "benchmarkID" : "00000000-0000-0000-0000-000000000011",
+      "sampleIndex" : 0
+    },
+    {
+      "benchmarkID" : "00000000-0000-0000-0000-000000000010",
+      "sampleIndex" : 0
+    },
+    {
+      "benchmarkID" : "00000000-0000-0000-0000-000000000010",
+      "sampleIndex" : 1
+    },
+    {
+      "benchmarkID" : "00000000-0000-0000-0000-000000000011",
+      "sampleIndex" : 1
+    }
+  ],
+  "method" : {
+    "absoluteEstimator" : "olsSlopeWithIntercept-v1",
+    "calibration" : "boundedGeometric-v1",
+    "collection" : "calibratedBatch",
+    "comparisonEstimator" : "medianWithinRoundBaselineOverContender-v1",
+    "comparisonInterval" : "percentileMedianBootstrap95-v1",
+    "enumEncoding" : "namedTaggedObjects-v1",
+    "fixturePolicy" : "setupOnce-inputReused-referenceSemanticsCallerOwned",
+    "integerEncoding" : "decimalUInt64Strings-safeIntegerCounts-v1",
+    "operationUnit" : "declaredOperation",
+    "outputPolicy" : "observeAndReleaseEveryOperation-included",
+    "randomGenerator" : "splitMix64-rejection-v1",
+    "schedule" : "balancedShuffledBlocks-v1",
+    "slopeInterval" : "percentilePairsBootstrap95-v1",
+    "teardownPolicy" : "onceAfterSuccessfulSetup-excluded-evenOnFailure",
+    "timeUnit" : "nanoseconds",
+    "warmupPolicy" : "fixedCount-excluded"
+  },
+  "provenance" : {
+    "architecture" : "aarch64",
+    "buildConfiguration" : {
+      "status" : "known",
+      "value" : "release"
+    },
+    "commandLine" : [
+      "fixture",
+      "--seed",
+      "0xffffffffffffffff"
+    ],
+    "environment" : {
+      "FIXTURE" : "partial-bootstrap"
+    },
+    "identity" : {
+      "processID" : "00000000-0000-0000-0000-000000000002",
+      "runID" : "00000000-0000-0000-0000-000000000001",
+      "startedAtUnixSeconds" : 1700000000.25
+    },
+    "logicalProcessorCount" : 4,
+    "operatingSystem" : "synthetic Linux",
+    "sources" : [
+      {
+        "identifier" : "criterion",
+        "revision" : {
+          "reason" : "synthetic fixture",
+          "status" : "unavailable"
+        }
+      },
+      {
+        "dirty" : false,
+        "identifier" : "consumer",
+        "revision" : {
+          "status" : "known",
+          "value" : "fixed-revision"
+        }
+      }
+    ],
+    "toolchain" : {
+      "status" : "known",
+      "value" : "synthetic Swift 6.3"
+    }
+  },
+  "schemaVersion" : 3
+}
