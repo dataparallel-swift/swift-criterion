@@ -66,13 +66,43 @@ costs contribute to elapsed time. Task-frame allocation is not creation of a Tas
 Consumers define completion by awaiting underlying work within their operation;
 returning a future/ticket alone measures its production.
 
-The async collector shares `CalibrationState`, count validation, multiplier
-scheduling and the statistics/result finalizer with the sync collector. Their
-remaining orchestration differs only where callbacks must be awaited. Deterministic
-fake durations test equal traces, schedules and analyses across both collectors.
+Both collectors use `CalibrationState` for growth and termination and
+`MeasurementCollection` for the sampling plan, count validation, sample storage
+and statistics/result finalization. Warmup and calibration phase wrappers are
+reused for individual cases and comparison members. Deterministic fake durations
+test equal traces, schedules and analyses across both collectors.
 `BenchmarkResult.execution` distinguishes sync work from awaited async work even
 when both are run by `runAsync`. Ordinary mixed groups keep declaration order;
 they do not create matched rounds or parallel case execution.
+
+## Suite orchestration
+
+Synchronous suite entry points remain available to callers without an async
+context. Swift has no `reasync` abstraction for executing one body with either
+synchronous or awaited callbacks. The two drivers therefore retain explicit
+selection traversal, setup/batch invocation and outcome capture. The async driver
+also dispatches mixed members to their native execution mode; synchronous members
+retain synchronous timed callbacks. No blocking bridge or task is introduced.
+
+The policy behind those calls is shared. `ComparisonCollection` creates member
+orders and batch requests, records actual rounds and execution references, and
+assembles results. `PreparedFixtures` registers successful setups before any
+post-setup cancellation check. Its cleanup cursor owns reverse traversal, retains
+all fixtures until cleanup finishes, and records contextual teardown failures.
+Both drivers only invoke each yielded teardown (awaiting when necessary), report
+its error to the cursor, and resolve the outcome through `BenchmarkLifecycle`.
+Cleanup never checks cancellation before invoking teardown. Single-case execution
+and smoke reuse the same lifecycle resolver; suite evidence appending has one
+implementation for independent cases.
+
+This deliberately leaves small sync/async control-flow shells rather than an
+interpreter for lifecycle actions or an asynchronous wrapper around synchronous
+execution. Changes to which calls occur still need review in both shells;
+parameterized comparison tests cover successful collection, failure in each
+execution phase, reverse cleanup after partial setup, multiple teardown failures,
+stopping before the next comparison, and cancellation through the final teardown
+for synchronous, synchronous-via-async, native async and mixed suites. Production
+code-generation checks guard the unchanged operation loops and specialization.
 
 Runtime checks exercise main-actor, custom-actor and explicit actor-parameter
 execution with non-Sendable values, same-task identity, suspension, destruction,

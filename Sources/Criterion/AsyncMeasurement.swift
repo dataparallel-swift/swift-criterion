@@ -63,34 +63,45 @@ extension MeasurementEngine {
         warmup: nonisolated(nonsending) (Int) async throws -> Void,
         batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
     ) async throws -> BenchmarkResult {
-        if configuration.warmupIterations > 0 {
-            try await performAsync(name, .warmup, isolation: isolation) {
-                try await
-                    warmup(configuration.warmupIterations)
+        let calibration = try await prepareAsync(
+            name,
+            configuration: configuration,
+            isolation: isolation,
+            warmup: warmup,
+            batch: batch
+        )
+        var collection = try MeasurementCollection(configuration: configuration, calibration: calibration)
+        for iterations in collection.iterations {
+            let sample = try await performAsync(name, .measurement, isolation: isolation) {
+                try await batch(iterations)
             }
+            collection.samples.append(sample)
         }
-        let calibration = try await performAsync(name, .calibration, isolation: isolation) {
-            try await calibrateAsync(configuration: configuration, isolation: isolation, batch: batch)
-        }
-        let multipliers = schedule(configuration)
-        var samples: [BatchObservation] = []
-        samples.reserveCapacity(configuration.samples)
-        for multiplier in multipliers {
-            let iterations = try iterationCount(base: calibration.baseIterations, multiplier: multiplier, configuration: configuration)
-            let sample = try await performAsync(name, .measurement, isolation: isolation) { try await batch(iterations) }
-            samples.append(sample)
-        }
-        return try finish(
+
+        return try collection.finish(
             id: id,
             name: name,
             description: description,
             identity: identity,
-            execution: .asynchronous,
-            configuration: configuration,
-            calibration: calibration,
-            multipliers: multipliers,
-            samples: samples
+            execution: .asynchronous
         )
+    }
+
+    static func prepareAsync(
+        _ name: String,
+        configuration: BenchmarkConfiguration,
+        isolation: isolated (any Actor)?,
+        warmup: nonisolated(nonsending) (Int) async throws -> Void,
+        batch: nonisolated(nonsending) (Int) async throws -> BatchObservation
+    ) async throws -> CalibrationRecord {
+        if configuration.warmupIterations > 0 {
+            try await performAsync(name, .warmup, isolation: isolation) {
+                try await warmup(configuration.warmupIterations)
+            }
+        }
+        return try await performAsync(name, .calibration, isolation: isolation) {
+            try await calibrateAsync(configuration: configuration, isolation: isolation, batch: batch)
+        }
     }
 
     static func calibrateAsync(

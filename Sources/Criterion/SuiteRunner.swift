@@ -39,7 +39,7 @@ public extension BenchmarkRunner {
                     evidence.comparisons.append(comparisonRecord(plan, entries: entries, rounds: [], seed: comparisonSeed))
                     continue
                 }
-                var prepared: [PreparedBenchmark] = []
+                var prepared = PreparedFixtures<PreparedBenchmark>()
                 let outcome: Result<Void, any Error>
                 do {
                     var calibration: [CalibrationRecord] = []
@@ -48,34 +48,24 @@ public extension BenchmarkRunner {
                             preconditionFailure("validated sync selection")
                         }
                         let body = try BenchmarkPreparation.synchronous(entry.name, prepare)
-                        prepared.append(body)
-                        if configuration.warmupIterations > 0 {
-                            try MeasurementEngine.perform(entry.name, .warmup) {
-                                try body.warmup(configuration.warmupIterations)
-                            }
-                        }
-                        try calibration.append(MeasurementEngine.perform(entry.name, .calibration) {
-                            try MeasurementEngine.calibrate(configuration: configuration, batch: body.batch)
-                        })
+                        prepared.append(body, name: entry.name)
+                        try calibration.append(MeasurementEngine.prepare(
+                            entry.name,
+                            configuration: configuration,
+                            warmup: body.warmup,
+                            batch: body.batch
+                        ))
                     }
                     var state = ComparisonCollection(
                         entries: entries,
                         configuration: configuration,
                         seed: comparisonSeed ?? plan.orderSeed
                     )
-                    for round in state.memberOrders.indices {
-                        for member in state.memberOrders[round] {
-                            let count = try MeasurementEngine.iterationCount(
-                                base: calibration[member].baseIterations,
-                                multiplier: state.multipliers[round],
-                                configuration: configuration
-                            )
-                            try state.record(
-                                MeasurementEngine.perform(entries[member].name, .measurement) { try prepared[member].batch(count) },
-                                member: member,
-                                round: round
-                            )
+                    for request in try state.batches(calibration: calibration, configuration: configuration) {
+                        let sample = try MeasurementEngine.perform(entries[request.member].name, .measurement) {
+                            try prepared[request.member].batch(request.iterations)
                         }
+                        state.record(sample, member: request.member, round: request.round)
                     }
                     try state.finish(
                         plan: plan,
@@ -88,15 +78,15 @@ public extension BenchmarkRunner {
                     outcome = .failure(error)
                 }
 
-                var cleanup: [BenchmarkExecutionError] = []
-                for index in prepared.indices.reversed() {
+                var cleanup = prepared.cleanup()
+                while let fixture = cleanup.next() {
                     do {
-                        try prepared[index].teardown()
+                        try fixture.body.teardown()
                     } catch {
-                        cleanup.append(.init(benchmark: entries[index].name, phase: .teardown, underlying: error))
+                        cleanup.record(error, name: fixture.name)
                     }
                 }
-                try BenchmarkLifecycle.resolve(outcome, cleanup: cleanup, completionName: plan.name)
+                try cleanup.resolve(outcome, completionName: plan.name)
             }
         }
 
@@ -167,8 +157,7 @@ extension BenchmarkRunner {
             ) },
             teardown: body.teardown
         )
-        try evidence.append(result)
-        evidence.order += result.samples.indices.map { .init(benchmarkID: entry.id, sampleIndex: $0) }
+        try evidence.appendIndividual(result)
     }
 }
 
@@ -213,6 +202,28 @@ struct ComparisonCollection {
             return indices
         }
         samples = Array(repeating: [], count: entries.count)
+    }
+
+    struct Batch {
+        let member: Int
+        let round: Int
+        let iterations: Int
+    }
+
+    func batches(calibration: [CalibrationRecord], configuration: BenchmarkConfiguration) throws -> [Batch] {
+        try memberOrders.indices.flatMap { round in
+            try memberOrders[round].map { member in
+                try Batch(
+                    member: member,
+                    round: round,
+                    iterations: MeasurementEngine.iterationCount(
+                        base: calibration[member].baseIterations,
+                        multiplier: multipliers[round],
+                        configuration: configuration
+                    )
+                )
+            }
+        }
     }
 
     mutating func record(

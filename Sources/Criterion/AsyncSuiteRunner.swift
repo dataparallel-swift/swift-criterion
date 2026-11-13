@@ -48,45 +48,29 @@ public extension BenchmarkRunner {
                     evidence.comparisons.append(comparisonRecord(plan, entries: entries, rounds: [], seed: comparisonSeed))
                     continue
                 }
-                var prepared: [PreparedSuiteBenchmark] = []
+                var prepared = PreparedFixtures<PreparedSuiteBenchmark>()
                 let outcome: Result<Void, any Error>
                 do {
                     var calibration: [CalibrationRecord] = []
                     for entry in entries {
                         let body = try await PreparedSuiteBenchmark.prepare(entry.benchmark, isolation: isolation)
-                        prepared.append(body)
-                        switch body {
-                        case let .synchronous(value):
-                            if configuration.warmupIterations > 0 {
-                                try MeasurementEngine.perform(entry.name, .warmup) {
-                                    try value.warmup(configuration.warmupIterations)
-                                }
-                            }
-                            try calibration.append(MeasurementEngine.perform(entry.name, .calibration) {
-                                try MeasurementEngine.calibrate(configuration: configuration, batch: value.batch)
-                            })
-                        case let .asynchronous(value):
-                            if configuration.warmupIterations > 0 {
-                                try await MeasurementEngine.performAsync(entry.name, .warmup, isolation: isolation) {
-                                    try await value.warmup(configuration.warmupIterations)
-                                }
-                            }
-                            try await calibration.append(MeasurementEngine.performAsync(entry.name, .calibration, isolation: isolation) {
-                                try await MeasurementEngine.calibrateAsync(configuration: configuration, isolation: isolation, batch: value.batch)
-                            })
-                        }
+                        prepared.append(body, name: entry.name)
+                        try await calibration.append(
+                            body.prepare(name: entry.name, configuration: configuration, isolation: isolation)
+                        )
                     }
-                    var state = ComparisonCollection(entries: entries, configuration: configuration, seed: comparisonSeed ?? plan.orderSeed)
-                    for round in state.memberOrders.indices {
-                        for member in state.memberOrders[round] {
-                            let count = try MeasurementEngine.iterationCount(
-                                base: calibration[member].baseIterations,
-                                multiplier: state.multipliers[round],
-                                configuration: configuration
-                            )
-                            let sample = try await prepared[member].batch(name: entries[member].name, count: count, isolation: isolation)
-                            state.record(sample, member: member, round: round)
-                        }
+                    var state = ComparisonCollection(
+                        entries: entries,
+                        configuration: configuration,
+                        seed: comparisonSeed ?? plan.orderSeed
+                    )
+                    for request in try state.batches(calibration: calibration, configuration: configuration) {
+                        let sample = try await prepared[request.member].batch(
+                            name: entries[request.member].name,
+                            count: request.iterations,
+                            isolation: isolation
+                        )
+                        state.record(sample, member: request.member, round: request.round)
                     }
                     try state.finish(
                         plan: plan,
@@ -99,15 +83,15 @@ public extension BenchmarkRunner {
                     outcome = .failure(error)
                 }
 
-                var cleanup: [BenchmarkExecutionError] = []
-                for index in prepared.indices.reversed() {
+                var cleanup = prepared.cleanup()
+                while let fixture = cleanup.next() {
                     do {
-                        try await prepared[index].teardown(isolation: isolation)
+                        try await fixture.body.teardown(isolation: isolation)
                     } catch {
-                        cleanup.append(.init(benchmark: entries[index].name, phase: .teardown, underlying: error))
+                        cleanup.record(error, name: fixture.name)
                     }
                 }
-                try BenchmarkLifecycle.resolve(outcome, cleanup: cleanup, completionName: plan.name)
+                try cleanup.resolve(outcome, completionName: plan.name)
             }
         }
 
@@ -189,8 +173,7 @@ extension BenchmarkRunner {
             },
             teardown: { try await prepared.teardown(isolation: isolation) }
         )
-        try evidence.append(result)
-        evidence.order += result.samples.indices.map { .init(benchmarkID: entry.id, sampleIndex: $0) }
+        try evidence.appendIndividual(result)
     }
 }
 
@@ -207,6 +190,25 @@ enum PreparedSuiteBenchmark {
         case let .asynchronous(prepare):
             try await .asynchronous(BenchmarkPreparation.asynchronous(benchmark.name, isolation: isolation, prepare))
         case .unsupported: preconditionFailure("unsupported definitions are not prepared")
+        }
+    }
+
+    func prepare(
+        name: String,
+        configuration: BenchmarkConfiguration,
+        isolation: isolated (any Actor)?
+    ) async throws -> CalibrationRecord {
+        switch self {
+        case let .synchronous(body):
+            try MeasurementEngine.prepare(name, configuration: configuration, warmup: body.warmup, batch: body.batch)
+        case let .asynchronous(body):
+            try await MeasurementEngine.prepareAsync(
+                name,
+                configuration: configuration,
+                isolation: isolation,
+                warmup: body.warmup,
+                batch: body.batch
+            )
         }
     }
 

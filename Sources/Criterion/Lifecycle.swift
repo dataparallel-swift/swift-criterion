@@ -130,3 +130,48 @@ enum BenchmarkPreparation {
         }
     }
 }
+
+/// Register immediately after successful setup, before any cancellation check.
+/// Both drivers use the same reverse traversal and error aggregation. Popping a
+/// pending index leaves every fixture alive until cleanup has finished.
+struct PreparedFixtures<Body> {
+    private var fixtures: [(name: String, body: Body)] = []
+
+    mutating func append(_ body: Body, name: String) {
+        fixtures.append((name, body))
+    }
+
+    subscript(index: Int) -> Body {
+        fixtures[index].body
+    }
+
+    func cleanup() -> FixtureCleanup<Body> {
+        FixtureCleanup(fixtures: fixtures)
+    }
+}
+
+struct FixtureCleanup<Body> {
+    private let fixtures: [(name: String, body: Body)]
+    private var remaining: Int
+    private var failures: [BenchmarkExecutionError] = []
+
+    init(fixtures: [(name: String, body: Body)]) {
+        self.fixtures = fixtures
+        remaining = fixtures.count
+    }
+
+    mutating func next() -> (name: String, body: Body)? {
+        guard remaining > 0 else { return nil }
+        remaining -= 1
+        return fixtures[remaining]
+    }
+
+    mutating func record(_ error: any Error, name: String) {
+        failures.append(.init(benchmark: name, phase: .teardown, underlying: error))
+    }
+
+    func resolve<T>(_ outcome: Result<T, any Error>, completionName: String) throws -> T {
+        precondition(remaining == 0, "cleanup must attempt every registered fixture")
+        return try BenchmarkLifecycle.resolve(outcome, cleanup: failures, completionName: completionName)
+    }
+}

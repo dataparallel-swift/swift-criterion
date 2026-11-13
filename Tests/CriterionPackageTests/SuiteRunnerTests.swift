@@ -60,7 +60,7 @@ private final class Fixture {
     deinit { trace.live -= 1 }
 }
 
-private enum Failure: Error {
+private enum Failure: Error, Equatable {
     case operation
     case setup
     case cleanup
@@ -72,25 +72,49 @@ private func synthetic(
     async: Bool = false,
     failSample: Int? = nil,
     failSetup: Bool = false,
-    failCleanup: Bool = false
+    failCleanup: Bool = false,
+    failWarmup: Bool = false,
+    failCalibration: Bool = false,
+    cancelPhase: BenchmarkPhase? = nil
 ) -> Benchmark {
     let prepare = { () throws -> PreparedBenchmark in
         trace.setups.append(name)
         if failSetup {
             throw Failure.setup
         }
+        if cancelPhase == .setup {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+
         let fixture = Fixture(trace)
         var calls = 0
         return PreparedBenchmark(
             warmup: { count in
                 _ = fixture.trace
                 trace.warmups.append(count)
+                if cancelPhase == .warmup {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+                if failWarmup {
+                    throw Failure.operation
+                }
             },
             batch: { count in
                 _ = fixture.trace
                 let index = calls - 1
                 calls += 1
+                if index == -1 {
+                    if cancelPhase == .calibration {
+                        withUnsafeCurrentTask { $0?.cancel() }
+                    }
+                    if failCalibration {
+                        throw Failure.operation
+                    }
+                }
                 if index >= 0 {
+                    if cancelPhase == .measurement {
+                        withUnsafeCurrentTask { $0?.cancel() }
+                    }
                     trace.samples.append(name)
                     if index == failSample {
                         throw Failure.operation
@@ -100,6 +124,9 @@ private func synthetic(
             },
             teardown: {
                 trace.cleanup.append(name)
+                if cancelPhase == .teardown {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
                 if failCleanup {
                     throw Failure.cleanup
                 }
@@ -333,5 +360,162 @@ func seedReplayRejectsAlteredRoundsEvenWhenTimelineAgrees() throws {
             executionOrder: rounds.flatMap(\.executionOrder),
             comparisons: [altered]
         )
+    }
+}
+
+private enum SuiteMode: CaseIterable, Sendable {
+    case synchronous
+    case synchronousViaAsyncRunner
+    case asynchronous
+    case mixed
+
+    func isAsync(_ name: String) -> Bool {
+        self == .asynchronous || (self == .mixed && name == "other")
+    }
+
+    @MainActor
+    func run(_ suite: BenchmarkSuite) async throws -> BenchmarkSuiteResult {
+        switch self {
+        case .synchronous:
+            try BenchmarkRunner.run(suite, configuration: suiteConfiguration())
+        default:
+            try await BenchmarkRunner.runAsync(suite, configuration: suiteConfiguration())
+        }
+    }
+}
+
+private enum SuiteFailure: CaseIterable, Sendable {
+    case setup
+    case warmup
+    case calibration
+    case measurement
+    case oneTeardown
+    case twoTeardowns
+
+    var phase: BenchmarkPhase {
+        switch self {
+        case .setup: .setup
+        case .warmup: .warmup
+        case .calibration: .calibration
+        case .measurement: .measurement
+        case .oneTeardown, .twoTeardowns: .teardown
+        }
+    }
+}
+
+@Test(arguments: SuiteMode.allCases, SuiteFailure.allCases)
+@MainActor
+private func comparisonLifecycleFailuresHaveParity(mode: SuiteMode, failure: SuiteFailure) async throws {
+    let trace = Trace()
+    let suite = try BenchmarkSuite(comparisons: [
+        .init(
+            "failure",
+            baseline: synthetic(
+                "base",
+                trace,
+                async: mode.isAsync("base"),
+                failSample: failure == .measurement ? 0 : nil,
+                failCleanup: true
+            ),
+            contenders: [synthetic(
+                "other",
+                trace,
+                async: mode.isAsync("other"),
+                failSetup: failure == .setup,
+                failCleanup: failure != .oneTeardown,
+                failWarmup: failure == .warmup,
+                failCalibration: failure == .calibration
+            )]
+        ),
+        .init("later", baseline: synthetic("later", trace), contenders: [synthetic("unused", trace)]),
+    ])
+
+    do {
+        _ = try await mode.run(suite)
+        Issue.record("expected lifecycle failure")
+    } catch let error as BenchmarkCleanupError {
+        let primary = error.primary as? BenchmarkExecutionError
+        if failure.phase == .teardown {
+            #expect(primary == nil)
+        } else {
+            #expect(primary?.phase == failure.phase)
+            #expect(primary?.benchmark == (failure == .measurement ? "failure/base" : "failure/other"))
+            #expect((primary?.underlying as? Failure) == (failure == .setup ? .setup : .operation))
+        }
+        let expected = failure == .setup ? ["failure/base"] : ["failure/other", "failure/base"]
+        #expect(error.cleanupFailures.map(\.benchmark) == expected)
+        #expect(error.cleanupFailures.allSatisfy { $0.phase == .teardown && ($0.underlying as? Failure) == .cleanup })
+    } catch let error as BenchmarkExecutionError {
+        #expect(failure == .oneTeardown && error.phase == .teardown && error.benchmark == "failure/base")
+        #expect((error.underlying as? Failure) == .cleanup)
+    }
+    #expect(trace.setups == ["base", "other"])
+    #expect(trace.cleanup == (failure == .setup ? ["base"] : ["other", "base"]))
+    #expect(trace.live == 0)
+}
+
+@Test(arguments: SuiteMode.allCases, [BenchmarkPhase.setup, .warmup, .calibration, .measurement, .teardown])
+@MainActor
+private func comparisonCancellationHasParity(mode: SuiteMode, phase: BenchmarkPhase) async throws {
+    let trace = Trace()
+    // Cancel on the second preparation, the first member's measurement, or the
+    // final teardown. The latter must still prevent a successful return.
+    let basePhase: BenchmarkPhase? = [.measurement, .teardown].contains(phase) ? phase : nil
+    let otherPhase: BenchmarkPhase? = basePhase == nil ? phase : nil
+    let suite = try BenchmarkSuite(comparisons: [
+        .init(
+            "cancel",
+            baseline: synthetic("base", trace, async: mode.isAsync("base"), cancelPhase: basePhase),
+            contenders: [synthetic("other", trace, async: mode.isAsync("other"), cancelPhase: otherPhase)]
+        ),
+        .init("later", baseline: synthetic("later", trace), contenders: [synthetic("unused", trace)]),
+    ])
+
+    let task = Task { @MainActor in try await mode.run(suite) }
+    do {
+        _ = try await task.value
+        Issue.record("expected cancellation")
+    } catch let error as BenchmarkExecutionError {
+        #expect(error.phase == (phase == .setup ? .warmup : phase))
+        #expect(error.underlying is CancellationError)
+    }
+    #expect(trace.setups == ["base", "other"])
+    #expect(trace.cleanup == ["other", "base"] && trace.live == 0)
+}
+
+@Test @MainActor
+private func comparisonCollectionHasParityAcrossExecutionModes() async throws {
+    var reference: BenchmarkSuiteResult?
+    for mode in SuiteMode.allCases {
+        let trace = Trace()
+        let suite = try BenchmarkSuite(comparisons: [.init(
+            "pair",
+            baseline: synthetic("base", trace, async: mode.isAsync("base")),
+            contenders: [synthetic("other", trace, async: mode.isAsync("other"))],
+            orderSeed: 31
+        )])
+        let result = try await mode.run(suite)
+        let expected = reference ?? result
+
+        for (record, original) in zip(result.benchmarks, expected.benchmarks) {
+            let value = try #require(record.result)
+            let original = try #require(original.result)
+            #expect(value.calibration == original.calibration && value.samples == original.samples)
+            #expect(value.batchMultipliers == original.batchMultipliers && value.statistics == original.statistics)
+            #expect(
+                value.execution
+                    == (mode.isAsync(record.name.hasSuffix("/base") ? "base" : "other") ? .asynchronous : .synchronous)
+            )
+        }
+
+        let names = Dictionary(uniqueKeysWithValues: result.benchmarks.map { ($0.id, $0.name) })
+        let expectedNames = Dictionary(uniqueKeysWithValues: expected.benchmarks.map { ($0.id, $0.name) })
+        #expect(
+            result.executionOrder.map { names[$0.benchmarkID] }
+                == expected.executionOrder.map { expectedNames[$0.benchmarkID] }
+        )
+        #expect(trace.cleanup == ["other", "base"] && trace.live == 0)
+        _ = try result.document(provenance: suiteProvenance(result.identity))
+        reference = expected
     }
 }

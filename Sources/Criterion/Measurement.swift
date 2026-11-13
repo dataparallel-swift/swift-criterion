@@ -135,31 +135,34 @@ enum MeasurementEngine {
         warmup: (Int) throws -> Void,
         batch: (Int) throws -> BatchObservation
     ) throws -> BenchmarkResult {
-        if configuration.warmupIterations > 0 {
-            try perform(name, .warmup) { try warmup(configuration.warmupIterations) }
-        }
-        let calibration = try perform(name, .calibration) {
-            try calibrate(configuration: configuration, batch: batch)
-        }
-        let multipliers = schedule(configuration)
-        var samples: [BatchObservation] = []
-        samples.reserveCapacity(configuration.samples)
-        for multiplier in multipliers {
-            let iterations = try iterationCount(base: calibration.baseIterations, multiplier: multiplier, configuration: configuration)
+        let calibration = try prepare(name, configuration: configuration, warmup: warmup, batch: batch)
+        var collection = try MeasurementCollection(configuration: configuration, calibration: calibration)
+        for iterations in collection.iterations {
             let sample = try perform(name, .measurement) { try batch(iterations) }
-            samples.append(sample)
+            collection.samples.append(sample)
         }
-        return try finish(
+
+        return try collection.finish(
             id: id,
             name: name,
             description: description,
             identity: identity,
-            execution: .synchronous,
-            configuration: configuration,
-            calibration: calibration,
-            multipliers: multipliers,
-            samples: samples
+            execution: .synchronous
         )
+    }
+
+    static func prepare(
+        _ name: String,
+        configuration: BenchmarkConfiguration,
+        warmup: (Int) throws -> Void,
+        batch: (Int) throws -> BatchObservation
+    ) throws -> CalibrationRecord {
+        if configuration.warmupIterations > 0 {
+            try perform(name, .warmup) { try warmup(configuration.warmupIterations) }
+        }
+        return try perform(name, .calibration) {
+            try calibrate(configuration: configuration, batch: batch)
+        }
     }
 
     static func calibrate(
@@ -292,5 +295,48 @@ struct CalibrationState {
         let scale = Int(min(16, max(2, target / max(sample.elapsedNanoseconds, 1))))
         iterations = iterations > limit / scale ? limit : iterations * scale
         return nil
+    }
+}
+
+/// The sampling plan and result assembly are independent of how a batch executes.
+struct MeasurementCollection {
+    let configuration: BenchmarkConfiguration
+    let calibration: CalibrationRecord
+    let multipliers: [Int]
+    let iterations: [Int]
+    var samples: [BatchObservation] = []
+
+    init(configuration: BenchmarkConfiguration, calibration: CalibrationRecord) throws {
+        self.configuration = configuration
+        self.calibration = calibration
+        multipliers = MeasurementEngine.schedule(configuration)
+        iterations = try multipliers.map {
+            try MeasurementEngine.iterationCount(
+                base: calibration.baseIterations,
+                multiplier: $0,
+                configuration: configuration
+            )
+        }
+        samples.reserveCapacity(configuration.samples)
+    }
+
+    func finish(
+        id: UUID,
+        name: String,
+        description: String?,
+        identity: BenchmarkRunIdentity,
+        execution: BenchmarkExecution
+    ) throws -> BenchmarkResult {
+        try MeasurementEngine.finish(
+            id: id,
+            name: name,
+            description: description,
+            identity: identity,
+            execution: execution,
+            configuration: configuration,
+            calibration: calibration,
+            multipliers: multipliers,
+            samples: samples
+        )
     }
 }

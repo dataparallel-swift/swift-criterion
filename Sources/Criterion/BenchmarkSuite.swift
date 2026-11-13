@@ -172,6 +172,11 @@ struct SuiteEvidence {
         records[result.id] = try .init(result: result)
     }
 
+    mutating func appendIndividual(_ result: BenchmarkResult) throws {
+        try append(result)
+        order += result.samples.indices.map { .init(benchmarkID: result.id, sampleIndex: $0) }
+    }
+
     mutating func unsupported(_ entry: SuiteEntry) throws {
         records[entry.id] = try .init(
             id: entry.id,
