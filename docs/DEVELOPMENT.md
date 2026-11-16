@@ -188,3 +188,27 @@ After an intentional result-schema change, run
 `scripts/test-linux.sh`. See [Result
 documents](RESULTS.md#maintaining-the-format) for the fixture coverage and
 encoding conventions.
+
+## Check the memory backend
+
+Run the isolated allocator fixtures in the authoritative Linux environment:
+
+```sh
+scripts/check-memory-backend.sh --linux
+```
+
+On macOS, also run the native backend:
+
+```sh
+scripts/check-memory-backend.sh
+```
+
+The script compiles optimized C with Clang, warnings as errors and builtins
+disabled so the compiler cannot remove or combine the allocator probes. Each
+fixture runs in a fresh executable process under `.build/memory-backend/`.
+It does not link allocator hooks into Swift tests or timing executables. The
+native command requires a working C toolchain; `CC` can select an alternative
+compiler. Do not run these probes with sanitizers or another allocator profiler.
+
+See [the memory explanation](MEMORY.md) for coverage and interpretation. These
+are backend checks, not an executable benchmark interface.

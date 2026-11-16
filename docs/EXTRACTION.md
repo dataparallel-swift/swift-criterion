@@ -55,3 +55,24 @@ The definition API now accepts value-based comparisons and assigns occurrence ID
 instead of using names as identities. These changes and the new throwing sync/async
 teardown lifecycle are native to this package. Contract labels are no longer required;
 callers own semantic comparison validity. Schema 2 records the revised evidence.
+
+## Memory backend provenance
+
+The macOS allocation callback in `Sources/CCriterionMemory/CCriterionMemory.c`
+comes from `swift-tracy` at `9ec3c14ddcf85d0f0b72474bd0b1fabafbc63abc`,
+`Sources/tracy-cbits/tracy-interpose-osx.c`, licensed under Apache-2.0. The backend has no
+Tracy runtime dependency.
+
+The adapted implementation is changed substantially: counters and scope changes
+are serialized; Linux uses a bounded pointer ledger rather than subtracting all
+frees from a process-wide balance; heap exit deltas retain their sign; capacity
+and arithmetic failures invalidate evidence; an existing Darwin logger is
+refused. The macOS callback counts successful allocation notifications without
+Tracy calls, a reentrancy key or freed-pointer size queries. Its live-heap metrics
+are explicitly unavailable. The caller must end a scope even when work fails;
+Swift lifecycle integration is not implemented yet.
+
+The C fixtures are newly written and validate recorded totals as well as
+allocator transparency. swift-tracy's existing transparency tests informed the
+coverage checklist but were not copied. Current coverage and proposed integration
+are explained in [the memory design](MEMORY.md).

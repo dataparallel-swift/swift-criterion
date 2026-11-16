@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+readonly ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "${1:-}" == "--linux" ]]; then
+  shift
+  exec "${ROOT_DIR}/scripts/run-linux.sh" scripts/check-memory-backend.sh "$@"
+fi
+if [[ $# -ne 0 ]]; then
+  echo "usage: scripts/check-memory-backend.sh [--linux]" >&2
+  exit 2
+fi
+cd "${ROOT_DIR}"
+readonly PLATFORM="$(uname -s)"
+readonly BUILD_DIR="${ROOT_DIR}/.build/memory-backend/${PLATFORM}"
+mkdir -p "${BUILD_DIR}"
+"${CC:-clang}" --version > "${BUILD_DIR}/environment.txt"
+uname -a >> "${BUILD_DIR}/environment.txt"
+flags=(-D_POSIX_C_SOURCE=200809L -std=c11 -O2 -fno-builtin -Wall -Wextra -Werror -pthread)
+if [[ "${PLATFORM}" == Darwin ]]; then flags+=(-D_DARWIN_C_SOURCE); fi
+sources=(Sources/CCriterionMemory/CCriterionMemory.c Tests/Fixtures/Memory/Probe.c)
+"${CC:-clang}" "${flags[@]}" -I Sources/CCriterionMemory/include "${sources[@]}" -o "${BUILD_DIR}/probe"
+"${CC:-clang}" "${flags[@]}" -I Sources/CCriterionMemory/include \
+  Tests/Fixtures/Memory/Arithmetic.c -o "${BUILD_DIR}/arithmetic-probe"
+"${BUILD_DIR}/arithmetic-probe"
+for fixture in noop malloc free-errno calloc aligned realloc in-place realloc-null realloc-zero \
+  failures baseline retained zero protocol churn threads; do
+  "${BUILD_DIR}/probe" "${fixture}"
+done
+if [[ "${PLATFORM}" == Linux ]]; then
+  "${CC:-clang}" "${flags[@]}" -DCRITERION_MEMORY_SLOTS=8 \
+    -I Sources/CCriterionMemory/include "${sources[@]}" -o "${BUILD_DIR}/capacity-probe"
+  "${BUILD_DIR}/capacity-probe" capacity-churn
+  "${BUILD_DIR}/capacity-probe" capacity
+elif [[ "${PLATFORM}" == Darwin ]]; then
+  "${BUILD_DIR}/probe" zones
+  "${BUILD_DIR}/probe" conflict
+  "${BUILD_DIR}/probe" hook-changed
+else
+  echo "error: no validated backend for ${PLATFORM}" >&2
+  exit 1
+fi

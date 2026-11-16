@@ -13,10 +13,12 @@ comparison validation.
 ## Scope and composition
 
 The first release provides calibrated timing, statistical analysis, structured
-results and a small runner. Separate-process memory instrumentation follows;
-KDE/ECDF visualization and rich reports follow memory measurement. Dedicated
-mutable-input/reset policies, built-in answer validators, additional collection
-modes and native-suite import are deferred until a consumer needs them.
+results and a small runner. Separate-process memory instrumentation follows.
+The isolated allocator backend and proposed integration are described in
+[Memory measurement](MEMORY.md). KDE/ECDF visualization and rich reports follow
+memory measurement. Dedicated mutable-input/reset policies, built-in answer
+validators, additional collection modes and native-suite import are deferred
+until a consumer needs them.
 
 The package starts at Swift 6.3, with Linux as its authoritative development
 environment and native macOS 14 or newer support. See [development and
