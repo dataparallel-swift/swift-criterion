@@ -24,6 +24,7 @@ CriterionCLI supplies the standalone executable interface.
 - ``BenchmarkExecution``
 - ``BenchmarkGroup``
 - ``BenchmarkRunner``
+- ``BenchmarkProgressEvent``
 - ``BenchmarkConfiguration``
 
 ### Inspect evidence

@@ -17,19 +17,42 @@ import Foundation
 
 extension BenchmarkCommand {
     static func render(_ document: BenchmarkDocument) -> String {
+        let names = document.benchmarks.map(\.name)
+        let labels = Dictionary(uniqueKeysWithValues: document.benchmarks.enumerated().map {
+            ($1.id, label($1.name, at: $0, names: names))
+        })
+        let records = Dictionary(uniqueKeysWithValues: document.benchmarks.map { ($0.id, $0) })
+        var rendered = Set<UUID>()
+        var blocks: [String] = []
+        for record in document.benchmarks where !rendered.contains(record.id) {
+            let comparison = document.comparisons.first { $0.baselineID == record.id }
+            let members = comparison.map { [$0.baselineID] + $0.contenderIDs } ?? [record.id]
+            rendered.formUnion(members)
+            blocks.append(render(
+                benchmarks: members.map { records[$0]! },
+                comparisons: comparison.map { [$0] } ?? [],
+                estimates: document.comparisonEstimates.filter { $0.comparisonID == comparison?.id },
+                label: { labels[$0]! }
+            ))
+        }
+        return blocks.joined(separator: "\n")
+    }
+
+    static func label(_ name: String, at index: Int, names: [String]) -> String {
+        names.filter { $0 == name }.count > 1 ? "\(name) [occurrence \(index + 1)]" : name
+    }
+
+    static func render(
+        benchmarks: [BenchmarkRecord],
+        comparisons: [BenchmarkComparisonRecord],
+        estimates: [BenchmarkComparisonEstimate],
+        label: (UUID) -> String
+    ) -> String {
         func number(_ value: Double) -> String {
             String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
         }
-        let records = Dictionary(uniqueKeysWithValues: document.benchmarks.map { ($0.id, $0) })
-        func label(_ id: UUID) -> String {
-            let record = records[id]!
-            if document.benchmarks.filter({ $0.name == record.name }).count > 1 {
-                return "\(record.name) [occurrence \(document.benchmarks.firstIndex(where: { $0.id == id })! + 1)]"
-            }
-            return record.name
-        }
         var rows: [String] = []
-        for entry in document.benchmarks {
+        for entry in benchmarks {
             guard let result = entry.result else {
                 if case let .unsupported(reason) = entry.outcome {
                     rows.append("\(label(entry.id)): unsupported (\(reason))")
@@ -50,8 +73,8 @@ extension BenchmarkCommand {
                 rows.append("\(label(entry.id)): timing unavailable (\(reason.rawValue))")
             }
         }
-        for estimate in document.comparisonEstimates {
-            let comparison = document.comparisons.first { $0.id == estimate.comparisonID }!
+        for estimate in estimates {
+            let comparison = comparisons.first { $0.id == estimate.comparisonID }!
             switch estimate.estimate {
             case let .available(median, lower, upper, rounds, _):
                 rows.append(

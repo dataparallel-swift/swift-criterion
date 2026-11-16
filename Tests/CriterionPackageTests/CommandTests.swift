@@ -259,3 +259,91 @@ func commandPreflightRejectsNondirectoryParentAndCleansSuccessfulProbe() async t
     let measured = try await BenchmarkCommand.run(suite, arguments: quickArguments)
     #expect(try measured.publish() == nil)
 }
+
+@Test @MainActor
+func commandStreamsCompletedUnitsWithFinalReportFormatting() async throws {
+    var outputs: [String] = []
+    var diagnostics: [String] = []
+    var completedSetups = 0
+    let value = Benchmark("same", setup: {
+        completedSetups += 1
+        return 7
+    }) { $0 + 1 }
+    let suite = try BenchmarkSuite(benchmarks: [value, value, .unsupported("gpu", reason: "absent")], comparisons: [
+        .init("pair", baseline: value, contenders: [value]),
+        .init("unsupported", baseline: value, contenders: [.unsupported("gpu", reason: "absent")]),
+    ])
+    let result = try await BenchmarkCommand.run(suite, arguments: quickArguments, output: {
+        outputs.append($0)
+        // A unit is delivered before any later unit's setup.
+        #expect(completedSetups == [1, 2, 2, 4, 5][outputs.count - 1])
+    }, errorOutput: { diagnostics.append($0) })
+    #expect(outputs.count == 5)
+    #expect(outputs.joined(separator: "\n") == result.text)
+    #expect(outputs[0].contains("same [occurrence 1]"))
+    #expect(outputs[1].contains("same [occurrence 2]"))
+    #expect(outputs[3].contains("pair/same [occurrence 4]"))
+    #expect(outputs[3].contains("pair/same [occurrence 5]"))
+    #expect(outputs[4].contains("comparison unavailable"))
+    #expect(diagnostics.filter { $0.hasPrefix("Running ") } == [
+        "Running same…",
+        "Running same…",
+        "Running gpu…",
+        "Running pair…",
+        "Running unsupported…",
+    ])
+    #expect(diagnostics.filter { $0.hasPrefix("warning:") }.count == (BenchmarkRunner.isDebugBuild ? 1 : 0))
+}
+
+@Test @MainActor
+func commandProgressDoesNotPublishFailedUnits() async throws {
+    enum Failure: Error { case setup }
+    var output: [String] = []
+    var diagnostics: [String] = []
+    let suite = try BenchmarkSuite(benchmarks: [
+        Benchmark("first") { 7 },
+        Benchmark("bad", setup: { () throws -> Int in throw Failure.setup }) { $0 },
+        Benchmark("later") { 8 },
+    ])
+    await #expect(throws: (any Error).self) {
+        try await BenchmarkCommand.run(
+            suite,
+            arguments: quickArguments,
+            output: { output.append($0) },
+            errorOutput: { diagnostics.append($0) }
+        )
+    }
+    #expect(output.count == 1 && output[0].hasPrefix("first:"))
+    #expect(diagnostics.filter { $0.hasPrefix("Running ") } == ["Running first…", "Running bad…"])
+}
+
+@Test @MainActor
+func commandDebugWarningPolicyPreservesStampedMetadata() async throws {
+    #expect(BenchmarkCommand.debugWarning(isDebugBuild: false) == nil)
+    #expect(
+        BenchmarkCommand.debugWarning(isDebugBuild: true)
+            == "warning: Criterion was compiled with DEBUG enabled; benchmark timings may be affected."
+    )
+    #if DEBUG
+        #expect(BenchmarkRunner.isDebugBuild)
+    #else
+        #expect(!BenchmarkRunner.isDebugBuild)
+    #endif
+
+    for arguments in [["--help"], ["--list"], ["--smoke"], quickArguments] {
+        var diagnostics: [String] = []
+        let result = try await BenchmarkCommand.run(
+            commandSuite(),
+            arguments: arguments,
+            metadata: .init(buildConfiguration: .known("consumer flags")),
+            errorOutput: { diagnostics.append($0) }
+        )
+        let executes = arguments != ["--help"] && arguments != ["--list"]
+        #expect(
+            diagnostics.filter { $0.hasPrefix("warning:") }.count == (executes && BenchmarkRunner.isDebugBuild ? 1 : 0)
+        )
+        if let document = result.document {
+            #expect(document.provenance.buildConfiguration == .known("consumer flags"))
+        }
+    }
+}

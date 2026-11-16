@@ -519,3 +519,107 @@ private func comparisonCollectionHasParityAcrossExecutionModes() async throws {
         reference = expected
     }
 }
+
+@Test(arguments: [false, true]) @MainActor
+func suiteProgressFollowsWholeUnitCleanup(async: Bool) async throws {
+    let trace = Trace()
+    let suite = try BenchmarkSuite(benchmarks: [synthetic("solo", trace, async: async)], comparisons: [
+        .init("pair", baseline: synthetic("base", trace, async: async), contenders: [synthetic("other", trace)]),
+    ])
+    var events: [String] = []
+    var completedRecords: [BenchmarkRecord] = []
+    var completedEstimates: [BenchmarkComparisonEstimate] = []
+    let progress: (BenchmarkProgressEvent) -> Void = { event in
+        MainActor.assertIsolated()
+        switch event {
+        case let .started(name):
+            #expect(trace.live == 0)
+            events.append("start " + name)
+        case let .completed(records, comparison, estimates):
+            #expect(trace.live == 0)
+            #expect(trace.cleanup.count == completedRecords.count + records.count)
+            #expect(comparison?.rounds.count == (records.count == 1 ? nil : 6))
+            events.append("done " + (comparison?.name ?? records[0].name))
+            completedRecords += records
+            completedEstimates += estimates
+        }
+    }
+
+    let configuration = try suiteConfiguration()
+    let result = if async {
+        try await BenchmarkRunner.runAsync(suite, configuration: configuration, progress: progress)
+    } else {
+        try BenchmarkRunner.run(suite, configuration: configuration, progress: progress)
+    }
+
+    #expect(events == ["start solo", "done solo", "start pair", "done pair"])
+    #expect(completedRecords.map(\.id) == result.benchmarks.map(\.id))
+    #expect(
+        try completedEstimates == (result.document(provenance: suiteProvenance(result.identity))).comparisonEstimates
+    )
+}
+
+@Test(arguments: [false, true], ["setup", "measurement", "teardown"]) @MainActor
+func suiteProgressStopsOnFailure(async: Bool, phase: String) async throws {
+    let trace = Trace()
+    let suite = try BenchmarkSuite(benchmarks: [synthetic("solo", trace)], comparisons: [
+        .init("failing", baseline: synthetic("base", trace, async: async), contenders: [
+            synthetic(
+                "bad",
+                trace,
+                async: async,
+                failSample: phase == "measurement" ? 0 : nil,
+                failSetup: phase == "setup",
+                failCleanup: phase == "teardown"
+            ),
+        ]),
+        .init("later", baseline: synthetic("never", trace), contenders: [synthetic("also never", trace)]),
+    ])
+    var events: [String] = []
+    let progress: (BenchmarkProgressEvent) -> Void = { event in
+        MainActor.assertIsolated()
+        switch event {
+        case let .started(name): events.append("start " + name)
+        case let .completed(records, _, _): events.append("done " + records[0].name)
+        }
+    }
+
+    do {
+        if async {
+            _ = try await BenchmarkRunner.runAsync(suite, configuration: suiteConfiguration(), progress: progress)
+        } else {
+            _ = try BenchmarkRunner.run(suite, configuration: suiteConfiguration(), progress: progress)
+        }
+        Issue.record("expected suite failure")
+    } catch {
+        #expect(events == ["start solo", "done solo", "start failing"])
+        #expect(!trace.setups.contains("never"))
+        #expect(trace.live == 0)
+    }
+}
+
+@Test(arguments: [BenchmarkPhase.measurement, .teardown]) @MainActor
+func cancellationDoesNotCompleteProgressUnit(phase: BenchmarkPhase) async throws {
+    let trace = Trace()
+    let suite = try BenchmarkSuite(comparisons: [
+        .init(
+            "cancel",
+            baseline: synthetic("base", trace, async: true, cancelPhase: phase),
+            contenders: [synthetic("other", trace)]
+        ),
+        .init("later", baseline: synthetic("never", trace), contenders: [synthetic("also never", trace)]),
+    ])
+    var events: [String] = []
+
+    let task = Task { @MainActor in
+        try await BenchmarkRunner.runAsync(suite, configuration: suiteConfiguration(), progress: { event in
+            switch event {
+            case let .started(name): events.append(name)
+            case .completed: Issue.record("cancelled unit must not complete")
+            }
+        })
+    }
+    await #expect(throws: BenchmarkExecutionError.self) { try await task.value }
+    #expect(events == ["cancel"])
+    #expect(trace.cleanup == ["other", "base"] && trace.live == 0)
+}

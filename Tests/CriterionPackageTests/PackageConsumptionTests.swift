@@ -74,6 +74,34 @@ private func invoke(
     return (process.terminationStatus, String(decoding: data, as: UTF8.self))
 }
 
+/// Capture the actual executable's channels independently. File-backed stderr
+/// cannot fill a pipe while the parent drains stdout.
+private func invokeStreamingCommand(
+    _ arguments: [String],
+    scratch: URL
+) throws -> (status: Int32, output: String, diagnostics: String) {
+    let errorURL = scratch.appendingPathComponent("stderr.txt")
+    try Data().write(to: errorURL)
+    let errors = try FileHandle(forWritingTo: errorURL)
+    defer { try? errors.close() }
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = arguments
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = errors
+
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return try (
+        process.terminationStatus,
+        String(decoding: data, as: UTF8.self),
+        String(contentsOf: errorURL, encoding: .utf8)
+    )
+}
+
 private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     let build = [
         "swift",
@@ -108,8 +136,15 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
 
     let arguments = ["--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
     let output = scratch.appendingPathComponent("success.json")
-    let measured = try invoke([executable] + arguments + ["--output", output.path])
+    let measured = try invokeStreamingCommand([executable] + arguments + ["--output", output.path], scratch: scratch)
     try #require(measured.status == 0, "Command failed: \(measured.output)")
+    let lines = measured.output.split(separator: "\n")
+    #expect(lines.filter { $0.hasPrefix("first:") }.count == 1)
+    #expect(lines.filter { $0.hasPrefix("later:") }.count == 1)
+    #expect(lines.filter { $0.hasPrefix("gpu:") }.count == 1)
+    #expect(lines.last == "JSON: \(output.path)")
+    #expect(!measured.output.contains("Running ") && !measured.output.contains("warning:"))
+    #expect(measured.diagnostics.split(separator: "\n") == ["Running first…", "Running later…", "Running gpu…"])
     let document = try BenchmarkDocument.read(from: output)
     #expect(document.benchmarks.count == 3 && document.benchmarks[2].result == nil)
 

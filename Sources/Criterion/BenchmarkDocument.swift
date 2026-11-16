@@ -160,13 +160,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
             }
             if members.contains(where: { records[$0]!.result == nil }) {
                 try requireDocument(comparison.rounds.isEmpty, "unsupported comparison must not claim rounds")
-                estimates += comparison.contenderIDs.map {
-                    .init(
-                        comparisonID: comparison.id,
-                        contenderID: $0,
-                        estimate: .unavailable(reason: "comparison contains unsupported members")
-                    )
-                }
+                estimates += BenchmarkComparisonEstimate.analyze(comparison, records: records)
                 continue
             }
 
@@ -207,32 +201,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
                 }
                 previous = offsets.last!
             }
-            for contender in comparison.contenderIDs {
-                let other = records[contender]!.result!
-                let ratios = zip(base.samples, other.samples).map { $0.nanosecondsPerOperation / $1.nanosecondsPerOperation }
-                let estimate: BenchmarkComparisonEstimate.Estimate
-                if ratios.contains(where: { !$0.isFinite || $0 <= 0 }) {
-                    estimate = .unavailable(reason: "zero elapsed batch in matched rounds")
-                } else {
-                    let config = base.configuration.statistics
-                    var random = BenchmarkRandom(seed: config.seed)
-                    var bootstrap: [Double] = []
-                    bootstrap.reserveCapacity(config.resamples)
-                    for _ in 0 ..< config.resamples {
-                        let draw = ratios.indices.map { _ in ratios[random.index(upperBound: ratios.count)] }.sorted()
-                        bootstrap.append(BenchmarkStatistics.percentile(draw, 0.5))
-                    }
-                    bootstrap.sort()
-                    estimate = .available(
-                        median: BenchmarkStatistics.percentile(ratios.sorted(), 0.5),
-                        lower: BenchmarkStatistics.percentile(bootstrap, 0.025),
-                        upper: BenchmarkStatistics.percentile(bootstrap, 0.975),
-                        rounds: ratios.count,
-                        resamples: config.resamples
-                    )
-                }
-                estimates.append(.init(comparisonID: comparison.id, contenderID: contender, estimate: estimate))
-            }
+            estimates += BenchmarkComparisonEstimate.analyze(comparison, records: records)
         }
 
         return estimates

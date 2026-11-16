@@ -106,8 +106,27 @@ do {
 }
 ```
 
-`main` reads argv and prints the summary to stdout before publication. If the
-requested write fails, it saves complete JSON to a uniquely named file in the
+`main` reads argv, writes “Running …” status to stderr, and streams each completed
+benchmark's result to stdout once. A comparison delivers its member timings and
+ratios together after the whole group finishes teardown. These rows use the same
+format as the complete report returned by `run`; `main` does not repeat that report
+at the end. Writes are immediate, including when stdout is redirected. If a later
+benchmark fails, earlier rows remain visible, but there is no complete result
+document. Optional JSON publication starts only after the whole run succeeds.
+
+`run` is silent by default. Supply its `output` callback for completed result blocks
+and `errorOutput` for status and warnings. Its returned `text` still contains the
+complete report. Criterion's suite runners also accept a `progress` callback for
+custom displays, delivered on caller isolation outside timed batches. Callbacks
+can still affect the environment of later measurements; comparison callbacks occur
+only at group boundaries.
+
+Before timing or smoke execution, `main` warns if Criterion was compiled with the
+`DEBUG` conditional enabled. This describes Criterion's build, not the optimization
+settings of every consumer module, and does not replace caller-stamped build
+metadata. Help and listing do not warn.
+
+If the requested write fails, it saves complete JSON to a uniquely named file in the
 system temporary directory and prints its path to stderr. Move or copy that file
 before the system cleans temporary storage. If recovery also fails, it prints
 the complete JSON between BEGIN/END markers on stderr so it can be copied to a

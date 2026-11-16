@@ -264,3 +264,50 @@ extension BenchmarkComparisonEstimate {
         }
     }
 }
+
+extension BenchmarkComparisonEstimate {
+    /// Members and rounds must already satisfy the collection/document invariants.
+    static func analyze(_ comparison: BenchmarkComparisonRecord, records: [UUID: BenchmarkRecord]) -> [Self] {
+        let members = [comparison.baselineID] + comparison.contenderIDs
+        if members.contains(where: { records[$0]!.result == nil }) {
+            return comparison.contenderIDs.map {
+                .init(
+                    comparisonID: comparison.id,
+                    contenderID: $0,
+                    estimate: .unavailable(reason: "comparison contains unsupported members")
+                )
+            }
+        }
+
+        let base = records[comparison.baselineID]!.result!
+        return comparison.contenderIDs.map { contender in
+            let other = records[contender]!.result!
+            let ratios = zip(base.samples, other.samples).map {
+                $0.nanosecondsPerOperation / $1.nanosecondsPerOperation
+            }
+            let estimate: BenchmarkComparisonEstimate.Estimate
+            if ratios.contains(where: { !$0.isFinite || $0 <= 0 }) {
+                estimate = .unavailable(reason: "zero elapsed batch in matched rounds")
+            } else {
+                let config = base.configuration.statistics
+                var random = BenchmarkRandom(seed: config.seed)
+                var bootstrap: [Double] = []
+                bootstrap.reserveCapacity(config.resamples)
+                for _ in 0 ..< config.resamples {
+                    let draw = ratios.indices.map { _ in ratios[random.index(upperBound: ratios.count)] }.sorted()
+                    bootstrap.append(BenchmarkStatistics.percentile(draw, 0.5))
+                }
+                bootstrap.sort()
+                estimate = .available(
+                    median: BenchmarkStatistics.percentile(ratios.sorted(), 0.5),
+                    lower: BenchmarkStatistics.percentile(bootstrap, 0.025),
+                    upper: BenchmarkStatistics.percentile(bootstrap, 0.975),
+                    rounds: ratios.count,
+                    resamples: config.resamples
+                )
+            }
+
+            return .init(comparisonID: comparison.id, contenderID: contender, estimate: estimate)
+        }
+    }
+}

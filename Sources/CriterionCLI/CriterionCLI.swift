@@ -105,12 +105,18 @@ public enum BenchmarkCommand {
     /// it, or retain its document if publication fails. --smoke performs
     /// fixed-count execution, skips unsupported cases, and forbids output/budget
     /// options. Empty selections, invalid options and execution failures throw.
+    /// Optional output receives completed result blocks; errorOutput receives
+    /// running status and a warning when Criterion was compiled with DEBUG.
+    /// Both callbacks inherit caller isolation and run outside timing. Omit them
+    /// for silent execution. The returned text always contains the full report.
     /// Runs inherit caller isolation; no task or blocking bridge is introduced.
     public static func run(
         _ suite: BenchmarkSuite,
         arguments: [String],
         executableName: String = "benchmarks",
         metadata: BenchmarkCommandMetadata = .init(),
+        output: ((String) -> Void)? = nil,
+        errorOutput: ((String) -> Void)? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> BenchmarkCommandResult {
         let options = try BenchmarkArguments(arguments)
@@ -131,6 +137,9 @@ public enum BenchmarkCommand {
             }.joined(separator: "\n"), document: nil)
         }
         if options.action == .smoke {
+            if let warning = debugWarning(isDebugBuild: BenchmarkRunner.isDebugBuild) {
+                errorOutput?(warning)
+            }
             try await BenchmarkRunner.smokeAsync(suite, iterations: options.smokeIterations, isolation: isolation, matching: options.matches)
             let supported = selected.filter { $0.unsupportedReason == nil }.count
             return .init(text: "Smoke passed: \(supported) cases, \(selected.count - supported) unsupported; \(options.smokeIterations) operations per case.", document: nil)
@@ -139,18 +148,43 @@ public enum BenchmarkCommand {
         if let outputURL {
             try BenchmarkDocument.preflightWrite(to: outputURL)
         }
+        if let warning = debugWarning(isDebugBuild: BenchmarkRunner.isDebugBuild) {
+            errorOutput?(warning)
+        }
+        let names = selected.map(\.name)
+        var completed = 0
         let result = try await BenchmarkRunner.runAsync(
             suite,
             configuration: options.configuration,
             comparisonSeed: options.comparisonSeed,
             isolation: isolation,
+            progress: { event in
+                switch event {
+                case let .started(name):
+                    errorOutput?("Running \(name)…")
+                case let .completed(benchmarks, comparison, estimates):
+                    if let output {
+                        let labels = Dictionary(uniqueKeysWithValues: benchmarks.enumerated().map {
+                            ($1.id, label($1.name, at: completed + $0, names: names))
+                        })
+                        let text = render(
+                            benchmarks: benchmarks,
+                            comparisons: comparison.map { [$0] } ?? [],
+                            estimates: estimates, label: { labels[$0]! }
+                        )
+                        output(text)
+                    }
+                    completed += benchmarks.count
+                }
+            },
             matching: options.matches
         )
         let document = try result.document(provenance: metadata.provenance(result.identity, commandLine: [executableName] + arguments))
         return .init(text: render(document), document: document, outputURL: outputURL)
     }
 
-    /// Thin executable entry point. Reads argv, writes stdout/stderr, and exits
+    /// Thin executable entry point. Streams completed result blocks once to stdout
+    /// and running status/warnings to stderr. Reads argv and exits
     /// nonzero on any argument, execution or publication failure. Library/test
     /// callers that need error handling should use `run`, then publish separately.
     /// Publication failure saves complete JSON in the system temporary directory,
@@ -166,10 +200,14 @@ public enum BenchmarkCommand {
                 arguments: Array(CommandLine.arguments.dropFirst()),
                 executableName: CommandLine.arguments[0],
                 metadata: metadata,
+                output: writeOutput,
+                errorOutput: writeError,
                 isolation: isolation
             )
-            print(result.text)
-            if !publish(result, output: { print($0) }, errorOutput: writeError) {
+            if result.document == nil {
+                writeOutput(result.text)
+            }
+            if !publish(result, output: writeOutput, errorOutput: writeError) {
                 exit(1)
             }
         } catch {
@@ -184,6 +222,8 @@ public enum BenchmarkCommand {
         arguments: [String],
         executableName: String = "benchmarks",
         metadata: BenchmarkCommandMetadata = .init(),
+        output: ((String) -> Void)? = nil,
+        errorOutput: ((String) -> Void)? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> BenchmarkCommandResult {
         try await run(
@@ -191,6 +231,8 @@ public enum BenchmarkCommand {
             arguments: arguments,
             executableName: executableName,
             metadata: metadata,
+            output: output,
+            errorOutput: errorOutput,
             isolation: isolation
         )
     }
@@ -206,6 +248,15 @@ public enum BenchmarkCommand {
             FileHandle.standardError.write(Data("error: \(error)\n".utf8))
             exit(1)
         }
+    }
+
+    static func debugWarning(isDebugBuild: Bool) -> String? {
+        isDebugBuild ? "warning: Criterion was compiled with DEBUG enabled; benchmark timings may be affected." : nil
+    }
+
+    static func writeOutput(_ text: String) {
+        // Write immediately even when stdout is redirected to a file or pipe.
+        FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 
     public static let usage = """
@@ -229,6 +280,9 @@ public enum BenchmarkCommand {
 
     Calibration can overshoot the threshold or stop below it at a configured limit.
     Sample durations and total run time are not bounded by --target-ms.
+
+    Completed results stream once to stdout; running status and DEBUG warnings use stderr.
+    Comparison results arrive together after the group completes.
 
     Publication failure exits nonzero. Complete JSON is saved to a recovery file
     in the system temporary directory, or printed to stderr if recovery fails.

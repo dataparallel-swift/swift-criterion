@@ -16,16 +16,21 @@ public extension BenchmarkRunner {
     /// Caller-isolated suite execution. Sync members retain synchronous timed
     /// loops; mixed sync/async comparisons are permitted. Caller owns their meaning.
     /// Every prepared occurrence is torn down, including after throws/cancellation.
+    /// Progress is synchronous on caller isolation, outside timing, at unit
+    /// boundaries only. Completion follows successful teardown; failure aborts
+    /// without completing that unit. See BenchmarkProgressEvent for payloads.
     static func runAsync(
         _ suite: BenchmarkSuite,
         configuration: BenchmarkConfiguration = .standard,
         comparisonSeed: UInt64? = nil,
         isolation: isolated (any Actor)? = #isolation,
+        progress: ((BenchmarkProgressEvent) -> Void)? = nil,
         matching: (String) -> Bool = { _ in true }
     ) async throws -> BenchmarkSuiteResult {
         let selection = try suite.selection(matching: matching)
         var evidence = SuiteEvidence()
         for unit in selection.units {
+            progress?(.started(name: unit.name))
             switch unit {
             case let .individual(entry):
                 try await collectIndividualAsync(
@@ -45,7 +50,12 @@ public extension BenchmarkRunner {
                             isolation: isolation
                         )
                     }
-                    evidence.comparisons.append(comparisonRecord(plan, entries: entries, rounds: [], seed: comparisonSeed))
+                    evidence.comparisons.append(
+                        comparisonRecord(plan, entries: entries, rounds: [], seed: comparisonSeed)
+                    )
+                    if let progress {
+                        progress(evidence.completion(unit))
+                    }
                     continue
                 }
                 var prepared = PreparedFixtures<PreparedSuiteBenchmark>()
@@ -92,6 +102,9 @@ public extension BenchmarkRunner {
                     }
                 }
                 try cleanup.resolve(outcome, completionName: plan.name)
+            }
+            if let progress {
+                progress(evidence.completion(unit))
             }
         }
 

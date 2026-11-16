@@ -19,16 +19,21 @@ public extension BenchmarkRunner {
     /// shuffled rounds; partial selections run independently. Names may repeat.
     /// Selected async operations are rejected before any setup. Unsupported members
     /// are reported; a comparison containing one has no paired estimate/rounds.
+    /// Progress is synchronous on caller isolation, outside timing, at unit
+    /// boundaries only. Completion follows successful teardown; failure aborts
+    /// without completing that unit. See BenchmarkProgressEvent for payloads.
     static func run(
         _ suite: BenchmarkSuite,
         configuration: BenchmarkConfiguration = .standard,
         comparisonSeed: UInt64? = nil,
+        progress: ((BenchmarkProgressEvent) -> Void)? = nil,
         matching: (String) -> Bool = { _ in true }
     ) throws -> BenchmarkSuiteResult {
         let selection = try suite.selection(matching: matching)
         try validateSynchronous(selection)
         var evidence = SuiteEvidence()
         for unit in selection.units {
+            progress?(.started(name: unit.name))
             switch unit {
             case let .individual(entry): try collectIndividual(entry, configuration: configuration, evidence: &evidence)
             case let .comparison(plan, entries):
@@ -36,7 +41,12 @@ public extension BenchmarkRunner {
                     for entry in entries {
                         try collectIndividual(entry, configuration: configuration, evidence: &evidence)
                     }
-                    evidence.comparisons.append(comparisonRecord(plan, entries: entries, rounds: [], seed: comparisonSeed))
+                    evidence.comparisons.append(
+                        comparisonRecord(plan, entries: entries, rounds: [], seed: comparisonSeed)
+                    )
+                    if let progress {
+                        progress(evidence.completion(unit))
+                    }
                     continue
                 }
                 var prepared = PreparedFixtures<PreparedBenchmark>()
@@ -87,6 +97,9 @@ public extension BenchmarkRunner {
                     }
                 }
                 try cleanup.resolve(outcome, completionName: plan.name)
+            }
+            if let progress {
+                progress(evidence.completion(unit))
             }
         }
 
