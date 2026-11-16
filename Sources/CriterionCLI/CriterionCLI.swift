@@ -16,13 +16,29 @@ import Criterion
 import Foundation
 
 /// Build evidence stamped by the consumer, independent of fixture setup.
+///
 /// Unstamped values remain explicitly unavailable. Environment values are opt-in.
 public struct BenchmarkCommandMetadata: Sendable {
+    /// The compiler identification or an explicit unavailable reason.
     public let toolchain: BenchmarkEvidence
+    /// The build settings or an explicit unavailable reason.
     public let buildConfiguration: BenchmarkEvidence
+    /// Source revisions supplied by the executable.
     public let sources: [BenchmarkSource]
+    /// Environment settings intentionally recorded by the caller.
     public let environment: [String: String]
 
+    /// Creates metadata to stamp into command result documents.
+    ///
+    /// The command records host OS, architecture and processor count separately.
+    /// Unstamped build evidence remains explicitly unavailable. A missing `criterion`
+    /// source entry is added with an unavailable revision.
+    ///
+    /// - Parameters:
+    ///   - toolchain: Compiler identification or an explicit unavailable reason.
+    ///   - buildConfiguration: Build settings or an explicit unavailable reason.
+    ///   - sources: Source revisions to record; identifiers must be unique.
+    ///   - environment: Only settings intentionally recorded by the caller.
     public init(
         toolchain: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
         buildConfiguration: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
@@ -73,7 +89,9 @@ public struct BenchmarkCommandMetadata: Sendable {
 
 /// Completed command output. List/help/smoke commands have no timing document.
 public struct BenchmarkCommandResult: Sendable {
+    /// The complete human-readable output, including all completed timing rows.
     public let text: String
+    /// The timing document, or nil for help, listing and smoke commands.
     public let document: BenchmarkDocument?
     /// Requested destination, preflighted before collection but not yet written.
     public let outputURL: URL?
@@ -85,9 +103,13 @@ public struct BenchmarkCommandResult: Sendable {
     }
 
     /// Publishes a completed timing document at the requested destination.
-    /// Returns nil when no output was requested. Failure leaves this result
-    /// available to the caller for retry or recovery at another path.
-    /// Throws BenchmarkPublicationError; existing destinations are never replaced.
+    ///
+    /// Failure leaves the complete result available for retry or recovery elsewhere.
+    /// Existing destinations are never replaced.
+    ///
+    /// - Returns: The destination URL, or nil if no document output was requested.
+    /// - Throws: A Criterion `BenchmarkPublicationError` retaining the destination
+    ///   and original encoding or filesystem error.
     @discardableResult
     public func publish() throws -> URL? {
         guard let outputURL, let document else { return nil }
@@ -96,20 +118,33 @@ public struct BenchmarkCommandResult: Sendable {
     }
 }
 
-/// Standalone command policy. The core library never reads arguments or exits.
+/// Runs a standalone benchmark command or provides its executable entry point.
+///
+/// Use `run` for explicit arguments and recoverable errors. Use `main` for process
+/// arguments, terminal output, publication recovery and exit status.
 public enum BenchmarkCommand {
-    /// Parses explicit option arguments (excluding argv[0]). Repeated --filter
-    /// values match literal substrings with OR semantics. Listing/filtering does
-    /// not run setup. Full runs return text and a validated document; --output
-    /// is preflighted before setup. Call the returned result's publish() to write
-    /// it, or retain its document if publication fails. --smoke performs
-    /// fixed-count execution, skips unsupported cases, and forbids output/budget
-    /// options. Empty selections, invalid options and execution failures throw.
-    /// Optional output receives completed result blocks; errorOutput receives
-    /// running status and a warning when Criterion was compiled with DEBUG.
-    /// Both callbacks inherit caller isolation and run outside timing. Omit them
-    /// for silent execution. The returned text always contains the full report.
-    /// Runs inherit caller isolation; no task or blocking bridge is introduced.
+    /// Executes a command with explicit arguments and returns its complete output.
+    ///
+    /// Listing and filtering do not run setup. Full timing runs return a validated
+    /// document; `--output` is preflighted before setup but not written. Call the
+    /// returned result's `publish()` separately. See ``usage`` for option semantics.
+    ///
+    /// Execution and callbacks inherit caller isolation. Both callbacks run outside
+    /// timing and may affect later measurements. Omit them for silent execution;
+    /// the returned text always contains the full report.
+    ///
+    /// - Parameters:
+    ///   - suite: Independent benchmarks and explicit comparisons to select from.
+    ///   - arguments: Options excluding the executable name (`argv[0]`).
+    ///   - executableName: The name recorded in command provenance.
+    ///   - metadata: Caller-stamped build, source and selected environment evidence.
+    ///   - output: Optional completed result blocks, delivered outside timing.
+    ///   - errorOutput: Optional running status and DEBUG-build warnings.
+    ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
+    /// - Returns: Complete text and, for timing runs, the document and output URL.
+    /// - Throws: ``BenchmarkCommandError`` for invalid arguments or empty selections,
+    ///   or a Criterion validation, execution, cleanup or publication-preflight error.
+    ///   Execution failure returns no partial command result.
     public static func run(
         _ suite: BenchmarkSuite,
         arguments: [String],
@@ -183,12 +218,17 @@ public enum BenchmarkCommand {
         return .init(text: render(document), document: document, outputURL: outputURL)
     }
 
-    /// Thin executable entry point. Streams completed result blocks once to stdout
-    /// and running status/warnings to stderr. Reads argv and exits
-    /// nonzero on any argument, execution or publication failure. Library/test
-    /// callers that need error handling should use `run`, then publish separately.
-    /// Publication failure saves complete JSON in the system temporary directory,
-    /// or prints it to stderr if recovery fails. Recovery still exits nonzero.
+    /// Runs the executable interface using process arguments and terminal output.
+    ///
+    /// Streams completed results once to stdout and running status/warnings to stderr.
+    /// Argument, execution and publication failures exit nonzero. Publication failure
+    /// attempts complete JSON recovery in temporary storage, then on stderr if needed.
+    /// Use `run` when the caller needs to handle errors. See <doc:UsingCommand>.
+    ///
+    /// - Parameters:
+    ///   - suite: Independent benchmarks and explicit comparisons to select from.
+    ///   - metadata: Caller-stamped build, source and selected environment evidence.
+    ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
     public static func main(
         _ suite: BenchmarkSuite,
         metadata: BenchmarkCommandMetadata = .init(),
@@ -216,7 +256,22 @@ public enum BenchmarkCommand {
         }
     }
 
-    /// Array convenience; suite registration is optional.
+    /// Executes a command using an array of independent benchmark definitions.
+    ///
+    /// Creates a suite and uses the suite overload's selection, output and failure
+    /// contracts. It remains silent unless output callbacks are supplied.
+    ///
+    /// - Parameters:
+    ///   - benchmarks: Independent definitions to select from.
+    ///   - arguments: Options excluding the executable name (`argv[0]`).
+    ///   - executableName: The name recorded in command provenance.
+    ///   - metadata: Caller-stamped build, source and selected environment evidence.
+    ///   - output: Optional completed result blocks, delivered outside timing.
+    ///   - errorOutput: Optional running status and DEBUG-build warnings.
+    ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
+    /// - Returns: Complete text and, for timing runs, the document and output URL.
+    /// - Throws: A command or Criterion error, including invalid suite definitions.
+    ///   See the suite overload for failure categories.
     public static func run(
         _ benchmarks: [Benchmark],
         arguments: [String],
@@ -237,7 +292,14 @@ public enum BenchmarkCommand {
         )
     }
 
-    /// Thin executable convenience for ordinary benchmark arrays.
+    /// Runs the executable interface for independent benchmark definitions.
+    ///
+    /// Uses the suite overload's output, publication recovery and exit-status behavior.
+    ///
+    /// - Parameters:
+    ///   - benchmarks: Independent definitions to select from.
+    ///   - metadata: Caller-stamped build, source and selected environment evidence.
+    ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
     public static func main(
         _ benchmarks: [Benchmark],
         metadata: BenchmarkCommandMetadata = .init(),
@@ -259,6 +321,7 @@ public enum BenchmarkCommand {
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 
+    /// The supported command options and their usage.
     public static let usage = """
     Usage: benchmarks [options]
       --help, -h                Show help

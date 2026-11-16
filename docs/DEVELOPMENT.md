@@ -1,7 +1,7 @@
 # Development and validation
 
-This guide is for contributors building and checking swift-criterion. Swift
-6.3 or newer is required for the package. Release builds and tests on Linux are
+This guide is for contributors building and checking swift-criterion. Swift 6.3
+or newer is required for the package. Release builds and tests on Linux are
 authoritative; native macOS development supports macOS 14 or newer with a
 suitable Swift toolchain. Criterion implements sync/native async measurement,
 matched-round suite collection and standalone command-line execution.
@@ -15,19 +15,20 @@ scripts/test-linux.sh
 
 The package test builds and runs a standalone consumer of both library products
 in release mode, using a temporary independent scratch directory. This verifies
-product resolution, imports, linking, smoke execution and calibrated collection.
-It also exercises mixed async execution, caller isolation with non-Sendable input
-and typed error payloads through the public products, then round-trips a mixed
-result document. Result tests cover provenance/schema validation, altered derived
-values, explicit matched-round eligibility and atomic publication without overwrite.
-See the [result model](RESULTS.md) for the evidence boundary.
-Other release tests check statistical fixtures, deterministic scheduling,
-validation, fixture/output lifetimes and failure/cancellation. They use known
-data and counts instead of speed thresholds. The intermediate comparison example is built independently and its answer tests check sync/async
-reductions against an arithmetic formula. Process tests cover command selection,
-smoke/full execution, JSON publication and nonzero fail-fast exit.
-The consumer tests invoke `swift` on PATH
-and needs a writable system temporary directory.
+product resolution, imports, linking, smoke execution and calibrated
+collection. It also exercises mixed async execution, caller isolation with
+non-Sendable input and typed error payloads through the public products, then
+round-trips a mixed result document. Result tests cover provenance/schema
+validation, altered derived values, explicit matched-round eligibility and
+atomic publication without overwrite. See the [result model](RESULTS.md) for
+the evidence boundary. Other release tests check statistical fixtures,
+deterministic scheduling, validation, fixture/output lifetimes and
+failure/cancellation. They use known data and counts instead of speed
+thresholds. The intermediate comparison example is built independently and its
+answer tests check sync/async reductions against an arithmetic formula. Process
+tests cover command selection, smoke/full execution, JSON publication and
+nonzero fail-fast exit. The consumer tests invoke `swift` on PATH and needs a
+writable system temporary directory.
 
 On Linux these invoke the installed Swift toolchain directly. On macOS they
 require a running Podman machine and use `docker.io/library/swift:6.3.3-noble`.
@@ -85,12 +86,13 @@ checks when changing operation boundaries or toolchains; they are not part of
 the ordinary package test command.
 
 The core check builds the actual package, then compiles a client of the public
-API across that module boundary. It verifies deferred registration, concrete and
-closure paths, throwing work, array/class output ownership, grouped construction
-and clock placement. Artifacts go to `.build/core-codegen/` by default.
-It emits native async client artifacts as well, tracing descriptors/witnesses and
-checking suspension, typed errors, output ownership and absence of harness-created
-tasks. Same-module probes inspect the actual sync/async typed repetition helpers.
+API across that module boundary. It verifies deferred registration, concrete
+and closure paths, throwing work, array/class output ownership, grouped
+construction and clock placement. Artifacts go to `.build/core-codegen/` by
+default. It emits native async client artifacts as well, tracing
+descriptors/witnesses and checking suspension, typed errors, output ownership
+and absence of harness-created tasks. Same-module probes inspect the actual
+sync/async typed repetition helpers.
 
 ## API documentation
 
@@ -99,27 +101,29 @@ scripts/build-docs.sh
 ```
 
 This builds both Criterion and CriterionCLI, extracts public symbol graphs and
-converts their DocC catalogs with warnings treated as errors. Archives include the
-LMDB navigator index used by Xcode as well as static HTML for browser viewing.
-Open a `.doccarchive` in Xcode's documentation viewer, or serve it locally:
+converts their DocC catalogs with warnings treated as errors. Archives include
+the LMDB navigator index used by Xcode as well as static HTML for browser
+viewing. Open a `.doccarchive` in Xcode's documentation viewer, or serve it
+locally:
 
 ```sh
 scripts/build-docs.sh --serve
 scripts/build-docs.sh --serve --module CriterionCLI
 ```
 
-The script prints a localhost URL and runs until Ctrl-C. Python 3 is required for
-serving. `DOCC_PORT=8080 scripts/build-docs.sh --serve` chooses a fixed port;
-by default an available port is selected automatically. This serves the built
-archive, without live rebuilding. Rerun the command after documentation changes.
+The script prints a localhost URL and runs until Ctrl-C. Python 3 is required
+for serving. `DOCC_PORT=8080 scripts/build-docs.sh --serve` chooses a fixed
+port; by default an available port is selected automatically. This serves the
+built archive, without live rebuilding. Rerun the command after documentation
+changes.
 
 On macOS, builds use Linux by default and the preview server runs on the host,
 without container port forwarding. `scripts/build-docs.sh --native` selects the
-host toolchain instead, which must satisfy the package's Swift 6.3 floor. Default
-artifacts are separate per build OS under `.build/docs/`, and an optional path
-selects another directory. Container builds require that directory to be within
-the repository. A suitable toolchain must include `docc` and
-`swift symbolgraph-extract`.
+host toolchain instead, which must satisfy the package's Swift 6.3 floor.
+Default artifacts are separate per build OS under `.build/docs/`, and an
+optional path selects another directory. Container builds require that
+directory to be within the repository. A suitable toolchain must include `docc`
+and `swift symbolgraph-extract`.
 
 ## Formatting and preflight
 
@@ -156,9 +160,10 @@ scripts/test-tooling.sh
 ```
 
 This checks argument errors, configuration forwarding, logging and failure exit
-status, then builds and tests an isolated Swift package on Linux in release mode.
-The fixture is created below `.build/` and removed on exit. Run this on the host;
-on macOS it exercises the Podman path, while on Linux it runs directly.
+status, then builds and tests an isolated Swift package on Linux in release
+mode. The fixture is created below `.build/` and removed on exit. Run this on
+the host; on macOS it exercises the Podman path, while on Linux it runs
+directly.
 
 ## Run the standalone example
 
@@ -170,15 +175,16 @@ scripts/run-example.sh --samples 10 --target-ms 10 --resamples 200 --output .bui
 
 The script builds release code in the authoritative Linux environment. Run the
 built binary directly on your benchmark machine for curated measurements; the
-container wrapper is development tooling. The introductory Standalone example is a single closure-based executable.
-`--advanced` selects the Comparisons package, sharing a definition module between
-a thin main and correctness tests.
-SwiftFormat and SwiftLint include `Examples/`. `scripts/build-docs.sh` validates
-both Criterion and CriterionCLI catalogs with warnings as errors.
+container wrapper is development tooling. The introductory Standalone example
+is a single closure-based executable. `--advanced` selects the Comparisons
+package, sharing a definition module between a thin main and correctness tests.
+SwiftFormat and SwiftLint include `Examples/`. `scripts/build-docs.sh`
+validates both Criterion and CriterionCLI catalogs with warnings as errors.
 
 ## Result format fixtures
 
 After an intentional result-schema change, run
 `scripts/regenerate-result-fixtures.sh`, review the JSON diff, then run
-`scripts/test-linux.sh`. See [Result documents](RESULTS.md#maintaining-the-format)
-for the fixture coverage and encoding conventions.
+`scripts/test-linux.sh`. See [Result
+documents](RESULTS.md#maintaining-the-format) for the fixture coverage and
+encoding conventions.

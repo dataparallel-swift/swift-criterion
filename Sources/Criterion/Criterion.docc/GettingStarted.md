@@ -42,6 +42,21 @@ bootstrap interval with explicit unavailable reasons. An unavailable interval
 does not discard an available point estimate. Use ``BenchmarkResult/statistics``
 for detailed regression and bootstrap diagnostics.
 
+## Reuse the definitions
+
+When moving definitions into a library target shared with tests, expose a
+factory instead of a global stored array:
+
+```swift
+public func makeBenchmarks() -> [Benchmark] {
+    [Benchmark("sum", setup: { Array(0..<1024) }) { $0.reduce(0, +) }]
+}
+```
+
+`Benchmark` can capture state that is not `Sendable`. A factory lets the caller
+create definitions in the context that will run them. Continue with
+<doc:SharingDefinitions> for library-target setup and actor-isolated definitions.
+
 ## Measure a small concrete operation
 
 A stored operation closure can add dispatch cost to each repetition. For a

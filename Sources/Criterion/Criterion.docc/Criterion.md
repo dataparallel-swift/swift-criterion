@@ -14,9 +14,14 @@ CriterionCLI supplies the standalone executable interface.
 
 ## Topics
 
-### Define and run work
+### Learn the basics
 
 - <doc:GettingStarted>
+
+### Define and run work
+
+- <doc:SharingDefinitions>
+- <doc:ComparingBenchmarks>
 - <doc:AsyncBenchmarks>
 - ``Benchmark``
 - ``BenchmarkOperation``
@@ -62,18 +67,18 @@ CriterionCLI supplies the standalone executable interface.
 - ``BenchmarkProvenance``
 - ``BenchmarkEvidence``
 - ``BenchmarkSource``
+- ``BenchmarkSuiteResult``
 - ``BenchmarkRecord``
 - ``BenchmarkExecutionReference``
-- ``BenchmarkComparison``
+- ``BenchmarkComparisonRecord``
+- ``BenchmarkComparisonOrdering``
 - ``BenchmarkComparisonRound``
 - ``BenchmarkComparisonEstimate``
 
 ### Register suites and comparisons
 
 - ``BenchmarkSuite``
-- ``BenchmarkSuiteResult``
-- ``BenchmarkComparisonRecord``
-- ``BenchmarkComparisonOrdering``
+- ``BenchmarkComparison``
 
 ### Fixture lifecycle
 

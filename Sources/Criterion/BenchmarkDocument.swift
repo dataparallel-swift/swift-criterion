@@ -19,17 +19,32 @@ import Foundation
 /// Schema 3 uses named enum tags and decimal strings for UInt64 evidence; older
 /// schemas are rejected without migration. See <doc:PersistingResults>.
 public struct BenchmarkDocument: Codable, Sendable, Equatable {
+    /// The only schema version accepted by this reader.
     public static let currentSchemaVersion = 3
+    /// The version of the persisted document format.
     public let schemaVersion: Int
+    /// The identifiers specifying how evidence was collected and analyzed.
     public let method: BenchmarkMethod
+    /// The run identity and caller-supplied build and environment evidence.
     public let provenance: BenchmarkProvenance
+    /// Measured and unsupported records in declaration order.
     public let benchmarks: [BenchmarkRecord]
+    /// The actual sequence of measured batch references.
     public let executionOrder: [BenchmarkExecutionReference]
+    /// The comparison membership and recorded matched rounds.
     public let comparisons: [BenchmarkComparisonRecord]
+    /// The validated ratios derived from recorded comparison rounds.
     public let comparisonEstimates: [BenchmarkComparisonEstimate]
 
-    /// Supply the actual measurement timeline. Comparisons require explicit,
-    /// contiguous rounds within that timeline and consistent occurrence/configuration evidence.
+    /// Validates complete run evidence and derives comparison estimates.
+    ///
+    /// - Parameters:
+    ///   - provenance: Source, build and environment evidence for this run.
+    ///   - benchmarks: Nonempty measured and unsupported records with unique IDs.
+    ///   - executionOrder: Every measured batch exactly once, in actual execution order.
+    ///   - comparisons: Explicit member IDs and complete contiguous matched rounds.
+    /// - Throws: ``BenchmarkDocumentError`` if evidence or provenance is inconsistent.
+    ///   Validation recomputes statistical analysis, including bootstrap resampling.
     public init(
         provenance: BenchmarkProvenance,
         benchmarks: [BenchmarkRecord],
@@ -50,8 +65,15 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         )
     }
 
-    /// Convenience for the sequential suite runner. This records sequential
-    /// batches only; it never infers comparison rounds from matching indices.
+    /// Builds a document for independently collected sequential benchmarks.
+    ///
+    /// No comparison rounds are inferred from equal sample indices.
+    ///
+    /// - Parameters:
+    ///   - provenance: Source, build and environment evidence for this run.
+    ///   - benchmarks: Records in collection order, each with sequential samples.
+    /// - Returns: A validated document with a sequential measurement timeline.
+    /// - Throws: ``BenchmarkDocumentError`` for inconsistent evidence.
     public static func sequential(
         provenance: BenchmarkProvenance,
         benchmarks: [BenchmarkRecord]
@@ -65,6 +87,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         case schemaVersion, method, provenance, benchmarks, executionOrder, comparisons, comparisonEstimates
     }
 
+    /// Decodes the stored representation and checks its required fields.
     public init(from decoder: any Decoder) throws {
         let p = try decoder.container(keyedBy: CodingKeys.self)
         let version = try p.decode(Int.self, forKey: .schemaVersion)
@@ -84,23 +107,35 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         )
     }
 
-    /// Encodes validated evidence using sorted, readable JSON keys.
+    /// Encodes the document as readable JSON with sorted keys.
+    ///
+    /// - Returns: UTF-8 JSON data in the current schema.
+    /// - Throws: An encoding error if the document cannot be represented as JSON.
     public func json() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(self)
     }
 
-    /// Reads current-version JSON. Unknown versions and incompatible evidence
-    /// throw; no migration or independent-run pairing is performed.
+    /// Reads and validates a current-version JSON document.
+    ///
+    /// - Parameter url: The file to read.
+    /// - Returns: The validated document with analysis recomputed from raw evidence.
+    /// - Throws: A file-reading error, `DecodingError` for malformed JSON or fields,
+    ///   or ``BenchmarkDocumentError`` for unsupported or inconsistent evidence.
+    ///   Older schemas are rejected without migration.
     public static func read(from url: URL) throws -> Self {
         try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
     }
 
-    /// Publishes a complete file without replacing an existing destination.
-    /// A temporary sibling and atomic hard-link creation prevent partial output
-    /// and the check-then-write race. The destination must support hard links.
-    /// Throws BenchmarkPublicationError identifying the requested destination.
+    /// Publishes the document without replacing an existing destination.
+    ///
+    /// The final file becomes visible atomically. The parent directory must exist
+    /// and the filesystem must support hard links. See <doc:PersistingResults>.
+    ///
+    /// - Parameter url: A new destination file.
+    /// - Throws: ``BenchmarkPublicationError`` with the destination and original error.
+    ///   Failure leaves an existing destination intact.
     public func write(to url: URL) throws {
         do {
             try Self.publish(json(), to: url)

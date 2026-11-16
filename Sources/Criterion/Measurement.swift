@@ -18,27 +18,45 @@ import Foundation
 
 /// The stage in which execution failed. Setup and analysis are outside timing.
 public enum BenchmarkPhase: String, Sendable {
+    /// Preparing the input, outside timing.
     case setup
+    /// Untimed repetitions before calibration.
     case warmup
+    /// Timed batches used to choose a base operation count.
     case calibration
+    /// Timed batches used for statistical analysis.
     case measurement
+    /// Statistical analysis, outside timing.
     case analysis
+    /// Fixed-count execution without timing.
     case smoke
+    /// Releasing prepared resources, outside timing.
     case teardown
 }
 
-/// Aborts execution of the case and suite. The original error, including a
-/// cooperative cancellation error, is available without string conversion.
-/// Operation errors are erased only after leaving the typed repetition loop.
+/// An execution failure with its benchmark name, stage and original error.
+///
+/// The original error, including cooperative cancellation, remains available through
+/// ``underlying``. The runner adds this context after leaving the operation loop.
 public struct BenchmarkExecutionError: Error, CustomStringConvertible {
+    /// The display name of the benchmark that failed.
     public let benchmark: String
+    /// The execution stage that failed.
     public let phase: BenchmarkPhase
+    /// The original error, including cooperative cancellation errors.
     public let underlying: any Error
 
+    /// A readable description of the benchmark, phase and original error.
     public var description: String {
         "\(benchmark) failed during \(phase.rawValue): \(underlying)"
     }
 
+    /// Adds benchmark and stage context to an execution error.
+    ///
+    /// - Parameters:
+    ///   - benchmark: The display name associated with the failed operation.
+    ///   - phase: The stage in which execution failed.
+    ///   - underlying: The original error, retained without string conversion.
     public init(benchmark: String, phase: BenchmarkPhase, underlying: any Error) {
         self.benchmark = benchmark
         self.phase = phase
@@ -46,42 +64,64 @@ public struct BenchmarkExecutionError: Error, CustomStringConvertible {
     }
 }
 
+/// The condition that stopped calibration.
 public enum CalibrationTermination: String, Sendable, Equatable, Codable {
+    /// The measured base batch reached or exceeded the calibration threshold.
     case targetReached
+    /// The base count reached the configured iteration limit.
     case iterationLimit
+    /// The configured calibration batch budget was exhausted.
     case batchLimit
 }
 
-/// Synchronous elapsed work, or completion of a native async operation including
-/// its suspension/resumption costs. Neither mode implies a particular executor.
+/// Whether timing covers synchronous work or awaited asynchronous completion.
+///
+/// Async elapsed time includes suspension and resumption. Neither mode implies
+/// a particular executor.
 public enum BenchmarkExecution: String, Sendable, Codable, Equatable {
+    /// Elapsed time for complete synchronous operations.
     case synchronous
+    /// Elapsed time through each awaited operation's return, including suspension.
     case asynchronous
 }
 
 /// Ordered calibration evidence, excluded from the statistical sample set.
 public struct CalibrationRecord: Sendable, Equatable, Codable {
+    /// The stopping threshold for a base calibration batch.
     public let targetNanoseconds: UInt64
+    /// Timed calibration batches in execution order.
     public let observations: [BatchObservation]
     /// The last measured count; no unmeasured extrapolation becomes the base.
     public let baseIterations: Int
+    /// The reason calibration stopped.
     public let termination: CalibrationTermination
 }
 
-/// A completed calibrated run. Configuration includes warmup counts and seeds;
+/// A completed calibrated benchmark run.
+///
+/// Configuration includes warmup counts and seeds;
 /// multipliers and samples are in actual execution order. Persistence and
 /// comparison provenance are supplied by the result-document layer.
 public struct BenchmarkResult: Sendable, Equatable, Codable {
     /// Unique execution occurrence, independent of display name or definition reuse.
     public let id: UUID
+    /// The display name of the measured benchmark.
     public let name: String
+    /// An optional description of one complete operation.
     public let description: String?
+    /// The run and process identity shared with the containing suite.
     public let identity: BenchmarkRunIdentity
+    /// Whether the measured operation was synchronous or asynchronous.
     public let execution: BenchmarkExecution
+    /// The effective collection and analysis settings.
     public let configuration: BenchmarkConfiguration
+    /// The observations and base count chosen during calibration.
     public let calibration: CalibrationRecord
+    /// The count multiplier for each sample, in execution order.
     public let batchMultipliers: [Int]
+    /// The measured batches in execution order.
     public let samples: [BatchObservation]
+    /// The analysis derived from the raw measured batches.
     public let statistics: TimingStatistics
 
     /// The regression timing estimate and its bootstrap interval, including

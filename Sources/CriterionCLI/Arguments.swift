@@ -18,8 +18,12 @@ import Foundation
 /// Command-line syntax, selection or configuration errors. Measurement failures
 /// retain the library's benchmark/phase context instead.
 public struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
+    /// A readable diagnostic describing the argument error.
     public let description: String
 
+    /// Creates an argument error from a readable diagnostic.
+    ///
+    /// - Parameter description: The problem to report to the command user.
     public init(_ description: String) {
         self.description = description
     }

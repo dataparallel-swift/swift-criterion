@@ -17,7 +17,9 @@ import Foundation
 /// Identity for one collection invocation in a logical process instance. Every
 /// result from a suite shares this value; independent direct calls get new runs.
 public struct BenchmarkRunIdentity: Sendable, Codable, Hashable {
+    /// A unique identifier for this collection invocation.
     public let runID: UUID
+    /// A token for this loaded library instance, shared across its runs.
     public let processID: UUID
     /// Wall-clock provenance in Unix seconds, independent of monotonic timing.
     public let startedAtUnixSeconds: Double
@@ -28,12 +30,14 @@ public struct BenchmarkRunIdentity: Sendable, Codable, Hashable {
         case startedAtUnixSeconds
     }
 
+    /// Creates a fresh run ID and timestamp using this library instance's process token.
     public init() {
         self.runID = UUID()
         self.processID = processToken
         self.startedAtUnixSeconds = Date().timeIntervalSince1970
     }
 
+    /// Decodes the stored representation and checks its required fields.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         runID = try values.decode(UUID.self, forKey: .runID)
@@ -49,9 +53,12 @@ private let processToken = UUID()
 
 /// Invalid, incompatible or unsupported persisted evidence.
 public enum BenchmarkDocumentError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// The document uses a schema version this reader does not support.
     case unsupportedVersion(Int)
+    /// Persisted evidence is invalid, inconsistent or uses an unsupported method.
     case invalid(String)
 
+    /// A readable description of the evidence validation failure.
     public var description: String {
         switch self {
         case let .unsupportedVersion(version): "unsupported benchmark document schema version: \(version)"

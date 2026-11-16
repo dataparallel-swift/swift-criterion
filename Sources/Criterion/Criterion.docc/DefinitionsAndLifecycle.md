@@ -2,6 +2,8 @@
 
 Understand which parts of the definition API are optional and what is executed.
 
+## Definitions describe work
+
 A ``Benchmark`` pairs an optional deferred setup with a sync or async operation.
 Closures are the starting point. ``BenchmarkOperation`` and ``AsyncBenchmarkOperation``
 are optional concrete alternatives for reusable implementations and compiler-dependent
@@ -14,12 +16,23 @@ benchmarks, groups and comparisons. A ``BenchmarkComparison`` contains its basel
 and contenders directly; its description is optional. No workload-equivalence
 contract or shared ID is required. The caller asserts comparison meaning.
 
-Every placement requests an independent execution occurrence. Reusing a definition
-independently, in several comparisons or as both baseline and contender is allowed.
-Setup runs anew for every selected occurrence; execution IDs and recorded rounds
-are separate. Closures' captured reference state is not cloned. Names are labels,
-so filtering matches every occurrence with that label. Partially selected comparisons
-run independently. There is no source-location-based identity or duplicate warning.
+## A definition can produce several results
+
+A definition describes work; an **occurrence** is one inclusion of that definition
+in a run. For example, using the same definition independently and as a comparison
+baseline requests two occurrences. Each receives its own result ID, setup and
+cleanup. This lets comparisons retain their own samples without silently sharing
+measurements with an independent run.
+
+Names are display labels, so two occurrences can have the same name while their
+IDs distinguish their results. Filtering selects every occurrence with a matching
+name. Captured reference state is not cloned when a definition is reused; the
+caller still owns that state's sharing and mutation.
+
+See <doc:SharingDefinitions> for sharing definitions between targets, and
+<doc:ComparingBenchmarks> for declaring comparisons.
+
+## Input lifetime spans the run
 
 After setup, the input is reused through unmeasured warmup, calibration and samples.
 An optional teardown closes the resource once, outside timing. For example:
@@ -31,36 +44,31 @@ let benchmark = Benchmark("resource", setup: { try openResource() },
 }
 ```
 
-Teardown also runs after operation failure or cooperative cancellation, and receives
-the input even if setup itself requested cancellation before returning successfully.
-A throwing setup is responsible for its own partial resources. Async setup/operations/
-teardown inherit caller isolation; they need not be Sendable. Teardown is attempted
-on the cancelled task, so an awaited cleanup API may itself report cancellation.
-There is no cancellation-shield task or blocking bridge.
+Keeping input alive across samples avoids introducing fixture generation into
+the timing boundary. It also means that teardown closes the run's resources;
+it does not reset mutable state between operations. For comparisons, all members'
+inputs coexist so every round can use the same prepared state. This lifetime can
+matter for memory pressure and shared resources when choosing a comparison.
 
-Comparison fixtures coexist through their rounds and are torn down in reverse
-preparation order. Cleanup attempts continue even if one teardown throws.
-``BenchmarkExecutionError`` records an isolated teardown failure; ``BenchmarkCleanupError``
-retains execution and cleanup failures together, or multiple cleanup failures.
-Failure aborts the whole suite, including remaining independent declarations, and
-no successful document is published. See ``Benchmark`` for the exact lifecycle contract.
-This teardown is once per occurrence, not a mutable-input reset between operations.
+Failure still requires cleanup. The runner attempts all prepared teardowns before
+reporting failure, and retains cleanup errors alongside the original execution
+error. This prevents a cleanup failure from hiding the reason the run stopped.
+See ``Benchmark`` for the exact lifecycle contract and ``BenchmarkCleanupError``
+for combined failures. See <doc:AsyncBenchmarks> for isolation and cancellation.
 
-Configuration and definition failures throw ``BenchmarkError`` before setup.
-Benchmark, group and comparison names must contain non-whitespace text; accepted
-labels retain their original spelling. Unsupported reasons must also be nonblank.
-Repeated names remain allowed. An empty array selection returns no results;
-selecting nothing from a suite throws ``BenchmarkError/noBenchmarksSelected``.
+## Errors distinguish execution from evidence
 
-``BenchmarkError/invalidConfiguration(field:value:requirement:)`` identifies the
-field, supplied value and requirement. Error descriptions are readable diagnostics;
-use the error cases and fields for programmatic handling rather than parsing text.
-The CLI translates configuration fields into flag names without repeating the
-library's validation rules.
+The error categories reflect which part of the run needs attention.
+``BenchmarkError`` describes invalid definitions, selection or runtime settings;
+``BenchmarkExecutionError`` adds benchmark and phase context to a failure during
+execution. Their structured fields let a caller decide what to do without parsing
+a diagnostic string. The CLI can translate configuration field names into flags
+while the library retains the validation rules.
 
-Evidence validation and semantic decoding failures use ``BenchmarkDocumentError``.
-Malformed JSON, missing keys and type mismatches retain Swift's `DecodingError`
-and its coding path. Publication failures use ``BenchmarkPublicationError`` and
-retain the destination and underlying error. All public Criterion error types
-provide readable `CustomStringConvertible` descriptions; Foundation's
-`LocalizedError` presentation is not currently provided.
+Saved evidence introduces a different boundary: it can be syntactically valid
+JSON yet describe inconsistent measurements. ``BenchmarkDocumentError`` reports
+unsupported or inconsistent evidence; malformed JSON and field types retain
+Swift's `DecodingError` and coding path. ``BenchmarkPublicationError`` describes
+a failure to save a completed document, retaining both the destination and the
+original error. Separating publication from execution lets the caller recover
+measurements without treating a failed write as a failed benchmark.

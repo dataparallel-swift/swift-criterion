@@ -14,24 +14,41 @@
 
 import Foundation
 
-/// The only evidence protocol accepted by schema version 3.
-/// Identifiers are persisted rather than inferred from field names.
+/// The collection, analysis and encoding methods used by a result document.
+///
+/// Readers require these identifiers to match the supported schema-3 methods.
 public struct BenchmarkMethod: Codable, Sendable, Equatable {
+    /// The encoding convention for integer evidence.
     public let integerEncoding = "decimalUInt64Strings-safeIntegerCounts-v1"
+    /// The encoding convention for tagged outcomes and analysis.
     public let enumEncoding = "namedTaggedObjects-v1"
+    /// The measurement collection model.
     public let collection = "calibratedBatch"
+    /// The unit of recorded elapsed time.
     public let timeUnit = "nanoseconds"
+    /// The unit counted by each observation.
     public let operationUnit = "declaredOperation"
+    /// The estimator for absolute operation cost.
     public let absoluteEstimator = "olsSlopeWithIntercept-v1"
+    /// The confidence-interval method for absolute operation cost.
     public let slopeInterval = "percentilePairsBootstrap95-v1"
+    /// The estimator for matched comparison ratios.
     public let comparisonEstimator = "medianWithinRoundBaselineOverContender-v1"
+    /// The confidence-interval method for matched ratios.
     public let comparisonInterval = "percentileMedianBootstrap95-v1"
+    /// The random generator and bounded-draw algorithm.
     public let randomGenerator = "splitMix64-rejection-v1"
+    /// The operation-count scheduling algorithm.
     public let schedule = "balancedShuffledBlocks-v1"
+    /// The base-count calibration algorithm.
     public let calibration = "boundedGeometric-v1"
+    /// The setup and input-reuse policy.
     public let fixturePolicy = "setupOnce-inputReused-referenceSemanticsCallerOwned"
+    /// The cleanup frequency and measurement boundary.
     public let teardownPolicy = "onceAfterSuccessfulSetup-excluded-evenOnFailure"
+    /// The warmup policy and measurement boundary.
     public let warmupPolicy = "fixedCount-excluded"
+    /// The output-observation and destruction policy.
     public let outputPolicy = "observeAndReleaseEveryOperation-included"
 
     private var identifiers: [(String, String)] {
@@ -55,11 +72,16 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
         ]
     }
 
+    /// Creates identifiers for the currently supported measurement methods.
     public init() {}
 
-    /// Let-property defaults would otherwise make synthesized decoding ignore
-    /// supplied identifiers. Check every required key against this protocol.
+    /// Decodes and checks the supported measurement method identifiers.
+    ///
+    /// - Throws: ``BenchmarkDocumentError`` for an unsupported identifier, or
+    ///   `DecodingError` for malformed or missing fields.
     public init(from decoder: any Decoder) throws {
+        // Decode explicitly: synthesized decoding would ignore supplied values
+        // for let properties with defaults.
         self.init()
         let values = try decoder.container(keyedBy: MethodKey.self)
         for (key, expected) in identifiers {
@@ -70,6 +92,7 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
         }
     }
 
+    /// Encodes the value using the current evidence representation.
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: MethodKey.self)
         for (key, value) in identifiers {
@@ -98,10 +121,13 @@ private struct MethodKey: CodingKey {
     }
 }
 
-/// Missing provenance is explicit, with a reason; absence of a required field
-/// is malformed evidence, not silently interpreted as unknown.
+/// A provenance value or an explicit reason it is unavailable.
+///
+/// A missing required field is malformed evidence, not an unknown value.
 public enum BenchmarkEvidence: Sendable, Equatable, Codable {
+    /// A nonblank value supplied as provenance evidence.
     case known(String)
+    /// A nonblank explanation of why the value is unknown.
     case unavailable(reason: String)
 
     private enum CodingKeys: CodingKey {
@@ -117,6 +143,7 @@ public enum BenchmarkEvidence: Sendable, Equatable, Codable {
         }
     }
 
+    /// Decodes the stored representation and checks its required fields.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         switch try values.decode(String.self, forKey: .status) {
@@ -127,6 +154,7 @@ public enum BenchmarkEvidence: Sendable, Equatable, Codable {
         try validate()
     }
 
+    /// Encodes the value using the current evidence representation.
     public func encode(to encoder: any Encoder) throws {
         try validate()
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -141,8 +169,11 @@ public enum BenchmarkEvidence: Sendable, Equatable, Codable {
     }
 }
 
+/// The revision and checkout state of one source dependency.
 public struct BenchmarkSource: Sendable, Codable, Equatable {
+    /// The unique source label; Criterion itself uses `criterion`.
     public let identifier: String
+    /// The source revision or an explicit reason it is unavailable.
     public let revision: BenchmarkEvidence
     /// Nil means unknown dirty state, not a clean checkout.
     public let dirty: Bool?
@@ -153,6 +184,13 @@ public struct BenchmarkSource: Sendable, Codable, Equatable {
         let dirty: Bool?
     }
 
+    /// Records the revision and checkout state of a source dependency.
+    ///
+    /// - Parameters:
+    ///   - identifier: A nonblank source label, unique within the provenance envelope.
+    ///   - revision: A nonblank revision or an explicit unavailable reason.
+    ///   - dirty: Whether the checkout is modified; nil means unknown.
+    /// - Throws: ``BenchmarkDocumentError`` for blank identifiers or revision evidence.
     public init(identifier: String, revision: BenchmarkEvidence, dirty: Bool?) throws {
         try requireText(identifier, "source identifier")
         try revision.validate()
@@ -161,23 +199,35 @@ public struct BenchmarkSource: Sendable, Codable, Equatable {
         self.dirty = dirty
     }
 
+    /// Decodes the stored representation and checks its required fields.
     public init(from decoder: any Decoder) throws {
         let p = try Payload(from: decoder)
         try self.init(identifier: p.identifier, revision: p.revision, dirty: p.dirty)
     }
 }
 
-/// Caller-supplied provenance; the measurement library does not run commands,
-/// inspect repositories or infer build flags while collecting samples.
+/// Caller-supplied build and environment evidence for a run.
+///
+/// The measurement library does not run commands, inspect repositories or infer
+/// build flags while collecting samples.
 public struct BenchmarkProvenance: Sendable, Codable, Equatable {
+    /// The run and process identity of the recorded collection.
     public let identity: BenchmarkRunIdentity
+    /// The caller-supplied operating system description.
     public let operatingSystem: String
+    /// The caller-supplied processor architecture.
     public let architecture: String
+    /// The caller-supplied number of logical processors.
     public let logicalProcessorCount: Int
+    /// The compiler identification or an explicit unavailable reason.
     public let toolchain: BenchmarkEvidence
+    /// The build settings or an explicit unavailable reason.
     public let buildConfiguration: BenchmarkEvidence
+    /// Unique source entries, including an entry named `criterion`.
     public let sources: [BenchmarkSource]
+    /// The command and arguments associated with the run.
     public let commandLine: [String]
+    /// Only the environment settings intentionally recorded by the caller.
     public let environment: [String: String]
 
     private struct Payload: Decodable {
@@ -192,10 +242,19 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         let environment: [String: String]
     }
 
-    /// Requires nonblank OS/architecture, a processor count in `1...(2^53 - 1)` and unique,
-    /// nonempty source identifiers. Include a `criterion` source entry; its
-    /// revision may be explicitly unavailable. Environment entries are supplied
-    /// intentionally by the caller, not copied from the whole process environment.
+    /// Creates caller-supplied provenance for a completed run.
+    ///
+    /// - Parameters:
+    ///   - identity: The identity returned by the collector.
+    ///   - operatingSystem: A nonblank operating system description.
+    ///   - architecture: A nonblank processor architecture description.
+    ///   - logicalProcessorCount: A processor count in `1...(2^53 - 1)`.
+    ///   - toolchain: Compiler identification or an explicit unavailable reason.
+    ///   - buildConfiguration: Build settings or an explicit unavailable reason.
+    ///   - sources: Unique source entries, including an entry named `criterion`.
+    ///   - commandLine: The command and arguments associated with this run.
+    ///   - environment: Only settings intentionally recorded by the caller.
+    /// - Throws: ``BenchmarkDocumentError`` for invalid provenance fields.
     public init(
         identity: BenchmarkRunIdentity,
         operatingSystem: String,
@@ -234,6 +293,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         self.environment = environment
     }
 
+    /// Decodes the stored representation and checks its required fields.
     public init(from decoder: any Decoder) throws {
         let p = try Payload(from: decoder)
         try self.init(

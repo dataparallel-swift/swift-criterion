@@ -12,19 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/// Display notifications from a suite run, delivered synchronously on the caller's
-/// isolation, outside all timed batches. Callbacks need not be Sendable and must
-/// not throw. Their work can affect the environment of subsequent measurements.
-/// Completed values are display snapshots, not validated partial documents.
+/// A notification that a benchmark or comparison started or completed.
+///
+/// The suite runner delivers callbacks synchronously on caller isolation, outside
+/// all timed batches. Callbacks need not be `Sendable` and must not throw. Their
+/// work can affect the environment of subsequent measurements. Completed values
+/// are display snapshots, not validated partial documents.
 public enum BenchmarkProgressEvent: Sendable {
-    /// A selected independent occurrence or complete comparison is about to start.
-    /// Names are labels and may repeat. No fixture has been prepared for this unit.
+    /// An independent benchmark or a complete comparison is about to start.
+    ///
+    /// Names are display labels and may repeat. No input has yet been prepared
+    /// for this benchmark or comparison.
     case started(name: String)
-    /// A whole unit finished analysis and successful teardown. Unsupported cases
-    /// also complete. Comparison members are delivered together, with their ratios;
-    /// no events occur between paired samples. Failure aborts without this event
-    /// for the failed unit or any events for later units.
-    case completed(benchmarks: [BenchmarkRecord], comparison: BenchmarkComparisonRecord?, estimates: [BenchmarkComparisonEstimate])
+    /// A benchmark or whole comparison finished analysis and successful cleanup.
+    ///
+    /// Unsupported definitions also complete. Comparison members and their ratios
+    /// arrive together, with no notifications between matched samples. A failed
+    /// benchmark or comparison does not complete; no later definitions start.
+    case completed(
+        benchmarks: [BenchmarkRecord],
+        comparison: BenchmarkComparisonRecord?,
+        estimates: [BenchmarkComparisonEstimate]
+    )
 }
 
 extension SuiteUnit {

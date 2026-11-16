@@ -14,16 +14,34 @@
 
 import Foundation
 
-/// Explicit request for matched rounds. Members are definitions, not names to
-/// resolve. Every placement executes independently, including repeated values.
-/// The caller owns whether members perform meaningfully comparable work.
+/// A baseline and contenders to measure together in matched rounds.
+///
+/// Each member is a definition, so no name lookup is required. Reusing a definition
+/// requests another independent run. The caller decides whether the work is
+/// meaningfully comparable. See <doc:ComparingBenchmarks>.
 public struct BenchmarkComparison {
+    /// The display name of the comparison.
     public let name: String
+    /// The reference implementation for each within-round ratio.
     public let baseline: Benchmark
+    /// The implementations compared with the baseline.
     public let contenders: [Benchmark]
+    /// An optional description of the work being compared.
     public let description: String?
+    /// The seed used to shuffle members within each comparison round.
     public let orderSeed: UInt64
 
+    /// Creates a comparison definition without preparing its members.
+    ///
+    /// The suite initializer validates the definition. The caller decides whether
+    /// its members perform meaningfully comparable work.
+    ///
+    /// - Parameters:
+    ///   - name: A comparison label containing non-whitespace text.
+    ///   - description: An optional description of the work being compared.
+    ///   - baseline: The reference benchmark for within-round ratios.
+    ///   - contenders: At least one benchmark to compare with the baseline.
+    ///   - orderSeed: The deterministic seed for shuffling member order.
     public init(
         _ name: String = "comparison",
         description: String? = nil,
@@ -43,16 +61,28 @@ public struct BenchmarkComparison {
     }
 }
 
-/// Optional suite container. Arrays suffice for ordinary library/CLI execution.
-/// Names are labels, not identities: repeated definitions/names are executed as
-/// declared without deduplication or warnings. Groups qualify labels only.
+/// A collection of independent benchmarks, groups and explicit comparisons.
+///
+/// Arrays suffice for independent execution. A suite additionally requests matched
+/// comparisons and retains unsupported records. Names are labels, so repeated
+/// definitions run as declared without deduplication or warnings.
 public struct BenchmarkSuite {
+    /// Independent benchmark definitions in declaration order.
     public let benchmarks: [Benchmark]
+    /// Explicit comparisons, each owning its member definitions.
     public let comparisons: [BenchmarkComparison]
 
-    /// Validates nonblank labels/reasons, nonempty suites and comparisons with
-    /// at least one contender. Throws BenchmarkError for invalid definitions.
-    /// Does not run setup or judge workload equivalence.
+    /// Creates and validates a suite without running setup.
+    ///
+    /// This checks labels and structure, but does not judge workload equivalence.
+    /// Definitions run in array order, followed by group members, then comparisons.
+    ///
+    /// - Parameters:
+    ///   - benchmarks: Independent benchmark definitions.
+    ///   - groups: Independent definitions with names prefixed by their group name.
+    ///   - comparisons: Baselines and contenders to collect in matched rounds.
+    /// - Throws: ``BenchmarkError`` for an empty suite, blank labels or unsupported
+    ///   reasons, or a comparison without contenders.
     public init(
         benchmarks: [Benchmark] = [],
         groups: [BenchmarkGroup] = [],
@@ -77,7 +107,9 @@ public struct BenchmarkSuite {
         }
     }
 
-    /// Flattened labels for selection/listing. Repeated labels are retained.
+    /// The definitions in selection order, with group and comparison name prefixes.
+    ///
+    /// Repeated definitions and labels are retained; setup remains deferred.
     public var definitions: [Benchmark] {
         benchmarks + comparisons.flatMap { comparison in
             comparison.members.map { $0.qualified(comparison.name) }
@@ -143,13 +175,25 @@ enum SuiteUnit {
     case comparison(BenchmarkComparison, [SuiteEntry])
 }
 
-/// Complete returned evidence. Occurrence IDs distinguish repeated labels.
+/// Complete evidence returned by a successful suite run.
+///
+/// Result IDs distinguish separate executions even when display names repeat.
+/// See <doc:DefinitionsAndLifecycle> for the definition-to-occurrence model.
 public struct BenchmarkSuiteResult: Sendable {
+    /// The identity shared by all results from this collection.
     public let identity: BenchmarkRunIdentity
+    /// Measured and unsupported records in declaration order.
     public let benchmarks: [BenchmarkRecord]
+    /// The actual order of measured batches across the suite.
     public let executionOrder: [BenchmarkExecutionReference]
+    /// Explicit comparisons, each owning its member definitions.
     public let comparisons: [BenchmarkComparisonRecord]
 
+    /// Builds a validated document from this suite's evidence.
+    ///
+    /// - Parameter provenance: Build and environment evidence with this run's identity.
+    /// - Returns: A document including comparison estimates derived from raw rounds.
+    /// - Throws: ``BenchmarkDocumentError`` if provenance or evidence is inconsistent.
     public func document(provenance: BenchmarkProvenance) throws -> BenchmarkDocument {
         try requireDocument(provenance.identity == identity, "suite provenance identity mismatch")
         return try .init(

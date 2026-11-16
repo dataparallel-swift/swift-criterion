@@ -16,19 +16,25 @@ import Foundation
 
 /// Failure to prepare or publish a result file at the requested destination.
 public struct BenchmarkPublicationError: Error, CustomStringConvertible {
+    /// The requested file destination.
     public let destination: URL
+    /// The filesystem or encoding error that prevented publication.
     public let underlying: any Error
 
+    /// A readable diagnostic including the destination and original error.
     public var description: String {
         "cannot publish benchmark results to \(destination.path): \(underlying)"
     }
 }
 
 public extension BenchmarkDocument {
-    /// Checks a new destination before expensive collection begins.
-    /// Creates, links and removes a probe in the parent directory. No destination
-    /// is reserved: later publication can still fail if filesystem conditions change.
-    /// Throws BenchmarkPublicationError identifying the requested destination.
+    /// Checks whether a new destination can be published before collection.
+    ///
+    /// Creates, links and removes a probe in the parent directory. It does not reserve
+    /// the destination; later publication can still fail if filesystem conditions change.
+    ///
+    /// - Parameter url: A new destination in an existing parent directory.
+    /// - Throws: ``BenchmarkPublicationError`` with the destination and original error.
     static func preflightWrite(to url: URL) throws {
         do {
             if FileManager.default.fileExists(atPath: url.path) ||

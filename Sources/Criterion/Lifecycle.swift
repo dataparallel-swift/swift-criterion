@@ -12,12 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/// An execution failure together with cleanup failures, or multiple cleanup
-/// failures after successful execution. Cleanup always attempts every prepared
-/// fixture in reverse preparation order, without a pre-cleanup cancellation check.
+/// An execution error with cleanup failures, or several cleanup failures.
+///
+/// Cleanup attempts every successfully prepared input in reverse preparation order,
+/// even after cancellation or another teardown failure.
 public struct BenchmarkCleanupError: Error, CustomStringConvertible {
+    /// The original execution error, or nil if only cleanup failed.
     public let primary: (any Error)?
+    /// All teardown failures in cleanup order.
     public let cleanupFailures: [BenchmarkExecutionError]
+
+    /// A readable description retaining execution and cleanup failures.
     public var description: String {
         let failures = cleanupFailures.map { "\($0.benchmark) teardown: \($0.underlying)" }.joined(separator: "; ")
         return primary.map { "\($0); cleanup failures: \(failures)" } ?? "cleanup failures: \(failures)"

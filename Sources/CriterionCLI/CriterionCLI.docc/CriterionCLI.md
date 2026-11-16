@@ -14,6 +14,10 @@ ordinary executable; no command plugin is required.
 ### Build and run an executable
 
 - <doc:StandaloneExecutable>
+
+### Control execution and publication
+
+- <doc:UsingCommand>
 - ``BenchmarkCommand``
 - ``BenchmarkCommandMetadata``
 - ``BenchmarkCommandResult``

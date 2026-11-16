@@ -2,12 +2,13 @@
 
 This document explains the design for contributors. Criterion implements
 sync/async operation definitions, library runners, calibrated batch timing,
-statistical analysis, versioned result documents and explicit comparison analysis.
-An independent consumer builds and runs the API. BenchmarkSuite collects shuffled
-matched rounds, and CriterionCLI supplies a standalone executable interface.
-Public API comments own exact implemented contracts; the
-[measurement explanation](MEASUREMENT.md) covers collection and analysis internals.
-The [result model](RESULTS.md) explains persistence, provenance and comparison validation.
+statistical analysis, versioned result documents and explicit comparison
+analysis. An independent consumer builds and runs the API. BenchmarkSuite
+collects shuffled matched rounds, and CriterionCLI supplies a standalone
+executable interface. Public API comments own exact implemented contracts; the
+[measurement explanation](MEASUREMENT.md) covers collection and analysis
+internals. The [result model](RESULTS.md) explains persistence, provenance and
+comparison validation.
 
 ## Scope and composition
 
@@ -18,8 +19,8 @@ mutable-input/reset policies, built-in answer validators, additional collection
 modes and native-suite import are deferred until a consumer needs them.
 
 The package starts at Swift 6.3, with Linux as its authoritative development
-environment and native macOS 14 or newer support. See
-[development and validation](DEVELOPMENT.md).
+environment and native macOS 14 or newer support. See [development and
+validation](DEVELOPMENT.md).
 
 Three layers separate workload definitions from execution and process policy:
 
@@ -34,8 +35,8 @@ Three layers separate workload definitions from execution and process policy:
   runner. Only the memory executable links allocator instrumentation. SPM builds
   these ordinary targets; a benchmark plugin is not the execution interface.
 
-The internal CCriterionSupport target supplies inline Clang/C optimizer controls.
-No application package dependency is needed for the measurement core.
+The internal CCriterionSupport target supplies inline Clang/C optimizer
+controls. No application package dependency is needed for the measurement core.
 
 ## Operation and fixture model
 
@@ -49,52 +50,59 @@ deeply immutable.
 
 The user defines the unit of work. An operation can perform one update or a
 fixed sequence of 1,000 updates; these can be separate named cases. The harness
-does not inspect that internal count or divide by it in reports. It chooses
-how many complete operations to repeat for measurement. Explicit copying or
-mutation inside an operation is part of its measured work; dedicated reset
-and fresh-state policies are outside the initial API.
+does not inspect that internal count or divide by it in reports. It chooses how
+many complete operations to repeat for measurement. Explicit copying or
+mutation inside an operation is part of its measured work; dedicated reset and
+fresh-state policies are outside the initial API.
 
 Synchronous execution retains its own path. Native async execution awaits each
-operation's return without a blocking bridge or harness-created Task per operation.
-The `Benchmark` descriptor selects either a sync or async preparation factory;
-`runAsync` executes mixed definitions sequentially while sync entry points reject
-selected async cases before preparation. Result execution kind records the declared
-operation boundary. Async callbacks inherit caller isolation, with no imposed
-Sendable requirement on fixtures/outputs and nonescaping direct-call entry points.
-See the [async usage guide](../Sources/Criterion/Criterion.docc/AsyncBenchmarks.md)
-and API reference for exact contracts.
+operation's return without a blocking bridge or harness-created Task per
+operation. The `Benchmark` descriptor selects either a sync or async
+preparation factory; `runAsync` executes mixed definitions sequentially while
+sync entry points reject selected async cases before preparation. Result
+execution kind records the declared operation boundary. Async callbacks inherit
+caller isolation, with no imposed Sendable requirement on fixtures/outputs and
+nonescaping direct-call entry points. See the [async usage
+guide](../Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) and API
+reference for exact contracts.
 
 Each output is observed and released within its timed repetition rather than
 collected into an output array. Output destruction therefore belongs to the
 timed boundary. Production compiler probes and runtime lifecycle checks cover
-representative scalar, collection, ownership-sensitive and suspending workloads;
-consumer-specific work still requires validation.
+representative scalar, collection, ownership-sensitive and suspending
+workloads; consumer-specific work still requires validation.
 
 ## Measurement and comparisons
 
 An observation stores a batch's operation count and total monotonic elapsed
-time. Explicit configurable warmup is untimed evidence; calibration is bounded,
-and measured batches use balanced, deterministically shuffled repetition levels.
-Persist effective settings, random seeds, calibration/warmup information and
-actual execution order.
+time. Varying the count lets regression distinguish constant batch overhead
+from cost that grows with the number of operations. Untimed warmup precedes
+bounded calibration; sampling then uses balanced, deterministically shuffled
+repetition levels so operation count is not tied to one position in the run.
+Recording the effective settings, seeds and actual order makes that collection
+plan inspectable.
 
 The initial absolute estimator is an OLS slope with intercept, with a
 nonparametric pairs-bootstrap interval over complete batch observations.
 Descriptive batch-average statistics and fit diagnostics complement the slope.
-Batch-average ns/op is throughput evidence, not an individual-invocation latency
-distribution. Neither a high R² nor a narrow interval establishes preserved
-work, equivalent kernels or an undisturbed environment.
+Batch-average ns/op is throughput evidence, not an individual-invocation
+latency distribution. Neither a high R² nor a narrow interval establishes
+preserved work, equivalent kernels or an undisturbed environment.
 
-Ordinary groups organize names. Explicit BenchmarkComparison definitions own their baseline and contenders
-and request shuffled matched rounds in an optional BenchmarkSuite. Partial selections run
-independently. Comparison member-order seeds are separate from the multiplier
-and bootstrap seeds. All comparison fixtures coexist through their rounds;
-independent fixtures are released after each case. Paired estimates use median within-round ratios
-and the interval for that estimator, not a ratio of independently fitted slopes.
-Occurrence IDs and complete recorded rounds establish mechanical pairing;
-callers own whether comparing the declared operations is meaningful. Names may
-repeat and never identify results. Each placement gets independent setup and cleanup. Cross-process campaign coordination
-is outside the initial library scope.
+Groups organize names, while comparisons change how measurements are scheduled.
+A `BenchmarkComparison` holds its baseline and contenders directly; including
+it in a `BenchmarkSuite` requests matched rounds with shuffled member order.
+This collects nearby measurements for a within-round ratio. Partial selections
+run independently because they no longer contain all declared comparison
+members. Comparison member-order seeds are separate from the multiplier and
+bootstrap seeds. All comparison fixtures coexist through their rounds;
+independent fixtures are released after each case. Paired estimates use median
+within-round ratios and the interval for that estimator, not a ratio of
+independently fitted slopes. Occurrence IDs and complete recorded rounds
+establish mechanical pairing; callers own whether comparing the declared
+operations is meaningful. Names may repeat and never identify results. Each
+placement gets independent setup and cleanup. Cross-process campaign
+coordination is outside the initial library scope.
 
 Only calibrated batches are initially collected. A future individual-operation
 collector would have a distinct observation/statistical contract; repeated
@@ -118,17 +126,18 @@ Immutable captures outside the declared input are not made opaque.
 Erase registered execution at the batch boundary while keeping input/output
 types concrete. The experiments find that an ordinary stored operation closure
 still incurs per-operation dispatch. The implemented API provides both closure
-definitions and a concrete-operation overload for direct and registered execution.
-Production integration checks are recorded in the report. Do not claim general
-registered/direct equivalence or infer preservation of uninspected consumer kernels.
+definitions and a concrete-operation overload for direct and registered
+execution. Production integration checks are recorded in the report. Do not
+claim general registered/direct equivalence or infer preservation of
+uninspected consumer kernels.
 
 ## Failure and persistence
 
-Setup, operation or teardown throws abort the suite immediately. Library execution throws
-to its caller with benchmark/phase context; the CLI exits nonzero. An incomplete
-batch is never a successful timing observation. Cooperative cancellation also
-stops execution. No partial-results or continue-after-failure API is required
-initially.
+Setup, operation or teardown throws abort the suite immediately. Library
+execution throws to its caller with benchmark/phase context; the CLI exits
+nonzero. An incomplete batch is never a successful timing observation.
+Cooperative cancellation also stops execution. No partial-results or
+continue-after-failure API is required initially.
 
 Publish final JSON only after successful execution and refuse overwrite by
 default. Records identify schema version, observation kind, units, estimator,
@@ -138,15 +147,16 @@ accept only the current schema and reject unsupported versions explicitly.
 Consumer tests own numerical correctness. The runner's smoke path executes a
 small fixed amount of work without requiring regression analysis; consumer
 tests can use it for integration checks. It does not turn test-runner timings
-into curated performance evidence. Library tests independently check statistics,
-scheduling, failure semantics and work preservation.
+into curated performance evidence. Library tests independently check
+statistics, scheduling, failure semantics and work preservation.
 
 ## Ownership
 
 Criterion owns reusable measurement and statistical analysis. Consumers own
 application topology, benchmark definitions and numerical correctness.
 
-Definition/lifecycle usage is explained in the public DocC article
-[Definitions and lifecycle](../Sources/Criterion/Criterion.docc/DefinitionsAndLifecycle.md).
-The host lifecycle registers successful setup before checking cancellation again,
-so the prepared resource remains reachable for cleanup on all post-setup exits.
+Definition/lifecycle usage is explained in the public DocC article [Definitions
+and lifecycle](../Sources/Criterion/Criterion.docc/DefinitionsAndLifecycle.md).
+The host lifecycle registers successful setup before checking cancellation
+again, so the prepared resource remains reachable for cleanup on all post-setup
+exits.

@@ -15,34 +15,51 @@
 import Foundation
 
 /// Invalid runtime configuration, benchmark definitions, selection or raw observations.
+///
 /// Persisted evidence uses ``BenchmarkDocumentError`` instead. Execution errors
 /// carry benchmark/phase context in ``BenchmarkExecutionError``. Descriptions are
 /// readable diagnostics; match cases and fields rather than parsing their text.
 public enum BenchmarkError: Error, Equatable, Sendable, CustomStringConvertible {
     /// A configuration field violates its stated requirement.
     case invalidConfiguration(field: ConfigurationField, value: String, requirement: String)
+    /// A raw batch has an invalid operation count.
     case invalidObservation(String)
+    /// Statistical analysis received no batches.
     case emptyObservations
     /// A benchmark, group or comparison label is empty or contains only whitespace.
     case invalidName(field: String, value: String)
+    /// A suite or benchmark definition violates its structural requirements.
     case invalidDefinition(String)
+    /// A suite filter selected no definitions.
     case noBenchmarksSelected
+    /// The monotonic clock returned a decreasing time.
     case clockWentBackwards
+    /// A selected asynchronous benchmark requires an async runner.
     case requiresAsyncRunner(String)
 
     /// Field identifiers independent of a command-line spelling or diagnostic text.
     public enum ConfigurationField: String, Sendable {
+        /// The measured batch count.
         case samples
+        /// The calibration target in nanoseconds.
         case targetSampleNanoseconds
+        /// The operation-count levels applied to the calibrated base.
         case batchMultipliers
+        /// The untimed warmup operation count.
         case warmupIterations
+        /// The calibration batch budget.
         case maximumCalibrationBatches
+        /// The operation-count limit for a batch.
         case maximumIterationsPerBatch
+        /// The requested number of identifiable bootstrap draws.
         case resamples
+        /// The total bootstrap draw budget.
         case maximumAttempts
+        /// The fixed smoke-run operation count.
         case smokeIterations
     }
 
+    /// A readable diagnostic; use cases and fields for programmatic handling.
     public var description: String {
         switch self {
         case let .invalidConfiguration(field, value, requirement):
@@ -60,9 +77,13 @@ public enum BenchmarkError: Error, Equatable, Sendable, CustomStringConvertible 
 
 /// Settings for a deterministic 95% percentile pairs-bootstrap slope interval.
 public struct StatisticsConfiguration: Sendable, Codable, Equatable {
+    /// The number of identifiable bootstrap draws requested.
     public let resamples: Int
+    /// The maximum number of bootstrap draws, including rejected draws.
     public let maximumAttempts: Int
+    /// The seed for deterministic bootstrap resampling.
     public let seed: UInt64
+    /// The default settings for a benchmark run.
     public static let standard = try! StatisticsConfiguration()
 
     private enum CodingKeys: CodingKey {
@@ -71,8 +92,14 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
         case seed
     }
 
-    /// Requires positive resamples and an attempt budget at least that large,
-    /// both at most `2^53 - 1`.
+    /// Creates settings for a deterministic 95% pairs-bootstrap interval.
+    ///
+    /// - Parameters:
+    ///   - resamples: A positive number of identifiable draws to collect.
+    ///   - maximumAttempts: A total draw budget at least as large as `resamples`.
+    ///   - seed: The seed for deterministic resampling.
+    /// - Throws: ``BenchmarkError/invalidConfiguration(field:value:requirement:)``
+    ///   if a count violates these requirements or exceeds `2^53 - 1`.
     public init(
         resamples: Int = 2000,
         maximumAttempts: Int = 20000,
@@ -98,6 +125,7 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
         self.seed = seed
     }
 
+    /// Encodes the value using the current evidence representation.
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(resamples, forKey: .resamples)
@@ -105,6 +133,7 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
         try values.encodeDecimalUInt64(seed, forKey: .seed)
     }
 
+    /// Decodes the stored representation and checks its required fields.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self = try documentEvidence {
@@ -117,9 +146,12 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
     }
 }
 
-/// Immutable settings for calibrated synchronous timing. Counts describe whole
+/// Settings for calibrated synchronous and asynchronous timing.
+///
+/// Counts describe whole
 /// declared operations, including any fixed-length loop inside the operation.
 public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
+    /// The number of measured batches per benchmark.
     public let samples: Int
     /// Calibration threshold scaled to the largest batch multiplier, in nanoseconds.
     /// Calibration compares a measured base batch against this value divided by
@@ -127,12 +159,19 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
     /// Growth can overshoot; calibration limits can stop it below the threshold.
     /// This does not bound subsequent sample durations or total run time.
     public let targetSampleNanoseconds: UInt64
+    /// Distinct operation-count levels applied to the calibrated base count.
     public let batchMultipliers: [Int]
+    /// The number of untimed operations before calibration; zero skips warmup.
     public let warmupIterations: Int
+    /// The maximum number of timed batches used to choose a base count.
     public let maximumCalibrationBatches: Int
+    /// The upper bound on complete operations in any batch.
     public let maximumIterationsPerBatch: Int
+    /// The seed for shuffling operation-count levels.
     public let scheduleSeed: UInt64
+    /// The bootstrap settings used to analyze measured batches.
     public let statistics: StatisticsConfiguration
+    /// The default settings for a benchmark run.
     public static let standard = try! BenchmarkConfiguration()
 
     private enum CodingKeys: CodingKey {
@@ -146,10 +185,20 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
         case statistics
     }
 
-    /// Requires distinct positive multipliers (at least two), enough samples to
-    /// cover every level, a positive target and calibration budget, and an
-    /// iteration limit in `max(batchMultipliers)...(2^53 - 1)`. All counts must
-    /// be at most `2^53 - 1`; warmup may be zero.
+    /// Creates settings for calibrated timing and analysis.
+    ///
+    /// - Parameters:
+    ///   - samples: Measured batches per benchmark; must cover every multiplier.
+    ///   - targetSampleNanoseconds: A positive calibration target, scaled by the
+    ///     largest multiplier. See ``targetSampleNanoseconds`` for its meaning.
+    ///   - batchMultipliers: At least two distinct positive operation-count levels.
+    ///   - warmupIterations: Untimed operations before calibration; zero skips warmup.
+    ///   - maximumCalibrationBatches: A positive limit on calibration batches.
+    ///   - maximumIterationsPerBatch: A limit at least as large as the largest multiplier.
+    ///   - scheduleSeed: The seed for shuffling operation-count levels.
+    ///   - statistics: Bootstrap settings for analysis.
+    /// - Throws: ``BenchmarkError/invalidConfiguration(field:value:requirement:)``
+    ///   if these requirements are violated. All counts must be at most `2^53 - 1`.
     public init(
         samples: Int = 40,
         targetSampleNanoseconds: UInt64 = 100_000_000,
@@ -227,6 +276,7 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
         self.statistics = statistics
     }
 
+    /// Encodes the value using the current evidence representation.
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(samples, forKey: .samples)
@@ -239,6 +289,7 @@ public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
         try values.encode(statistics, forKey: .statistics)
     }
 
+    /// Decodes the stored representation and checks its required fields.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self = try documentEvidence {
@@ -263,7 +314,9 @@ let maximumExactIterations = (1 << 53) - 1
 /// One complete batch in nanoseconds. Array order records execution order;
 /// a batch is never expanded into artificial invocation samples.
 public struct BatchObservation: Sendable, Codable, Equatable {
+    /// The number of complete operations performed in this batch.
     public let iterations: Int
+    /// The total monotonic elapsed time for the batch.
     public let elapsedNanoseconds: UInt64
 
     private enum CodingKeys: CodingKey {
@@ -271,12 +324,18 @@ public struct BatchObservation: Sendable, Codable, Equatable {
         case elapsedNanoseconds
     }
 
+    /// The elapsed time divided by the number of complete operations.
     public var nanosecondsPerOperation: Double {
         Double(elapsedNanoseconds) / Double(iterations)
     }
 
-    /// Requires `1...(2^53 - 1)` iterations. Zero elapsed time is retained as raw
-    /// evidence; it does not establish a positive timing estimate.
+    /// Creates one raw batch observation.
+    ///
+    /// - Parameters:
+    ///   - iterations: Complete operations performed, in `1...(2^53 - 1)`.
+    ///   - elapsedNanoseconds: Total elapsed time; zero remains valid raw evidence
+    ///     but does not establish a positive timing estimate.
+    /// - Throws: ``BenchmarkError/invalidObservation(_:)`` for an invalid count.
     public init(iterations: Int, elapsedNanoseconds: UInt64) throws {
         guard (1 ... maximumExactIterations).contains(iterations) else {
             throw BenchmarkError.invalidObservation("iterations must be in 1...(2^53 - 1)")
@@ -285,12 +344,14 @@ public struct BatchObservation: Sendable, Codable, Equatable {
         self.elapsedNanoseconds = elapsedNanoseconds
     }
 
+    /// Encodes the value using the current evidence representation.
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(iterations, forKey: .iterations)
         try values.encodeDecimalUInt64(elapsedNanoseconds, forKey: .elapsedNanoseconds)
     }
 
+    /// Decodes the stored representation and checks its required fields.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self = try documentEvidence {

@@ -37,13 +37,43 @@ An async closure or concrete async operation selects the async initializer. To
 declare an async closure that never suspends, annotate it with `async`; an
 ordinary closure continues to declare synchronous work.
 
-## Preserve isolation and typed failures
+## Match the production execution context
 
 The async runner defaults to the caller's actor isolation. Non-Sendable input,
 output and operation state can remain in that context. You can also pass an
 actor using `isolation:`. An actor's executor determines where its jobs run.
 A regular actor can resume on different OS threads across suspension. See
 ``AsyncBenchmarkOperation`` and ``BenchmarkRunner`` for the concurrency contracts.
+
+Call the runner from the actor used by your application to measure work there.
+Top-level executable code in `main.swift` is main-actor isolated. When production
+uses Swift's concurrent executor, invoke the entire run from an
+`@concurrent` function:
+
+```swift
+@concurrent func measure() async throws -> [BenchmarkResult] {
+    try await BenchmarkRunner.runAsync(makeBenchmarks())
+}
+let results = try await measure()
+```
+
+Here `makeBenchmarks()` creates definitions in the execution context that will
+use them. `@concurrent` selects the concurrent executor without requesting a
+dedicated thread. For synchronous production code with OS-thread affinity,
+call `BenchmarkRunner.run` directly on the corresponding thread. Async work
+with thread affinity needs an executor that provides it.
+
+On Linux, a command-line program can resume main-actor work on a secondary
+OS thread after suspension. If you need the process's initial thread, call
+the synchronous runner there before any suspension.
+
+If you want to measure the cost of submitting work to a queue or another
+actor and waiting for completion, make that submission and await part of
+the operation. To measure work already on that executor, call the runner
+from the target context. Check thread placement in a separate diagnostic run
+when thread-local allocator behavior matters.
+
+## Use typed failures
 
 For a concrete operation with typed throws:
 

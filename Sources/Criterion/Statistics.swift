@@ -16,12 +16,19 @@ import Foundation
 
 /// Descriptive statistics of batch-average ns/op, not invocation latencies.
 public struct DescriptiveStatistics: Sendable, Equatable, Codable {
+    /// The number of batch averages summarized.
     public let count: Int
+    /// The 10th percentile of batch-average nanoseconds per operation.
     public let p10: Double
+    /// The 25th percentile of batch-average nanoseconds per operation.
     public let p25: Double
+    /// The median batch-average nanoseconds per operation.
     public let median: Double
+    /// The 75th percentile of batch-average nanoseconds per operation.
     public let p75: Double
+    /// The 90th percentile of batch-average nanoseconds per operation.
     public let p90: Double
+    /// The arithmetic mean of batch-average nanoseconds per operation.
     public let mean: Double
     /// Sample standard deviation; unavailable for a single observation.
     public let standardDeviation: Double?
@@ -29,24 +36,36 @@ public struct DescriptiveStatistics: Sendable, Equatable, Codable {
 
 /// OLS of total nanoseconds against operation count, with a free intercept.
 public struct LinearFit: Sendable, Equatable, Codable {
+    /// The fitted increase in nanoseconds per additional operation.
     public let slopeNanoseconds: Double
+    /// The fitted constant batch overhead in nanoseconds.
     public let interceptNanoseconds: Double
     /// Undefined when all total elapsed times are equal.
     public let rSquared: Double?
+    /// The sum of squared differences between observed and fitted batch times.
     public let residualSumOfSquares: Double
 }
 
+/// The reason a regression cannot provide a timing estimate.
 public enum RegressionFailure: String, Sendable, Equatable, Codable {
+    /// The samples contain fewer than two distinct operation counts.
     case insufficientIterationLevels
+    /// The fitted cost per operation is zero or negative.
     case nonPositiveSlope
+    /// The fitted coefficients are not finite.
     case nonfiniteFit
 }
 
-/// A nonpositive fit is retained diagnostically but is not a timing estimate.
+/// A positive timing estimate or the reason one is unavailable.
+///
+/// A nonpositive fit is retained for diagnosis, but is not offered as a timing estimate.
 public enum RegressionAnalysis: Sendable, Equatable, Codable {
+    /// A positive fitted timing estimate.
     case available(LinearFit)
+    /// An unavailable estimate, retaining any diagnostic fit.
     case unavailable(RegressionFailure, fit: LinearFit?)
 
+    /// The fitted line, including a diagnostic fit for an unavailable estimate.
     public var fit: LinearFit? {
         switch self {
         case let .available(fit): fit
@@ -55,37 +74,60 @@ public enum RegressionAnalysis: Sendable, Equatable, Codable {
     }
 }
 
+/// The reason a bootstrap confidence interval is unavailable.
 public enum BootstrapFailure: String, Sendable, Equatable, Codable {
+    /// No timing estimate is available to accompany an interval.
     case regressionUnavailable
+    /// The draw budget ended before enough identifiable slopes were collected.
     case attemptBudgetExhausted
 }
 
-/// Bootstrap accounting includes discarded draws with unidentifiable slopes.
+/// The number of bootstrap draws requested, accepted and attempted.
+///
+/// Attempted draws include discarded draws whose slopes cannot be identified.
 public struct BootstrapDiagnostics: Sendable, Equatable, Codable {
+    /// The number of identifiable bootstrap draws requested.
     public let requested: Int
+    /// The number of identifiable draws accepted.
     public let accepted: Int
+    /// The total draws attempted, including unidentifiable draws.
     public let attempted: Int
 }
 
 /// A 95% percentile pairs-bootstrap interval, conditional on identifiable
 /// regression draws. Nonpositive resampled slopes are retained, not filtered.
 public enum SlopeBootstrap: Sendable, Equatable, Codable {
+    /// The lower and upper 95% percentile bounds and resampling counts.
     case available(lower: Double, upper: Double, diagnostics: BootstrapDiagnostics)
+    /// The unavailable reason and counts of draws completed.
     case unavailable(BootstrapFailure, diagnostics: BootstrapDiagnostics)
 }
 
+/// Descriptive statistics, regression and an interval for measured batches.
 public struct TimingStatistics: Sendable, Equatable, Codable {
+    /// The summary of equally weighted batch-average timings.
     public let descriptive: DescriptiveStatistics
+    /// The fitted operation cost or its unavailable reason.
     public let regression: RegressionAnalysis
+    /// The confidence interval for the fitted operation cost.
     public let slopeBootstrap: SlopeBootstrap
 }
 
-/// Analysis is independent of collection and can be applied to validated raw
-/// batches. The runner retains both raw evidence and this derived analysis.
+/// Analyzes raw batches independently of benchmark execution.
+///
+/// The runner retains both raw observations and this derived analysis.
 public enum BenchmarkStatistics {
-    /// Throws for empty evidence. Unidentifiable, nonfinite or nonpositive fits
-    /// are explicit unavailable estimates; bootstrap retries never exceed the
-    /// configured budget. Quantiles use linear interpolation at `(n-1)*p`.
+    /// Computes timing statistics from measured batches.
+    ///
+    /// Unidentifiable, nonfinite or nonpositive fits produce explicit unavailable
+    /// estimates. Bootstrap retries stay within the configured attempt budget.
+    /// Quantiles use linear interpolation at `(n - 1) * p`.
+    ///
+    /// - Parameters:
+    ///   - samples: Nonempty raw batch observations in execution order.
+    ///   - configuration: The resampling count, attempt limit and seed.
+    /// - Returns: Descriptive statistics, a regression result and a slope interval.
+    /// - Throws: ``BenchmarkError/emptyObservations`` when the input is empty.
     public static func analyze(
         _ samples: [BatchObservation],
         configuration: StatisticsConfiguration = .standard

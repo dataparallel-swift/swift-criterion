@@ -13,12 +13,30 @@
 // limitations under the License.
 
 public extension BenchmarkRunner {
-    /// Caller-isolated suite execution. Sync members retain synchronous timed
-    /// loops; mixed sync/async comparisons are permitted. Caller owns their meaning.
-    /// Every prepared occurrence is torn down, including after throws/cancellation.
-    /// Progress is synchronous on caller isolation, outside timing, at unit
-    /// boundaries only. Completion follows successful teardown; failure aborts
-    /// without completing that unit. See BenchmarkProgressEvent for payloads.
+    /// Measures selected suite members and comparisons.
+    ///
+    /// Complete selected comparisons use shuffled matched rounds. Partially selected
+    /// comparisons run independently. Unsupported members are recorded; comparisons
+    /// containing one have no matched rounds or available ratio estimate.
+    ///
+    /// Execution inherits caller isolation, including for values that are not
+    /// `Sendable`. Synchronous members retain synchronous execution. Cancellation
+    /// is checked between batches; awaited operations must cooperate for prompt
+    /// cancellation.
+    ///
+    /// - Parameters:
+    ///   - suite: The definitions to select and execute.
+    ///   - configuration: Calibration, sampling and analysis settings.
+    ///   - comparisonSeed: Overrides member-order seeds for all comparisons.
+    ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
+    ///   - progress: Optional synchronous notifications outside timing. Completion
+    ///     follows successful cleanup. See ``BenchmarkProgressEvent``.
+    ///   - matching: Selects names before setup, without constructing input.
+    /// - Returns: Complete evidence for the selected suite.
+    /// - Throws: ``BenchmarkError`` for invalid definitions or an empty selection;
+    ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
+    ///   ``BenchmarkCleanupError`` for combined execution and cleanup failures.
+    ///   Failure aborts the run after cleanup.
     static func runAsync(
         _ suite: BenchmarkSuite,
         configuration: BenchmarkConfiguration = .standard,
@@ -111,8 +129,25 @@ public extension BenchmarkRunner {
         return evidence.finish(selection)
     }
 
-    /// Unmeasured fixed-count execution of every supported selected occurrence.
-    /// Async teardown inherits caller isolation, including on cancelled tasks.
+    /// Runs a fixed number of operations for each selected suite member.
+    ///
+    /// This checks execution without timing, calibration or statistical analysis.
+    /// Unsupported definitions are skipped. Keep correctness assertions in your tests.
+    ///
+    /// Execution inherits caller isolation, including for values that are not
+    /// `Sendable`. Synchronous members retain synchronous execution. Cancellation
+    /// is checked between batches; awaited operations must cooperate for prompt
+    /// cancellation.
+    ///
+    /// - Parameters:
+    ///   - suite: The definitions to select and execute.
+    ///   - iterations: Operations per selected benchmark, in `1...(2^53 - 1)`.
+    ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
+    ///   - matching: Selects names before setup, without constructing input.
+    /// - Throws: ``BenchmarkError`` for invalid definitions or an empty selection;
+    ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
+    ///   ``BenchmarkCleanupError`` for combined execution and cleanup failures.
+    ///   Failure aborts the run after cleanup.
     static func smokeAsync(
         _ suite: BenchmarkSuite,
         iterations: Int = 1,

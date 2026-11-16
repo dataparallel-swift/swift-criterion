@@ -15,13 +15,26 @@
 import Foundation
 
 public extension BenchmarkRunner {
-    /// Executes every selected placement independently. Complete comparisons use
-    /// shuffled rounds; partial selections run independently. Names may repeat.
-    /// Selected async operations are rejected before any setup. Unsupported members
-    /// are reported; a comparison containing one has no paired estimate/rounds.
-    /// Progress is synchronous on caller isolation, outside timing, at unit
-    /// boundaries only. Completion follows successful teardown; failure aborts
-    /// without completing that unit. See BenchmarkProgressEvent for payloads.
+    /// Measures selected suite members and comparisons.
+    ///
+    /// Complete selected comparisons use shuffled matched rounds. Partially selected
+    /// comparisons run independently. Unsupported members are recorded; comparisons
+    /// containing one have no matched rounds or available ratio estimate.
+    ///
+    /// Selected asynchronous operations are rejected before any setup runs.
+    ///
+    /// - Parameters:
+    ///   - suite: The definitions to select and execute.
+    ///   - configuration: Calibration, sampling and analysis settings.
+    ///   - comparisonSeed: Overrides member-order seeds for all comparisons.
+    ///   - progress: Optional synchronous notifications outside timing. Completion
+    ///     follows successful cleanup. See ``BenchmarkProgressEvent``.
+    ///   - matching: Selects names before setup, without constructing input.
+    /// - Returns: Complete evidence for the selected suite.
+    /// - Throws: ``BenchmarkError`` for invalid definitions or an empty selection;
+    ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
+    ///   ``BenchmarkCleanupError`` for combined execution and cleanup failures.
+    ///   Failure aborts the run after cleanup.
     static func run(
         _ suite: BenchmarkSuite,
         configuration: BenchmarkConfiguration = .standard,
@@ -106,8 +119,21 @@ public extension BenchmarkRunner {
         return evidence.finish(selection)
     }
 
-    /// Fixed-count execution without timing/statistics. Every selected occurrence
-    /// gets setup and teardown; unsupported definitions are skipped.
+    /// Runs a fixed number of operations for each selected suite member.
+    ///
+    /// This checks execution without timing, calibration or statistical analysis.
+    /// Unsupported definitions are skipped. Keep correctness assertions in your tests.
+    ///
+    /// Selected asynchronous operations are rejected before any setup runs.
+    ///
+    /// - Parameters:
+    ///   - suite: The definitions to select and execute.
+    ///   - iterations: Operations per selected benchmark, in `1...(2^53 - 1)`.
+    ///   - matching: Selects names before setup, without constructing input.
+    /// - Throws: ``BenchmarkError`` for invalid definitions or an empty selection;
+    ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
+    ///   ``BenchmarkCleanupError`` for combined execution and cleanup failures.
+    ///   Failure aborts the run after cleanup.
     static func smoke(
         _ suite: BenchmarkSuite,
         iterations: Int = 1,
