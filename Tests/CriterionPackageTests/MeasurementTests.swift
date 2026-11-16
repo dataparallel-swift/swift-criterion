@@ -415,3 +415,79 @@ func directSetupErrorsAndInvalidGroupNamesHaveNoOperationEffects() throws {
     }
     #expect(!setupRan)
 }
+
+@Test(arguments: [10, 0, -10])
+func headlineEstimateRetainsRegressionAvailability(slope: Int) throws {
+    let result = try MeasurementEngine.collect(
+        name: "estimate",
+        configuration: smallConfiguration(warmup: 0),
+        warmup: { _ in }
+    ) { count in
+        try BatchObservation(iterations: count, elapsedNanoseconds: UInt64(100 + slope * count))
+    }
+
+    let estimate = result.estimate
+    #expect(estimate.interval == result.statistics.slopeBootstrap)
+    if slope > 0 {
+        #expect(estimate.nanosecondsPerOperation == Double(slope))
+        #expect(estimate.unavailableReason == nil)
+        guard case let .available(lower, upper, diagnostics) = estimate.interval else {
+            Issue.record("interval unavailable")
+            return
+        }
+        #expect(lower == Double(slope) && upper == Double(slope))
+        #expect(diagnostics.accepted == result.configuration.statistics.resamples)
+    } else {
+        #expect(estimate.nanosecondsPerOperation == nil)
+        #expect(estimate.unavailableReason == .nonPositiveSlope)
+        #expect(result.statistics.regression.fit?.slopeNanoseconds == Double(slope))
+        guard case .unavailable(.regressionUnavailable, _) = estimate.interval else {
+            Issue.record("invalid regression has an interval")
+            return
+        }
+    }
+}
+
+@Test
+func headlineEstimateSurvivesBootstrapBudgetExhaustion() throws {
+    let result = try MeasurementEngine.collect(
+        name: "limited-bootstrap",
+        configuration: .init(
+            samples: 2,
+            targetSampleNanoseconds: 1,
+            batchMultipliers: [1, 2],
+            warmupIterations: 0,
+            statistics: .init(resamples: 20, maximumAttempts: 20)
+        ),
+        warmup: { _ in }
+    ) { count in
+        try BatchObservation(iterations: count, elapsedNanoseconds: UInt64(10 * count))
+    }
+
+    #expect(result.estimate.nanosecondsPerOperation == 10)
+    #expect(result.estimate.unavailableReason == nil)
+    #expect(result.estimate.interval == result.statistics.slopeBootstrap)
+    guard case let .unavailable(.attemptBudgetExhausted, diagnostics) = result.estimate.interval else {
+        Issue.record("expected an exhausted bootstrap budget")
+        return
+    }
+    #expect(diagnostics.accepted > 0 && diagnostics.accepted < 20)
+    #expect(diagnostics.attempted == 20)
+}
+
+@Test
+func definitionAvailabilitySurvivesQualification() throws {
+    let synchronous = Benchmark("sync") { 1 }
+    let asynchronous = Benchmark("async") { () async -> Int in 1 }
+    let unavailable = Benchmark.unsupported("gpu", reason: "no device")
+    let definitions = [synchronous, asynchronous, unavailable]
+    let grouped = try BenchmarkRunner.qualified(BenchmarkGroup("group", benchmarks: definitions))
+    let suite = try BenchmarkSuite(comparisons: [
+        BenchmarkComparison("comparison", baseline: synchronous, contenders: [asynchronous, unavailable]),
+    ])
+
+    for qualified in [definitions, grouped, suite.definitions] {
+        #expect(qualified.map(\.unsupportedReason) == [nil, nil, "no device"])
+        #expect(qualified.map(\.execution) == [.synchronous, .asynchronous, nil])
+    }
+}

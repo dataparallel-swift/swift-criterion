@@ -42,7 +42,6 @@ public extension Benchmark {
     ) {
         self.name = name
         self.description = description
-        unsupportedReason = nil
         body = .asynchronous {
             let input = try await setup()
             return PreparedAsyncBenchmark(
@@ -65,7 +64,6 @@ public extension Benchmark {
     ) {
         self.name = name
         self.description = description
-        unsupportedReason = nil
         body = .asynchronous {
             let input = try await setup()
             return PreparedAsyncBenchmark(

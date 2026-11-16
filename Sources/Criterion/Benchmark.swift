@@ -34,7 +34,14 @@ public struct Benchmark {
     public let name: String
     /// Optional description of one complete invocation, including any internal loop.
     public let description: String?
-    public let unsupportedReason: String?
+
+    /// The declared reason an implementation is unavailable; nil for executable definitions.
+    public var unsupportedReason: String? {
+        switch body {
+        case let .unsupported(reason): reason
+        case .synchronous, .asynchronous: nil
+        }
+    }
 
     @usableFromInline
     let body: BenchmarkBody
@@ -65,7 +72,6 @@ public struct Benchmark {
     ) {
         self.name = name
         self.description = description
-        self.unsupportedReason = nil
         self.body = .synchronous {
             let input = try setup()
             return PreparedBenchmark(
@@ -88,7 +94,6 @@ public struct Benchmark {
     ) {
         self.name = name
         self.description = description
-        unsupportedReason = nil
         body = .synchronous {
             let input = try setup()
             return PreparedBenchmark(
@@ -126,7 +131,6 @@ public struct Benchmark {
         Self(
             name: name,
             description: description,
-            unsupportedReason: reason,
             body: .unsupported(reason)
         )
     }
@@ -318,7 +322,6 @@ public enum BenchmarkRunner {
             Benchmark(
                 name: "\(group.name)/\($0.name)",
                 description: $0.description,
-                unsupportedReason: $0.unsupportedReason,
                 body: $0.body
             )
         }
@@ -329,12 +332,10 @@ extension Benchmark {
     init(
         name: String,
         description: String? = nil,
-        unsupportedReason: String? = nil,
         body: BenchmarkBody
     ) {
         self.name = name
         self.description = description
-        self.unsupportedReason = unsupportedReason
         self.body = body
     }
 }

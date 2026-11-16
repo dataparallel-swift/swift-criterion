@@ -36,17 +36,17 @@ extension BenchmarkCommand {
                 }
                 continue
             }
-            switch result.statistics.regression {
-            case let .available(fit):
-                var row = "\(label(entry.id)): \(number(fit.slopeNanoseconds)) ns/op"
-                switch result.statistics.slopeBootstrap {
+            let estimate = result.estimate
+            if let ns = estimate.nanosecondsPerOperation {
+                var row = "\(label(entry.id)): \(number(ns)) ns/op"
+                switch estimate.interval {
                 case let .available(lower, upper, _):
                     row += " (95% CI \(number(lower))…\(number(upper)))"
                 case let .unavailable(reason, _):
                     row += " (CI unavailable: \(reason.rawValue))"
                 }
                 rows.append(row)
-            case let .unavailable(reason, _):
+            } else if let reason = estimate.unavailableReason {
                 rows.append("\(label(entry.id)): timing unavailable (\(reason.rawValue))")
             }
         }

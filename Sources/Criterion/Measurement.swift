@@ -83,6 +83,46 @@ public struct BenchmarkResult: Sendable, Equatable, Codable {
     public let batchMultipliers: [Int]
     public let samples: [BatchObservation]
     public let statistics: TimingStatistics
+
+    /// The regression timing estimate and its bootstrap interval, including
+    /// explicit reasons when either is unavailable.
+    public var estimate: BenchmarkEstimate {
+        BenchmarkEstimate(regression: statistics.regression, interval: statistics.slopeBootstrap)
+    }
+}
+
+/// A read-only view of a result's timing estimate. Obtain this through
+/// ``BenchmarkResult/estimate``; detailed fit diagnostics remain in
+/// ``BenchmarkResult/statistics``. This view is derived and is not persisted.
+public struct BenchmarkEstimate: Sendable, Equatable {
+    private let regression: RegressionAnalysis
+
+    /// The positive OLS slope in nanoseconds per complete operation, or nil
+    /// when regression cannot supply a timing estimate.
+    public var nanosecondsPerOperation: Double? {
+        switch regression {
+        case let .available(fit): fit.slopeNanoseconds
+        case .unavailable: nil
+        }
+    }
+
+    /// Why the point estimate is unavailable; nil when it is available.
+    public var unavailableReason: RegressionFailure? {
+        switch regression {
+        case .available: nil
+        case let .unavailable(reason, _): reason
+        }
+    }
+
+    /// The 95% pairs-bootstrap interval in nanoseconds per operation, or its
+    /// failure reason and diagnostics. Interval failure does not remove an
+    /// available point estimate; resampled bounds may be nonpositive.
+    public let interval: SlopeBootstrap
+
+    init(regression: RegressionAnalysis, interval: SlopeBootstrap) {
+        self.regression = regression
+        self.interval = interval
+    }
 }
 
 /// Shared synchronous kernel boundaries. These are internal serialized helpers,

@@ -115,7 +115,6 @@ extension Benchmark {
         Self(
             name: "\(prefix)/\(name)",
             description: description,
-            unsupportedReason: unsupportedReason,
             body: body
         )
     }

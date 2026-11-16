@@ -28,6 +28,14 @@ let benchmark = Benchmark("sum", setup: { [1, 2, 3] }) { values in values.reduce
 try BenchmarkRunner.smoke([benchmark])
 let result = try BenchmarkRunner.run([benchmark], configuration: configuration)
 precondition(result.count == 1 && result[0].samples.count == 4)
+let estimate: BenchmarkEstimate = result[0].estimate
+if let ns = estimate.nanosecondsPerOperation {
+    precondition(ns > 0 && estimate.unavailableReason == nil)
+} else {
+    precondition(estimate.unavailableReason != nil)
+}
+
+precondition(estimate.interval == result[0].statistics.slopeBootstrap)
 
 enum ConsumerFailure: Error, Equatable { case rejected(Int) }
 struct TypedOperation: BenchmarkOperation {

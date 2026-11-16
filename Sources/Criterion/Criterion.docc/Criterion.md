@@ -29,6 +29,7 @@ CriterionCLI supplies the standalone executable interface.
 ### Inspect evidence
 
 - ``BenchmarkResult``
+- ``BenchmarkEstimate``
 - ``CalibrationRecord``
 - ``CalibrationTermination``
 - ``BatchObservation``

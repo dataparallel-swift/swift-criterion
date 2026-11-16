@@ -13,6 +13,14 @@ let sum = Benchmark("sum", setup: { (0..<1024).map(Double.init) }) { values in
     values.reduce(0, +)
 }
 let results = try BenchmarkRunner.run([sum])
+for result in results {
+    let estimate = result.estimate
+    if let ns = estimate.nanosecondsPerOperation {
+        print("\(result.name): \(ns) ns/op")
+    } else if let reason = estimate.unavailableReason {
+        print("\(result.name): estimate unavailable (\(reason))")
+    }
+}
 ```
 
 Build your executable in release mode. See the

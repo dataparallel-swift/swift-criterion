@@ -18,10 +18,10 @@ let sum = Benchmark("sum", setup: {
 
 let results = try BenchmarkRunner.run([sum])
 for result in results {
-    switch result.statistics.regression {
-    case .available(let fit):
-        print("\(result.name): \(fit.slopeNanoseconds) ns/op")
-    case .unavailable(let reason, _):
+    let estimate = result.estimate
+    if let ns = estimate.nanosecondsPerOperation {
+        print("\(result.name): \(ns) ns/op")
+    } else if let reason = estimate.unavailableReason {
         print("\(result.name): estimate unavailable (\(reason))")
     }
 }
@@ -36,6 +36,11 @@ loop, such as ten updates, is part of that operation's workload.
 See ``Benchmark`` for fixture ownership and observation semantics, and
 ``BenchmarkRunner`` for selection and failure behavior. Choose explicit settings
 with ``BenchmarkConfiguration`` when the default run length is unsuitable.
+
+The result's ``BenchmarkResult/estimate`` provides the point estimate and
+bootstrap interval with explicit unavailable reasons. An unavailable interval
+does not discard an available point estimate. Use ``BenchmarkResult/statistics``
+for detailed regression and bootstrap diagnostics.
 
 ## Measure a small concrete operation
 
