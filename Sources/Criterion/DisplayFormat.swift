@@ -1,0 +1,115 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Foundation
+
+/// Duration precision shared by the command line and HTML report, which each
+/// keep their own layout. The unit is the largest that fits. Decimals resolve a
+/// positive interval width, up to three or, below one in the unit, up to three
+/// significant digits; without a width they take that limit. Estimates keep at
+/// least three significant digits below one, so a small estimate never rounds
+/// to zero however wide its interval.
+package struct DurationFormat: Sendable {
+    package let scale: Double
+    package let unit: String
+    package let decimals: Int
+
+    package init(_ nanoseconds: Double, interval: SlopeBootstrap? = nil) {
+        switch nanoseconds.magnitude {
+        case 1e9...: (scale, unit) = (1e9, "s")
+        case 1e6...: (scale, unit) = (1e6, "ms")
+        case 1e3...: (scale, unit) = (1e3, "µs")
+        default: (scale, unit) = (1, "ns")
+        }
+
+        let limit = max(3, significantDecimals(nanoseconds / scale))
+        if case let .available(lower, upper, _)? = interval, upper > lower {
+            decimals = max(0, min(limit, 1 - Int(floor(log10((upper - lower) / scale)))))
+        } else {
+            decimals = limit
+        }
+    }
+
+    /// A value such as an interval bound in this format's unit, without the unit.
+    package func callAsFunction(_ nanoseconds: Double) -> String {
+        fixedPoint(nanoseconds / scale, decimals)
+    }
+
+    /// An estimate in this format's unit, without the unit.
+    package func estimate(_ nanoseconds: Double) -> String {
+        fixedPoint(nanoseconds / scale, max(decimals, significantDecimals(nanoseconds / scale)))
+    }
+}
+
+/// Comparison-ratio precision shared by the command line and HTML report.
+/// Decimals resolve a positive interval width with two to four; otherwise three
+/// are shown. More decimals keep each displayed ratio nonzero and on its own side
+/// of one, so a narrow interval never reads as touching 1×. A ratio too close to
+/// 0 or 1 for fixed point shows its shortest exact form. Estimates also keep at
+/// least three significant digits below one.
+package struct RatioFormat: Sendable {
+    package let decimals: Int
+
+    /// A ratio without an interval.
+    package init() {
+        decimals = 3
+    }
+
+    package init(lower: Double, upper: Double) {
+        let width = upper > lower ? max(2, min(4, 1 - Int(floor(log10(upper - lower))))) : 3
+        decimals = distinctDecimals(upper, from: distinctDecimals(lower, from: width))
+    }
+
+    /// An interval bound in this format, without the multiplication sign.
+    package func callAsFunction(_ ratio: Double) -> String {
+        distinctText(ratio, decimals)
+    }
+
+    /// An estimate in this format, without the multiplication sign.
+    package func estimate(_ ratio: Double) -> String {
+        distinctText(ratio, distinctDecimals(ratio, from: max(decimals, significantDecimals(ratio))))
+    }
+}
+
+/// Decimals for three significant digits of a magnitude below one; zero otherwise.
+private func significantDecimals(_ value: Double) -> Int {
+    let magnitude = value.magnitude
+    return magnitude > 0 && magnitude < 1 ? 2 - Int(floor(log10(magnitude))) : 0
+}
+
+/// The most decimals the ratio search adds. Twelve separate any ratio at least
+/// 10⁻¹² from 0 and 1, and keep ratios below 1000 within the roughly 15
+/// significant digits that localized formatting prints on macOS; it pads zeros
+/// beyond that.
+private let maximumDistinctDecimals = 12
+
+/// The fewest decimals, from `decimals` up to the maximum, at which a ratio that
+/// is neither 0 nor 1 no longer displays as either; otherwise `decimals`.
+private func distinctDecimals(_ ratio: Double, from decimals: Int) -> Int {
+    (decimals ... max(decimals, maximumDistinctDecimals)).first { !readsAsZeroOrOne(ratio, $0) } ?? decimals
+}
+
+/// A ratio in fixed point, or its shortest exact form when fixed point would show
+/// 0 or 1. Rounding cannot cross 0 or 1, so a fixed-point ratio keeps its side.
+private func distinctText(_ ratio: Double, _ decimals: Int) -> String {
+    readsAsZeroOrOne(ratio, decimals) ? String(ratio) : fixedPoint(ratio, decimals)
+}
+
+private func readsAsZeroOrOne(_ ratio: Double, _ decimals: Int) -> Bool {
+    ratio != 0 && ratio != 1 && [0.0, 1.0].contains { fixedPoint($0, decimals) == fixedPoint(ratio, decimals) }
+}
+
+private func fixedPoint(_ value: Double, _ decimals: Int) -> String {
+    String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), value)
+}

@@ -55,6 +55,10 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
 @Test func commandParserRejectsMalformedAndConflictingOptions() throws {
     for arguments in [
         ["--unknown"],
+        ["--compact", "--detailed"],
+        ["--detailed", "--compact"],
+        ["--compact", "--compact"],
+        ["--detailed", "--detailed"],
         ["--samples"],
         ["--samples", "abc"],
         ["--samples", "-1"],
@@ -72,7 +76,14 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
     ] {
         #expect(throws: (any Error).self) { try BenchmarkArguments(arguments) }
     }
-    let parsed = try BenchmarkArguments(quickArguments + ["--seed", "17", "--bootstrap-seed", "19", "--round-seed", "23"])
+
+    #expect(try BenchmarkArguments([]).view == .compact)
+    #expect(try BenchmarkArguments(["--compact"]).view == .compact)
+    #expect(try BenchmarkArguments(["--detailed"]).view == .detailed)
+
+    let parsed = try BenchmarkArguments(
+        quickArguments + ["--seed", "17", "--bootstrap-seed", "19", "--round-seed", "23"]
+    )
     #expect(parsed.configuration.samples == 5 && parsed.configuration.targetSampleNanoseconds == 1000)
     #expect(
         parsed.configuration.scheduleSeed == 17
@@ -260,8 +271,8 @@ func commandPreflightRejectsNondirectoryParentAndCleansSuccessfulProbe() async t
     #expect(try measured.publish() == nil)
 }
 
-@Test @MainActor
-func commandStreamsCompletedUnitsWithFinalReportFormatting() async throws {
+@Test(arguments: [false, true]) @MainActor
+func commandStreamsCompletedUnitsWithFinalReportFormatting(detailed: Bool) async throws {
     var outputs: [String] = []
     var diagnostics: [String] = []
     var completedSetups = 0
@@ -273,11 +284,18 @@ func commandStreamsCompletedUnitsWithFinalReportFormatting() async throws {
         .init("pair", baseline: value, contenders: [value]),
         .init("unsupported", baseline: value, contenders: [.unsupported("gpu", reason: "absent")]),
     ])
-    let result = try await BenchmarkCommand.run(suite, arguments: quickArguments, output: {
-        outputs.append($0)
-        // A unit is delivered before any later unit's setup.
-        #expect(completedSetups == [1, 2, 2, 4, 5][outputs.count - 1])
-    }, errorOutput: { diagnostics.append($0) })
+
+    let result = try await BenchmarkCommand.run(
+        suite,
+        arguments: quickArguments + [detailed ? "--detailed" : "--compact"],
+        output: {
+            outputs.append($0)
+            // A unit is delivered before any later unit's setup.
+            #expect(completedSetups == [1, 2, 2, 4, 5][outputs.count - 1])
+        },
+        errorOutput: { diagnostics.append($0) }
+    )
+
     #expect(outputs.count == 5)
     #expect(outputs.joined(separator: "\n") == result.text)
     #expect(outputs[0].contains("same [occurrence 1]"))
@@ -313,7 +331,7 @@ func commandProgressDoesNotPublishFailedUnits() async throws {
             errorOutput: { diagnostics.append($0) }
         )
     }
-    #expect(output.count == 1 && output[0].hasPrefix("first:"))
+    #expect(output.count == 1 && output[0].hasPrefix("first "))
     #expect(diagnostics.filter { $0.hasPrefix("Running ") } == ["Running first…", "Running bad…"])
 }
 
@@ -344,6 +362,64 @@ func commandDebugWarningPolicyPreservesStampedMetadata() async throws {
         )
         if let document = result.document {
             #expect(document.provenance.buildConfiguration == .known("consumer flags"))
+        }
+    }
+}
+
+private func commandFixture(_ name: String) throws -> BenchmarkDocument {
+    let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
+    return try BenchmarkDocument.read(from: url)
+}
+
+@Test func compactTimingColumnsAlignAcrossDifferentNamesAndMagnitudes() throws {
+    let document = try commandFixture("available")
+    let names = ["sum/simple", "sum/complicated-but-fast"]
+    let labels = Dictionary(uniqueKeysWithValues: zip(document.benchmarks.map(\.id), names))
+    let text = BenchmarkCommand.render(
+        benchmarks: Array(document.benchmarks.prefix(2)),
+        comparisons: [],
+        estimates: [],
+        view: .compact,
+        nameWidth: names[1].count,
+        label: { labels[$0]! }
+    )
+
+    let rows = text.components(separatedBy: "\n")
+    #expect(rows.count == 2)
+    #expect(rows[0] == "sum/simple                   20.000 ns/op (95% CI 20.000–20.000, ±0.0%)")
+    #expect(rows[1] == "sum/complicated-but-fast     10.000 ns/op (95% CI 10.000–10.000, ±0.0%)")
+    #expect(
+        rows[0].range(of: " ns/op")?.lowerBound.utf16Offset(in: rows[0])
+            == rows[1].range(of: " ns/op")?.lowerBound.utf16Offset(in: rows[1])
+    )
+}
+
+@Test func detailedTimingUsesExistingEvidenceAndRetainsComparisons() throws {
+    let document = try commandFixture("available")
+    let text = BenchmarkCommand.render(document, view: .detailed)
+    #expect(text.contains("baseline\n  time          20.000 ns/op (95% CI 20.000–20.000, ±0.0%)"))
+    #expect(text.contains("  fit           R² 1.0000; intercept 5.000 ns"))
+    #expect(text.contains("  batch ns/op   median 23.750; p10–p90 22.500–25.000"))
+    #expect(text.contains("                mean 23.750; std dev 1.443"))
+    #expect(text.contains("  collection    4 samples; 2 iteration levels"))
+    #expect(text.contains(": contender vs baseline: 1.73× (95% CI 1.67–1.80; 4 rounds), contender 1.73× faster"))
+    #expect(!BenchmarkCommand.render(document).contains("batch ns/op"))
+}
+
+@Test(arguments: ["zero", "partial-bootstrap"])
+func timingViewsKeepUnavailableReasons(variant: String) throws {
+    let document = try commandFixture(variant)
+    for view in [BenchmarkArguments.View.compact, .detailed] {
+        let text = BenchmarkCommand.render(document, view: view)
+        if variant == "zero" {
+            #expect(text.contains("timing unavailable (nonPositiveSlope)"))
+            #expect(text.contains("comparison unavailable"))
+            if view == .detailed {
+                #expect(text.contains("R² unavailable; intercept 0.000 ns"))
+                #expect(text.contains("median 0.000"))
+            }
+        } else {
+            #expect(text.contains("20.000 ns/op (CI unavailable: attemptBudgetExhausted)"))
         }
     }
 }

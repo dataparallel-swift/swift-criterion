@@ -37,6 +37,12 @@ struct BenchmarkArguments {
         case smoke
     }
 
+    enum View {
+        case compact
+        case detailed
+    }
+
+    var view: View = .compact
     var action: Action = .measure
     var filters: [String] = []
     var smokeIterations = 1
@@ -71,6 +77,11 @@ struct BenchmarkArguments {
                 throw BenchmarkCommandError("duplicate option: \(option)")
             }
             switch option {
+            case "--compact", "--detailed":
+                guard !seen.contains(option == "--compact" ? "--detailed" : "--compact") else {
+                    throw BenchmarkCommandError("choose one of --compact and --detailed")
+                }
+                view = option == "--compact" ? .compact : .detailed
             case "--help":
                 action = .help
                 actions += 1

@@ -133,6 +133,7 @@ public enum BenchmarkCommand {
         }
 
         let names = selected.map(\.name)
+        let nameWidth = names.enumerated().map { label($1, at: $0, names: names).count }.max() ?? 0
         var completed = 0
         let result = try await BenchmarkRunner.runAsync(
             suite,
@@ -151,7 +152,10 @@ public enum BenchmarkCommand {
                         let text = render(
                             benchmarks: benchmarks,
                             comparisons: comparison.map { [$0] } ?? [],
-                            estimates: estimates, label: { labels[$0]! }
+                            estimates: estimates,
+                            view: options.view,
+                            nameWidth: nameWidth,
+                            label: { labels[$0]! }
                         )
                         output(text)
                     }
@@ -161,7 +165,7 @@ public enum BenchmarkCommand {
             matching: options.matches
         )
         let document = try result.document(provenance: metadata.provenance(result.identity, commandLine: [executableName] + arguments))
-        return .init(text: render(document), document: document, outputURL: outputURL)
+        return .init(text: render(document, view: options.view), document: document, outputURL: outputURL)
     }
 
     /// Runs the executable interface using process arguments and terminal output.
@@ -274,6 +278,8 @@ public enum BenchmarkCommand {
       --help, -h                Show help
       --list                    List selected names without setup
       --filter TEXT             Select literal name substrings (repeat for OR)
+      --compact                 Aligned timing rows (default)
+      --detailed                Timing, fit, batch distribution and collection details
       --smoke                   Execute without timing or statistical analysis
       --smoke-iterations N      Operations per smoke case (default 1)
       --samples N               Statistical batches per case (default 40, minimum 5)
@@ -293,6 +299,8 @@ public enum BenchmarkCommand {
 
     Completed results stream once to stdout; running status and DEBUG warnings use stderr.
     Comparison results arrive together after the group completes.
+    Choose one of --compact and --detailed; these affect only human-readable timing output.
+    Detailed percentiles describe batch averages, not individual invocation latencies.
 
     Publication failure exits nonzero. Complete JSON is saved to a recovery file
     in the system temporary directory, or printed to stderr if recovery fails.

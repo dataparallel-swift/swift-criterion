@@ -38,7 +38,8 @@ The following layers separate workload definitions from execution and process po
   failure. Only these targets depend on `CCriterionMemory`.
 - `CriterionCommandSupport` shares command provenance internally; it has no
   standalone product. Package-only Criterion interfaces reuse prepared operation
-  loops, fixture cleanup and file publication without exposing another user API.
+  loops, fixture cleanup, file publication, and the duration and ratio precision
+  shared by the command line and HTML report, without exposing another user API.
 - A consumer owns its kernels and fixtures in a shared benchmark-definition
   target. Thin timing and memory executable targets invoke the relevant
   runner. Only the memory executable links allocator instrumentation. SPM builds

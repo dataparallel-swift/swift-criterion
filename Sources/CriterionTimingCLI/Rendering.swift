@@ -16,11 +16,12 @@ import Criterion
 import Foundation
 
 extension BenchmarkCommand {
-    static func render(_ document: BenchmarkDocument) -> String {
+    static func render(_ document: BenchmarkDocument, view: BenchmarkArguments.View = .compact) -> String {
         let names = document.benchmarks.map(\.name)
         let labels = Dictionary(uniqueKeysWithValues: document.benchmarks.enumerated().map {
             ($1.id, label($1.name, at: $0, names: names))
         })
+        let nameWidth = labels.values.map(\.count).max() ?? 0
         let records = Dictionary(uniqueKeysWithValues: document.benchmarks.map { ($0.id, $0) })
 
         var rendered = Set<UUID>()
@@ -33,6 +34,8 @@ extension BenchmarkCommand {
                 benchmarks: members.map { records[$0]! },
                 comparisons: comparison.map { [$0] } ?? [],
                 estimates: document.comparisonEstimates.filter { $0.comparisonID == comparison?.id },
+                view: view,
+                nameWidth: nameWidth,
                 label: { labels[$0]! }
             ))
         }
@@ -48,44 +51,99 @@ extension BenchmarkCommand {
         benchmarks: [BenchmarkRecord],
         comparisons: [BenchmarkComparisonRecord],
         estimates: [BenchmarkComparisonEstimate],
+        view: BenchmarkArguments.View,
+        nameWidth: Int,
         label: (UUID) -> String
     ) -> String {
-        func number(_ value: Double) -> String {
-            String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
+        func number(_ value: Double, _ decimals: Int = 3) -> String {
+            String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), value)
         }
 
         var rows: [String] = []
         for entry in benchmarks {
+            let name = label(entry.id)
+            let prefix = view == .compact
+                ? name + String(repeating: " ", count: max(0, nameWidth - name.count) + 2)
+                : "  time          "
             guard let result = entry.result else {
                 if case let .unsupported(reason) = entry.outcome {
-                    rows.append("\(label(entry.id)): unsupported (\(reason))")
+                    rows.append(
+                        view == .compact ? "\(prefix)unsupported: \(reason)" : "\(name)\n  unsupported   \(reason)\n"
+                    )
                 }
                 continue
             }
+            if view == .detailed {
+                rows.append(name)
+            }
             let estimate = result.estimate
             if let ns = estimate.nanosecondsPerOperation {
-                var row = "\(label(entry.id)): \(number(ns)) ns/op"
+                let duration = DurationFormat(ns, interval: estimate.interval)
+                let time = duration.estimate(ns)
+                let padding = view == .compact ? String(repeating: " ", count: max(0, 9 - time.count)) : ""
+                var row = "\(prefix)\(padding)\(time) \(duration.unit)/op"
                 switch estimate.interval {
                 case let .available(lower, upper, _):
-                    row += " (95% CI \(number(lower))…\(number(upper)))"
+                    row += " (95% CI \(duration(lower))–\(duration(upper)), "
+                        + "±\(number(100 * (upper - lower) / 2 / ns, 1))%)"
                 case let .unavailable(reason, _):
                     row += " (CI unavailable: \(reason.rawValue))"
                 }
                 rows.append(row)
             } else if let reason = estimate.unavailableReason {
-                rows.append("\(label(entry.id)): timing unavailable (\(reason.rawValue))")
+                rows.append("\(prefix)timing unavailable (\(reason.rawValue))")
+            }
+            if view == .detailed {
+                let statistics = result.statistics
+                if let fit = statistics.regression.fit {
+                    let rSquared = fit.rSquared.map {
+                        String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), $0)
+                    } ?? "unavailable"
+                    let intercept = DurationFormat(fit.interceptNanoseconds)
+                    rows.append(
+                        "  fit           R² \(rSquared); "
+                            + "intercept \(intercept(fit.interceptNanoseconds)) \(intercept.unit)"
+                    )
+                } else {
+                    rows.append("  fit           unavailable")
+                }
+                let summary = statistics.descriptive
+                let batch = DurationFormat(summary.median)
+                rows.append(
+                    "  batch \(batch.unit)/op   median \(batch(summary.median)); "
+                        + "p10–p90 \(batch(summary.p10))–\(batch(summary.p90))"
+                )
+                let deviation = summary.standardDeviation.map { batch($0) } ?? "unavailable"
+                rows.append("                mean \(batch(summary.mean)); std dev \(deviation)")
+                let levels = Set(result.samples.map(\.iterations)).count
+                rows.append("  collection    \(summary.count) samples; \(levels) iteration levels")
+                rows.append("")
             }
         }
 
         for estimate in estimates {
             let comparison = comparisons.first { $0.id == estimate.comparisonID }!
+            let pair = "\(label(estimate.contenderID)) vs \(label(comparison.baselineID))"
             switch estimate.estimate {
             case let .available(median, lower, upper, rounds, _):
+                // Baseline time ÷ contender time; above one favours the contender.
+                let ratio = RatioFormat(lower: lower, upper: upper)
+                // A slowdown reads as the reciprocal factor, so its precision comes from the reciprocal interval.
+                let slowdown = RatioFormat(lower: 1 / upper, upper: 1 / lower)
+                let reading = if lower <= 1, upper >= 1 {
+                    "no detectable difference"
+                } else if lower > 1 {
+                    "contender \(ratio.estimate(median))× faster"
+                } else {
+                    "contender \(slowdown.estimate(1 / median))× slower"
+                }
                 rows.append(
-                    "\(comparison.name): \(label(comparison.baselineID))/\(label(estimate.contenderID)) \(number(median))× (95% CI \(number(lower))…\(number(upper)); \(rounds) rounds)"
+                    "\(comparison.name): \(pair): \(ratio.estimate(median))× "
+                        + "(95% CI \(ratio(lower))–\(ratio(upper)); "
+                        + "\(rounds) rounds), \(reading)"
                 )
             case let .unavailable(reason):
-                rows.append("\(comparison.name): \(label(estimate.contenderID)) comparison unavailable (\(reason))")
+                rows.append("\(comparison.name): \(pair): comparison unavailable (\(reason))")
             }
         }
 

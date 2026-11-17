@@ -139,9 +139,9 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     let measured = try invokeStreamingCommand([executable] + arguments + ["--output", output.path], scratch: scratch)
     try #require(measured.status == 0, "Command failed: \(measured.output)")
     let lines = measured.output.split(separator: "\n")
-    #expect(lines.filter { $0.hasPrefix("first:") }.count == 1)
-    #expect(lines.filter { $0.hasPrefix("later:") }.count == 1)
-    #expect(lines.filter { $0.hasPrefix("gpu:") }.count == 1)
+    #expect(lines.filter { $0.hasPrefix("first ") }.count == 1)
+    #expect(lines.filter { $0.hasPrefix("later ") }.count == 1)
+    #expect(lines.filter { $0.hasPrefix("gpu ") && $0.contains("unsupported: ") }.count == 1)
     #expect(lines.last == "JSON: \(output.path)")
     #expect(!measured.output.contains("Running ") && !measured.output.contains("warning:"))
     #expect(measured.diagnostics.split(separator: "\n") == ["Running first…", "Running later…", "Running gpu…"])
@@ -181,8 +181,11 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(try FileManager.default.contentsOfDirectory(atPath: unwritable.path).isEmpty)
 
     let race = scratch.appendingPathComponent("occupied.json")
-    let publication = try invoke([executable] + arguments + ["--output", race.path], environment: ["CRITERION_OCCUPY_OUTPUT": race.path])
-    #expect(publication.status == 1 && publication.output.contains("first:"))
+    let publication = try invoke(
+        [executable] + arguments + ["--output", race.path],
+        environment: ["CRITERION_OCCUPY_OUTPUT": race.path]
+    )
+    #expect(publication.status == 1 && publication.output.contains("first "))
     #expect(publication.output.contains(race.path))
     let recoveryLine = try #require(publication.output.split(separator: "\n").first {
         $0.hasPrefix("Complete benchmark JSON recovered to: ")

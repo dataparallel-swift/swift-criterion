@@ -64,6 +64,20 @@ at the end. Writes are immediate, including when stdout is redirected. If a late
 benchmark fails, earlier rows remain visible, but there is no complete result
 document. Optional JSON publication starts only after the whole run succeeds.
 
+Use `--compact` (the default) for one aligned timing row per benchmark, with
+names aligned across the selected cases and ns/op estimates right-aligned in a
+minimum-width column. Very large estimates expand that column without truncation.
+Use `--detailed` for the slope and its 95% confidence interval, diagnostic R² and
+intercept, batch-average median/p10/p90/mean/standard deviation, and sample and
+iteration-level counts. Choose only one view flag. Both views retain comparison
+ratios and explicit unavailable results; neither changes collection or JSON evidence.
+The view flags do not change help, listing or smoke output.
+
+Detailed distribution statistics describe **batch-average ns/op**, not individual
+invocation latencies. Batch sizes vary, so these summaries also depend on the
+collection schedule. Only the slope and comparison estimates have confidence
+intervals; descriptive summaries and R² do not.
+
 `run` is silent by default. Supply its `output` callback for completed result blocks
 and `errorOutput` for status and warnings. Its returned `text` still contains the
 complete report. Criterion's suite runners also accept a `progress` callback for
