@@ -3,7 +3,7 @@
 This explanation describes the version 3 persistence model for contributors.
 For public usage, see [Persist benchmark
 results](../Sources/Criterion/Criterion.docc/PersistingResults.md) and the API
-reference. BenchmarkSuite collects shuffled matched rounds and CriterionCLI
+reference. BenchmarkSuite collects shuffled matched rounds and CriterionTimingCLI
 publishes their documents from a standalone executable.
 
 ## Document boundary
@@ -53,10 +53,12 @@ these conventions.
 Provenance evidence uses an explicit `status` of `known` with `value`, or
 `unavailable` with `reason`. Missing source revision or build information must
 have an unavailable reason; an absent dirty flag means unknown, not clean.
-Provenance includes the Criterion source alongside consumer sources. Toolchain,
-OS, architecture, processor count, build configuration, command line and
-intentionally selected environment entries are caller supplied. The library
-neither spawns discovery commands nor captures the entire environment.
+Provenance includes the Criterion source alongside consumer sources. The library
+types take every field from the caller. The command layer fills OS (with the
+macOS build or Linux kernel release), architecture and processor count, and
+defaults the toolchain and build configuration to values inferred at compile
+time; source revisions and environment entries remain caller supplied. Nothing
+spawns discovery commands or captures the entire environment.
 
 A suite collection invocation shares a generated run UUID, logical process UUID
 and Unix wall-clock start time. Direct calls create separate runs. The process
@@ -152,7 +154,7 @@ must support hard links; this is atomic publication, not a power-loss
 durability guarantee.
 
 `BenchmarkDocument.preflightWrite(to:)` tests a new destination by creating,
-hard-linking and removing a probe in the parent directory. CriterionCLI
+hard-linking and removing a probe in the parent directory. CriterionTimingCLI
 performs this check before setup. The check does not reserve the destination:
 space, permissions and directory contents may change during collection.
 Preflight and publication failures carry the requested URL in

@@ -4,7 +4,7 @@ This document explains the design for contributors. Criterion implements
 sync/async operation definitions, library runners, calibrated batch timing,
 statistical analysis, versioned result documents and explicit comparison
 analysis. An independent consumer builds and runs the API. BenchmarkSuite
-collects shuffled matched rounds, and CriterionCLI supplies a standalone
+collects shuffled matched rounds, and CriterionTimingCLI supplies a standalone
 executable interface. Public API comments own exact implemented contracts; the
 [measurement explanation](MEASUREMENT.md) covers collection and analysis
 internals. The [result model](RESULTS.md) explains persistence, provenance and
@@ -13,8 +13,8 @@ comparison validation.
 ## Scope and composition
 
 The first release provides calibrated timing, statistical analysis, structured
-results and a small runner. Separate-process memory instrumentation follows.
-The isolated allocator backend and proposed integration are described in
+results and a small runner, plus separate-process memory instrumentation.
+The allocator backend and runner integration are described in
 [Memory measurement](MEMORY.md). KDE/ECDF visualization and rich reports follow
 memory measurement. Dedicated mutable-input/reset policies, built-in answer
 validators, additional collection modes and native-suite import are deferred
@@ -24,16 +24,23 @@ The package starts at Swift 6.3, with Linux as its authoritative development
 environment and native macOS 14 or newer support. See [development and
 validation](DEVELOPMENT.md).
 
-Three layers separate workload definitions from execution and process policy:
+The following layers separate workload definitions from execution and process policy:
 
 - `Criterion` contains benchmark definitions and groups, library execution,
   calibration and scheduling, statistics, and result generation.
-- `CriterionCLI` provides the executable interface: argument parsing, selection,
+- `CriterionTimingCLI` provides the executable interface: argument parsing, selection,
   rendering/persistence and exit status. Library calls take explicit configuration
   and return structured results without reading process arguments or requiring
   files or process exit.
+- `CriterionMemory` provides fixed-count current-process memory collection and
+  separate evidence documents. `CriterionMemoryCLI` runs sequential fresh workers
+  and publishes individual records, including an explicit completed prefix after
+  failure. Only these targets depend on `CCriterionMemory`.
+- `CriterionCommandSupport` shares command provenance internally; it has no
+  standalone product. Package-only Criterion interfaces reuse prepared operation
+  loops, fixture cleanup and file publication without exposing another user API.
 - A consumer owns its kernels and fixtures in a shared benchmark-definition
-  target. Thin timing and, later, memory executable targets invoke the relevant
+  target. Thin timing and memory executable targets invoke the relevant
   runner. Only the memory executable links allocator instrumentation. SPM builds
   these ordinary targets; a benchmark plugin is not the execution interface.
 
@@ -106,7 +113,7 @@ operations is meaningful. Names may repeat and never identify results. Each
 placement gets independent setup and cleanup. Cross-process campaign
 coordination is outside the initial library scope.
 
-Only calibrated batches are initially collected. A future individual-operation
+Timing collects calibrated batches; memory uses explicit fixed operation counts. A future individual-operation
 collector would have a distinct observation/statistical contract; repeated
 observations with count one cannot identify an OLS slope. Do not synthesize
 future collection/import APIs before a concrete integration requires them.

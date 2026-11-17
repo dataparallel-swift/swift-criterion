@@ -9,12 +9,12 @@ Use ``BenchmarkCommand``'s `run` overloads for explicit arguments and error hand
 `run` preflights `--output` but does not publish. Keep the returned result and call
 ``BenchmarkCommandResult/publish()`` separately:
 
-Import your shared definition target alongside `CriterionCLI` and Foundation.
+Import your shared definition target alongside `CriterionTimingCLI` and Foundation.
 The example assumes it exposes `makeBenchmarks()`.
 
 ```swift
 import BenchmarkDefinitions
-import CriterionCLI
+import CriterionTimingCLI
 import Foundation
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -89,6 +89,8 @@ successful document.
 Direct library callers can use `BenchmarkRunner.run`/`runAsync` on an array or a suite. Array runs return measured
 results; suite runs additionally retain unsupported and comparison evidence.
 
-Stamp toolchain, build flags, revisions and intentional environment settings with
-``BenchmarkCommandMetadata``. Unstamped values are explicitly unavailable. A future
-memory executable can import a shared definition target without CriterionCLI.
+Results record the OS, architecture, processor count, and the Swift compiler and
+build configuration inferred when Criterion was compiled. Stamp source revisions,
+other build details and intentional environment settings with
+``BenchmarkCommandMetadata``; unstamped revisions are explicitly unavailable. A future
+memory executable can import a shared definition target without CriterionTimingCLI.

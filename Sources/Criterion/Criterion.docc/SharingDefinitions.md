@@ -45,6 +45,6 @@ and run them there. Async runners inherit caller isolation by default; see
 <doc:AsyncBenchmarks> for examples. The same factory approach works for a throwing
 function returning ``BenchmarkSuite``.
 
-For the executable interface, see CriterionCLI's standalone executable tutorial.
+For the executable interface, see CriterionTimingCLI's standalone executable tutorial.
 The repository's `Examples/Comparisons` package demonstrates a shared definition
 target with independent correctness tests.

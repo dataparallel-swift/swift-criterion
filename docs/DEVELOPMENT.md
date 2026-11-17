@@ -13,7 +13,7 @@ scripts/build-linux.sh
 scripts/test-linux.sh
 ```
 
-The package test builds and runs a standalone consumer of both library products
+The package test builds and runs a standalone consumer of the timing library products
 in release mode, using a temporary independent scratch directory. This verifies
 product resolution, imports, linking, smoke execution and calibrated
 collection. It also exercises mixed async execution, caller isolation with
@@ -100,7 +100,8 @@ sync/async typed repetition helpers.
 scripts/build-docs.sh
 ```
 
-This builds both Criterion and CriterionCLI, extracts public symbol graphs and
+This builds Criterion, CriterionTimingCLI, CriterionMemory and CriterionMemoryCLI,
+extracts public symbol graphs and
 converts their DocC catalogs with warnings treated as errors. Archives include
 the LMDB navigator index used by Xcode as well as static HTML for browser
 viewing. Open a `.doccarchive` in Xcode's documentation viewer, or serve it
@@ -108,7 +109,7 @@ locally:
 
 ```sh
 scripts/build-docs.sh --serve
-scripts/build-docs.sh --serve --module CriterionCLI
+scripts/build-docs.sh --serve --module CriterionTimingCLI
 ```
 
 The script prints a localhost URL and runs until Ctrl-C. Python 3 is required
@@ -179,7 +180,7 @@ container wrapper is development tooling. The introductory Standalone example
 is a single closure-based executable. `--advanced` selects the Comparisons
 package, sharing a definition module between a thin main and correctness tests.
 SwiftFormat and SwiftLint include `Examples/`. `scripts/build-docs.sh`
-validates both Criterion and CriterionCLI catalogs with warnings as errors.
+validates all four public catalogs with warnings as errors.
 
 ## Result format fixtures
 
@@ -212,3 +213,17 @@ compiler. Do not run these probes with sanitizers or another allocator profiler.
 
 See [the memory explanation](MEMORY.md) for coverage and interpretation. These
 are backend checks, not an executable benchmark interface.
+
+## Check Swift memory integration
+
+Run `scripts/check-memory-integration.sh` for the authoritative Linux release
+consumer and subprocess checks. On macOS `--native` uses the selected host Swift
+6.3+ toolchain. These checks run separately from ordinary timing tests so allocator
+interposition cannot alter their behavior. The driver uses Swift/Foundation and
+requires no Python installation. Keep the C backend checks as an independent gate.
+
+Both examples now have `TimingBenchmarks` and `MemoryBenchmarks` products.
+`scripts/run-example.sh --memory` selects memory; combine with `--advanced` for
+shared comparison definitions. Build all four public DocC catalogs using
+`scripts/build-docs.sh`; `--serve --module CriterionMemoryCLI` serves the memory
+command guide.

@@ -8,7 +8,14 @@ if [[ "$(uname -s)" != Linux ]]; then
 fi
 
 example=Standalone
-if [[ "${1:-}" == --advanced ]]; then example=Comparisons; shift; fi
+product=TimingBenchmarks
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --advanced) example=Comparisons; shift ;;
+    --memory) product=MemoryBenchmarks; shift ;;
+    *) break ;;
+  esac
+done
 
 exec swift run --package-path "${ROOT_DIR}/Examples/${example}" \
-  --configuration release --scratch-path "${ROOT_DIR}/.build/example-${example}" TimingBenchmarks "$@"
+  --configuration release --scratch-path "${ROOT_DIR}/.build/example-${example}" "${product}" "$@"

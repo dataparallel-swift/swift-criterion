@@ -10,7 +10,7 @@ chooses when to run it and what to do with the returned evidence.
 
 Start with <doc:GettingStarted>. The current implementation collects calibrated
 batches with versioned result documents and explicit comparison evidence.
-CriterionCLI supplies the standalone executable interface.
+CriterionTimingCLI supplies the standalone executable interface.
 
 ## Topics
 

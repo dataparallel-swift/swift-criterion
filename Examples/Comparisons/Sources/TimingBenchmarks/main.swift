@@ -13,6 +13,6 @@
 // limitations under the License.
 
 import BenchmarkDefinitions
-import CriterionCLI
+import CriterionTimingCLI
 
 try await BenchmarkCommand.main(makeBenchmarks())

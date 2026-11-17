@@ -21,15 +21,61 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "Criterion", targets: ["Criterion"]),
-        .library(name: "CriterionCLI", targets: ["CriterionCLI"]),
+        .library(name: "CriterionMemory", targets: ["CriterionMemory"]),
+        .library(name: "CriterionTimingCLI", targets: ["CriterionTimingCLI"]),
+        .library(name: "CriterionMemoryCLI", targets: ["CriterionMemoryCLI"]),
     ],
     targets: [
-        .target(name: "CCriterionSupport"),
-        .target(name: "Criterion", dependencies: ["CCriterionSupport"]),
-        .target(name: "CriterionCLI", dependencies: ["Criterion"]),
+        .target(
+            name: "Criterion",
+            dependencies: [
+                "CCriterionSupport",
+            ]
+        ),
+        .target(
+            name: "CriterionTimingCLI",
+            dependencies: [
+                "Criterion",
+                "CriterionCommandSupport",
+            ]
+        ),
+        .target(
+            name: "CriterionMemoryCLI",
+            dependencies: [
+                "Criterion",
+                "CriterionMemory",
+                "CriterionCommandSupport",
+            ]
+        ),
+        .target(
+            name: "CriterionMemory",
+            dependencies: [
+                "Criterion",
+                "CCriterionMemory",
+            ]
+        ),
+        .target(
+            name: "CriterionCommandSupport",
+            dependencies: [
+                "Criterion",
+            ]
+        ),
+        .target(
+            name: "CCriterionSupport"
+        ),
+        .target(
+            name: "CCriterionMemory",
+            cSettings: [
+                .define("_POSIX_C_SOURCE", to: "200809L"),
+                .define("_DARWIN_C_SOURCE", .when(platforms: [.macOS])),
+            ]
+        ),
         .testTarget(
             name: "CriterionPackageTests",
-            dependencies: ["Criterion", "CriterionCLI"],
+            dependencies: [
+                "Criterion",
+                "CriterionTimingCLI",
+            ],
             resources: [.copy("Fixtures")]
         ),
     ],

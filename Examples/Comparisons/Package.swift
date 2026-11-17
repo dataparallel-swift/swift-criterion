@@ -21,12 +21,32 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [.package(name: "swift-criterion", path: "../..")],
     targets: [
-        .target(name: "BenchmarkDefinitions", dependencies: [.product(name: "Criterion", package: "swift-criterion")]),
-        .executableTarget(name: "TimingBenchmarks", dependencies: [
-            "BenchmarkDefinitions",
-            .product(name: "CriterionCLI", package: "swift-criterion"),
-        ]),
-        .testTarget(name: "BenchmarkDefinitionsTests", dependencies: ["BenchmarkDefinitions"]),
+        .target(
+            name: "BenchmarkDefinitions",
+            dependencies: [
+                .product(name: "Criterion", package: "swift-criterion"),
+            ]
+        ),
+        .executableTarget(
+            name: "MemoryBenchmarks",
+            dependencies: [
+                "BenchmarkDefinitions",
+                .product(name: "CriterionMemoryCLI", package: "swift-criterion"),
+            ]
+        ),
+        .executableTarget(
+            name: "TimingBenchmarks",
+            dependencies: [
+                "BenchmarkDefinitions",
+                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
+            ]
+        ),
+        .testTarget(
+            name: "BenchmarkDefinitionsTests",
+            dependencies: [
+                "BenchmarkDefinitions",
+            ]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

@@ -22,6 +22,7 @@ extension BenchmarkCommand {
             ($1.id, label($1.name, at: $0, names: names))
         })
         let records = Dictionary(uniqueKeysWithValues: document.benchmarks.map { ($0.id, $0) })
+
         var rendered = Set<UUID>()
         var blocks: [String] = []
         for record in document.benchmarks where !rendered.contains(record.id) {
@@ -35,6 +36,7 @@ extension BenchmarkCommand {
                 label: { labels[$0]! }
             ))
         }
+
         return blocks.joined(separator: "\n")
     }
 
@@ -51,6 +53,7 @@ extension BenchmarkCommand {
         func number(_ value: Double) -> String {
             String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
         }
+
         var rows: [String] = []
         for entry in benchmarks {
             guard let result = entry.result else {
@@ -73,6 +76,7 @@ extension BenchmarkCommand {
                 rows.append("\(label(entry.id)): timing unavailable (\(reason.rawValue))")
             }
         }
+
         for estimate in estimates {
             let comparison = comparisons.first { $0.id == estimate.comparisonID }!
             switch estimate.estimate {
@@ -84,6 +88,7 @@ extension BenchmarkCommand {
                 rows.append("\(comparison.name): \(label(estimate.contenderID)) comparison unavailable (\(reason))")
             }
         }
+
         return rows.joined(separator: "\n")
     }
 }

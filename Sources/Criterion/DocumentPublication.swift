@@ -21,6 +21,11 @@ public struct BenchmarkPublicationError: Error, CustomStringConvertible {
     /// The filesystem or encoding error that prevented publication.
     public let underlying: any Error
 
+    package init(destination: URL, underlying: any Error) {
+        self.destination = destination
+        self.underlying = underlying
+    }
+
     /// A readable diagnostic including the destination and original error.
     public var description: String {
         "cannot publish benchmark results to \(destination.path): \(underlying)"
@@ -36,6 +41,12 @@ public extension BenchmarkDocument {
     /// - Parameter url: A new destination in an existing parent directory.
     /// - Throws: ``BenchmarkPublicationError`` with the destination and original error.
     static func preflightWrite(to url: URL) throws {
+        try BenchmarkFilePublication.preflight(to: url)
+    }
+}
+
+package enum BenchmarkFilePublication {
+    package static func preflight(to url: URL) throws {
         do {
             if FileManager.default.fileExists(atPath: url.path) ||
                 (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
@@ -44,7 +55,7 @@ public extension BenchmarkDocument {
             }
             let probe = url.deletingLastPathComponent().appendingPathComponent(".criterion-\(UUID().uuidString).probe")
             defer { try? FileManager.default.removeItem(at: probe) }
-            try publish(Data(), to: probe)
+            try write(Data(), to: probe)
             try FileManager.default.removeItem(at: probe)
         } catch {
             throw BenchmarkPublicationError(destination: url, underlying: error)
@@ -54,6 +65,12 @@ public extension BenchmarkDocument {
 
 extension BenchmarkDocument {
     static func publish(_ data: Data, to url: URL) throws {
+        try BenchmarkFilePublication.write(data, to: url)
+    }
+}
+
+package extension BenchmarkFilePublication {
+    static func write(_ data: Data, to url: URL) throws {
         let temporary = url.deletingLastPathComponent().appendingPathComponent(".criterion-\(UUID().uuidString).tmp")
         defer { try? FileManager.default.removeItem(at: temporary) }
         try data.write(to: temporary, options: .withoutOverwriting)

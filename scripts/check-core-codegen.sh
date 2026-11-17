@@ -35,7 +35,7 @@ swiftc "${flags[@]}" -module-name AsyncCodegen -emit-assembly "${FIXTURE}/AsyncK
 # A same-module probe uses the actual internal helper, without a host throws
 # conversion, to audit typed error transport separately from batch reporting.
 loop_flags=(-O -whole-module-optimization -swift-version 6 -parse-as-library
-  -module-name Criterion -I "${bin_path}/CCriterionSupport.build")
+  -module-name Criterion -package-name swift_criterion -I "${bin_path}/CCriterionSupport.build")
 swiftc "${loop_flags[@]}" -emit-ir Sources/Criterion/*.swift "${FIXTURE}/TypedLoop.swift" > "${OUTPUT}/typed-loop.ll"
 swiftc "${loop_flags[@]}" -emit-sil Sources/Criterion/*.swift "${FIXTURE}/TypedLoop.swift" > "${OUTPUT}/typed-loop.sil"
 swiftc -O -parse-as-library "${FIXTURE}/Inspect.swift" -o "${OUTPUT}/inspect"

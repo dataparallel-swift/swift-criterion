@@ -23,7 +23,7 @@ sources=(Sources/CCriterionMemory/CCriterionMemory.c Tests/Fixtures/Memory/Probe
   Tests/Fixtures/Memory/Arithmetic.c -o "${BUILD_DIR}/arithmetic-probe"
 "${BUILD_DIR}/arithmetic-probe"
 for fixture in noop malloc free-errno calloc aligned realloc in-place realloc-null realloc-zero \
-  failures baseline retained zero protocol churn threads; do
+  failures baseline retained rss zero protocol churn threads fork fork-accounting; do
   "${BUILD_DIR}/probe" "${fixture}"
 done
 if [[ "${PLATFORM}" == Linux ]]; then

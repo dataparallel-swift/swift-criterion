@@ -1,0 +1,210 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Criterion
+import Foundation
+
+/// Invalid configuration, unsupported instrumentation or invalid memory evidence.
+public struct MemoryBenchmarkError: Error, CustomStringConvertible, Sendable {
+    /// A diagnostic identifying the rejected configuration or collection.
+    public let description: String
+    package init(_ description: String) {
+        self.description = description
+    }
+}
+
+package func memoryRequire(_ condition: Bool, _ message: String) throws {
+    guard condition else { throw MemoryBenchmarkError(message) }
+}
+
+/// Fixed operation counts. Counts refer to complete benchmark operations.
+public struct MemoryConfiguration: Sendable, Equatable, Codable {
+    /// Operations inside allocation collection; at least one.
+    public let operations: Int
+    /// Operations before collection; zero means no warmup.
+    public let warmup: Int
+    /// One operation with no warmup.
+    public static let standard = Self(validated: ())
+    private init(validated _: Void) {
+        operations = 1; warmup = 0
+    }
+
+    /// Creates counts in the JSON-safe integer range, rejecting negative warmup.
+    public init(operations: Int = 1, warmup: Int = 0) throws {
+        try memoryRequire((1 ... 9_007_199_254_740_991).contains(operations), "operations must be in 1...(2^53 - 1)")
+        try memoryRequire((0 ... 9_007_199_254_740_991).contains(warmup), "warmup must be in 0...(2^53 - 1)")
+        self.operations = operations
+        self.warmup = warmup
+    }
+
+    private struct Payload: Codable { let operations: Int; let warmup: Int }
+    public init(from decoder: any Decoder) throws {
+        let p = try Payload(from: decoder)
+        try self.init(operations: p.operations, warmup: p.warmup)
+    }
+}
+
+/// Usable bytes tracked through covered allocator paths since installation.
+/// This is not an inventory of the entire process heap.
+public struct MemoryHeap: Sendable, Equatable, Codable {
+    /// Tracked live usable bytes at scope entry.
+    public let baselineBytes: UInt64
+    /// Maximum tracked live heap above entry, bounded below by zero.
+    public let peakAdditionalBytes: UInt64
+    /// Signed change in tracked live heap at scope exit.
+    public let exitDeltaBytes: Int64
+    package init(baselineBytes: UInt64, peakAdditionalBytes: UInt64, exitDeltaBytes: Int64) {
+        self.baselineBytes = baselineBytes
+        self.peakAdditionalBytes = peakAdditionalBytes
+        self.exitDeltaBytes = exitDeltaBytes
+    }
+
+    private struct Wire: Codable { let baselineBytes: String; let peakAdditionalBytes: String; let exitDeltaBytes: String }
+    public init(from decoder: any Decoder) throws {
+        let p = try Wire(from: decoder)
+        baselineBytes = try unsigned(p.baselineBytes)
+        peakAdditionalBytes = try unsigned(p.peakAdditionalBytes)
+        guard let delta = Int64(p.exitDeltaBytes), String(delta) == p.exitDeltaBytes else {
+            throw MemoryBenchmarkError("expected canonical decimal Int64")
+        }
+        exitDeltaBytes = delta
+        try memoryRequire(delta <= 0 || UInt64(delta) <= peakAdditionalBytes, "exit growth exceeds peak heap growth")
+        try memoryRequire(delta >= 0 || delta.magnitude <= baselineBytes, "exit heap below zero")
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try Wire(baselineBytes: String(baselineBytes), peakAdditionalBytes: String(peakAdditionalBytes), exitDeltaBytes: String(exitDeltaBytes)).encode(to: encoder)
+    }
+}
+
+/// Tracked heap is either measured or explicitly unavailable on this backend.
+public enum MemoryHeapEvidence: Sendable, Equatable, Codable {
+    /// Validated tracked usable-heap evidence.
+    case available(MemoryHeap)
+    /// A backend limitation, never a fabricated zero-byte measurement.
+    case unavailable(reason: String)
+    private enum Keys: CodingKey { case status, value, reason }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .status) {
+        case "available": self = try .available(c.decode(MemoryHeap.self, forKey: .value))
+        case "unavailable":
+            let reason = try c.decode(String.self, forKey: .reason)
+            try memoryRequire(!reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "blank unavailable heap reason")
+            self = .unavailable(reason: reason)
+        default: throw MemoryBenchmarkError("unknown heap availability")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case let .available(value): try c.encode("available", forKey: .status); try c.encode(value, forKey: .value)
+        case let .unavailable(reason): try c.encode("unavailable", forKey: .status); try c.encode(reason, forKey: .reason)
+        }
+    }
+}
+
+/// A completed current-process collection. Setup, warmup and teardown are excluded
+/// from allocation traffic; process peak RSS includes startup, setup and warmup.
+public struct MemoryBenchmarkResult: Sendable, Equatable, Codable {
+    /// Identity of this collection and loaded process instance.
+    public let identity: BenchmarkRunIdentity
+    /// The selected definition name.
+    public let name: String
+    /// Optional description of one complete operation.
+    public let description: String?
+    /// Whether the operation is synchronous or awaited.
+    public let execution: BenchmarkExecution
+    /// Effective operation and warmup counts.
+    public let configuration: MemoryConfiguration
+    /// Validated instrumentation implementation identifier.
+    public let backend: String
+    /// Live pointer capacity on Linux, nil when no ledger is used.
+    public let ledgerCapacity: Int?
+    /// Native OS process identifier; identity.processID is the stronger process token.
+    public let processIdentifier: Int
+    /// Successful covered allocations, counting each successful realloc once.
+    public let allocationEvents: UInt64
+    /// Full requested sizes of successful allocations/reallocations; not net growth.
+    public let requestedBytes: UInt64
+    /// Tracked heap metrics or an explicit backend limitation.
+    public let heap: MemoryHeapEvidence
+    /// Whole-process RSS high-water mark in bytes, read before teardown.
+    public let processPeakResidentBytes: UInt64
+    /// Platform source and conversion used for RSS.
+    public let residentSource: String
+    /// Derived allocation-event rate per complete operation.
+    public var eventsPerOperation: Double {
+        Double(allocationEvents) / Double(configuration.operations)
+    }
+
+    /// Derived allocation traffic per complete operation, in bytes.
+    public var requestedBytesPerOperation: Double {
+        Double(requestedBytes) / Double(configuration.operations)
+    }
+
+    package init(identity: BenchmarkRunIdentity, name: String, description: String?, execution: BenchmarkExecution,
+                 configuration: MemoryConfiguration, backend: String, ledgerCapacity: Int?, processIdentifier: Int,
+                 allocationEvents: UInt64, requestedBytes: UInt64, heap: MemoryHeapEvidence,
+                 processPeakResidentBytes: UInt64, residentSource: String)
+    {
+        self.identity = identity; self.name = name; self.description = description; self.execution = execution
+        self.configuration = configuration; self.backend = backend; self.ledgerCapacity = ledgerCapacity
+        self.processIdentifier = processIdentifier; self.allocationEvents = allocationEvents; self.requestedBytes = requestedBytes
+        self.heap = heap; self.processPeakResidentBytes = processPeakResidentBytes; self.residentSource = residentSource
+    }
+
+    private struct Wire: Codable {
+        let identity: BenchmarkRunIdentity; let name: String; let description: String?; let execution: BenchmarkExecution
+        let configuration: MemoryConfiguration; let backend: String; let ledgerCapacity: Int?; let processIdentifier: Int
+        let allocationEvents: String; let requestedBytes: String; let heap: MemoryHeapEvidence
+        let processPeakResidentBytes: String; let residentSource: String
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let p = try Wire(from: decoder)
+        try self.init(identity: p.identity, name: p.name, description: p.description, execution: p.execution,
+                      configuration: p.configuration, backend: p.backend, ledgerCapacity: p.ledgerCapacity,
+                      processIdentifier: p.processIdentifier, allocationEvents: unsigned(p.allocationEvents),
+                      requestedBytes: unsigned(p.requestedBytes), heap: p.heap,
+                      processPeakResidentBytes: unsigned(p.processPeakResidentBytes), residentSource: p.residentSource)
+        try validate()
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try validate()
+        try Wire(identity: identity, name: name, description: description, execution: execution,
+                 configuration: configuration, backend: backend, ledgerCapacity: ledgerCapacity,
+                 processIdentifier: processIdentifier, allocationEvents: String(allocationEvents), requestedBytes: String(requestedBytes),
+                 heap: heap, processPeakResidentBytes: String(processPeakResidentBytes), residentSource: residentSource).encode(to: encoder)
+    }
+
+    package func validate() throws {
+        try memoryRequire(!name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "blank benchmark name")
+        try memoryRequire((1 ... 9_007_199_254_740_991).contains(processIdentifier) && processPeakResidentBytes > 0, "invalid process evidence")
+        switch (backend, heap) {
+        case ("glibc-entry-points-v1", .available):
+            try memoryRequire(ledgerCapacity == 65536 && residentSource == "proc-self-status.VmHWM-kibibytes-v1", "unsupported Linux instrumentation configuration")
+        case ("darwin-malloc-logger-v1", .unavailable):
+            try memoryRequire(ledgerCapacity == nil && residentSource == "getrusage.ru_maxrss-bytes-v1", "unsupported macOS instrumentation configuration")
+        default: throw MemoryBenchmarkError("unsupported backend or inconsistent heap capability")
+        }
+    }
+}
+
+private func unsigned(_ text: String) throws -> UInt64 {
+    guard let value = UInt64(text), String(value) == text else { throw MemoryBenchmarkError("expected canonical decimal UInt64") }
+    return value
+}

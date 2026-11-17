@@ -401,3 +401,81 @@ criterion_memory_snapshot criterion_memory_end(void) {
     pthread_mutex_unlock(&lock);
     return result;
 }
+
+// Linux ru_maxrss can retain a pre-exec high-water mark. VmHWM belongs to
+// the current mm (executable image), so a large orchestrator cannot inflate it.
+// Read with fixed stack storage after scope exit, before teardown/serialization.
+#include <sys/resource.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <string.h>
+
+int criterion_memory_peak_rss(uint64_t *bytes) {
+#if defined(__APPLE__) && defined(__MACH__)
+    struct rusage usage;
+    if (getrusage(RUSAGE_SELF, &usage) != 0 || usage.ru_maxrss <= 0) {
+        return 0;
+    }
+    *bytes = (uint64_t)usage.ru_maxrss;
+    return 1;
+#elif defined(__linux__)
+    int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return 0;
+    }
+    char buffer[8192];
+    ssize_t count;
+    do {
+        count = read(fd, buffer, sizeof(buffer) - 1);
+    } while (count < 0 && errno == EINTR);
+    close(fd);
+    if (count <= 0) {
+        return 0;
+    }
+    buffer[count] = 0;
+    char *line = strstr(buffer, "\nVmHWM:");
+    if (!line) {
+        return 0;
+    }
+    line += 7;
+    while (*line == ' ' || *line == '\t') line++;
+    uint64_t value = 0;
+    if (*line < '0' || *line > '9') {
+        return 0;
+    }
+    while (*line >= '0' && *line <= '9') {
+        unsigned digit = (unsigned)(*line++ - '0');
+        if (value > (UINT64_MAX - digit) / 10) {
+            return 0;
+        }
+        value = value * 10 + digit;
+    }
+    while (*line == ' ' || *line == '\t') line++;
+    if (strncmp(line, "kB\n", 3) != 0 || value == 0 || value > UINT64_MAX / 1024) {
+        return 0;
+    }
+    *bytes = value * 1024;
+    return 1;
+#else
+    (void)bytes;
+    return 0;
+#endif
+}
+
+const char *criterion_memory_rss_source(void) {
+#if defined(__APPLE__) && defined(__MACH__)
+    return "getrusage.ru_maxrss-bytes-v1";
+#elif defined(__linux__)
+    return "proc-self-status.VmHWM-kibibytes-v1";
+#else
+    return "unsupported";
+#endif
+}
+
+uint32_t criterion_memory_capacity(void) {
+#if defined(__linux__) && defined(__GLIBC__)
+    return CRITERION_MEMORY_SLOTS;
+#else
+    return 0;
+#endif
+}

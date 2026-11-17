@@ -51,7 +51,7 @@ func libraryProductsCanBeConsumedByAStandaloneExecutable() throws {
     let output = String(decoding: data, as: UTF8.self)
 
     try #require(process.terminationStatus == 0, "Consumer build/run failed:\n\(output)")
-    #expect(output.contains("Criterion and CriterionCLI imported successfully"))
+    #expect(output.contains("Criterion and CriterionTimingCLI imported successfully"))
 
     try verifyCommandConsumer(fixture: fixture, scratch: scratch)
 }

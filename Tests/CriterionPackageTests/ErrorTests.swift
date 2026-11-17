@@ -13,7 +13,7 @@
 // limitations under the License.
 
 @testable import Criterion
-@testable import CriterionCLI
+@testable import CriterionTimingCLI
 import Foundation
 import Testing
 

@@ -23,15 +23,18 @@ let package = Package(
         .package(name: "swift-criterion", path: "../../.."),
     ],
     targets: [
-        .executableTarget(name: "CommandConsumer", dependencies: [
-            .product(name: "Criterion", package: "swift-criterion"),
-            .product(name: "CriterionCLI", package: "swift-criterion"),
-        ]),
+        .executableTarget(
+            name: "CommandConsumer",
+            dependencies: [
+                .product(name: "Criterion", package: "swift-criterion"),
+                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
+            ]
+        ),
         .executableTarget(
             name: "PackageConsumer",
             dependencies: [
                 .product(name: "Criterion", package: "swift-criterion"),
-                .product(name: "CriterionCLI", package: "swift-criterion"),
+                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
             ]
         ),
     ],

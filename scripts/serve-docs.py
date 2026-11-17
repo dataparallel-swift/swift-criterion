@@ -28,7 +28,7 @@ class DocumentationHandler(SimpleHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--module", choices=("Criterion", "CriterionCLI"), default="Criterion")
+    parser.add_argument("--module", choices=("Criterion", "CriterionTimingCLI", "CriterionMemory", "CriterionMemoryCLI"), default="Criterion")
     parser.add_argument("--port", type=int, default=0)
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:

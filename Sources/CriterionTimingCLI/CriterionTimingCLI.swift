@@ -13,79 +13,11 @@
 // limitations under the License.
 
 import Criterion
+import CriterionCommandSupport
 import Foundation
 
-/// Build evidence stamped by the consumer, independent of fixture setup.
-///
-/// Unstamped values remain explicitly unavailable. Environment values are opt-in.
-public struct BenchmarkCommandMetadata: Sendable {
-    /// The compiler identification or an explicit unavailable reason.
-    public let toolchain: BenchmarkEvidence
-    /// The build settings or an explicit unavailable reason.
-    public let buildConfiguration: BenchmarkEvidence
-    /// Source revisions supplied by the executable.
-    public let sources: [BenchmarkSource]
-    /// Environment settings intentionally recorded by the caller.
-    public let environment: [String: String]
-
-    /// Creates metadata to stamp into command result documents.
-    ///
-    /// The command records host OS, architecture and processor count separately.
-    /// Unstamped build evidence remains explicitly unavailable. A missing `criterion`
-    /// source entry is added with an unavailable revision.
-    ///
-    /// - Parameters:
-    ///   - toolchain: Compiler identification or an explicit unavailable reason.
-    ///   - buildConfiguration: Build settings or an explicit unavailable reason.
-    ///   - sources: Source revisions to record; identifiers must be unique.
-    ///   - environment: Only settings intentionally recorded by the caller.
-    public init(
-        toolchain: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
-        buildConfiguration: BenchmarkEvidence = .unavailable(reason: "not stamped by executable"),
-        sources: [BenchmarkSource] = [],
-        environment: [String: String] = [:]
-    ) {
-        self.toolchain = toolchain
-        self.buildConfiguration = buildConfiguration
-        self.sources = sources
-        self.environment = environment
-    }
-
-    func provenance(
-        _ identity: BenchmarkRunIdentity,
-        commandLine: [String]
-    ) throws -> BenchmarkProvenance {
-        var sources = sources
-        if !sources.contains(where: { $0.identifier == "criterion" }) {
-            try sources.append(.init(identifier: "criterion", revision: .unavailable(reason: "not stamped by executable"), dirty: nil))
-        }
-        return try .init(
-            identity: identity,
-            operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
-            architecture: Self.architecture,
-            logicalProcessorCount: ProcessInfo.processInfo.processorCount,
-            toolchain: toolchain,
-            buildConfiguration: buildConfiguration,
-            sources: sources,
-            commandLine: commandLine,
-            environment: environment
-        )
-    }
-
-    private static var architecture: String {
-        #if arch(arm64)
-            "arm64"
-        #elseif arch(x86_64)
-            "x86_64"
-        #elseif arch(arm)
-            "arm"
-        #elseif arch(i386)
-            "i386"
-        #else
-            "unknown (not stamped)"
-        #endif
-    }
-}
+/// Build evidence stamped by the executable, shared by timing and memory commands.
+public typealias BenchmarkCommandMetadata = CriterionCommandSupport.BenchmarkCommandMetadata
 
 /// Completed command output. List/help/smoke commands have no timing document.
 public struct BenchmarkCommandResult: Sendable {
@@ -162,9 +94,12 @@ public enum BenchmarkCommand {
         guard !selected.isEmpty else { throw BenchmarkCommandError("no benchmark cases selected") }
         // Validate metadata before expensive work, without running discovery commands.
         _ = try metadata.provenance(.init(), commandLine: [executableName] + arguments)
+
         if options.action == .list {
             return .init(text: selected.enumerated().map { index, entry in
-                let label = selected.filter { $0.name == entry.name }.count > 1 ? "\(entry.name) [occurrence \(index + 1)]" : entry.name
+                let label = selected.filter { $0.name == entry.name }.count > 1
+                    ? "\(entry.name) [occurrence \(index + 1)]"
+                    : entry.name
                 if let reason = entry.unsupportedReason {
                     return "\(label) [unsupported: \(reason)]"
                 }
@@ -175,10 +110,20 @@ public enum BenchmarkCommand {
             if let warning = debugWarning(isDebugBuild: BenchmarkRunner.isDebugBuild) {
                 errorOutput?(warning)
             }
-            try await BenchmarkRunner.smokeAsync(suite, iterations: options.smokeIterations, isolation: isolation, matching: options.matches)
+            try await BenchmarkRunner.smokeAsync(
+                suite,
+                iterations: options.smokeIterations,
+                isolation: isolation,
+                matching: options.matches
+            )
             let supported = selected.filter { $0.unsupportedReason == nil }.count
-            return .init(text: "Smoke passed: \(supported) cases, \(selected.count - supported) unsupported; \(options.smokeIterations) operations per case.", document: nil)
+            return .init(
+                text: "Smoke passed: \(supported) cases, \(selected.count - supported) unsupported; "
+                    + "\(options.smokeIterations) operations per case.",
+                document: nil
+            )
         }
+
         let outputURL = options.output.map { URL(fileURLWithPath: $0) }
         if let outputURL {
             try BenchmarkDocument.preflightWrite(to: outputURL)
@@ -186,6 +131,7 @@ public enum BenchmarkCommand {
         if let warning = debugWarning(isDebugBuild: BenchmarkRunner.isDebugBuild) {
             errorOutput?(warning)
         }
+
         let names = selected.map(\.name)
         var completed = 0
         let result = try await BenchmarkRunner.runAsync(
@@ -305,8 +251,9 @@ public enum BenchmarkCommand {
         metadata: BenchmarkCommandMetadata = .init(),
         isolation: isolated (any Actor)? = #isolation
     ) async {
-        do { try await main(BenchmarkSuite(benchmarks: benchmarks), metadata: metadata, isolation: isolation) }
-        catch {
+        do {
+            try await main(BenchmarkSuite(benchmarks: benchmarks), metadata: metadata, isolation: isolation)
+        } catch {
             FileHandle.standardError.write(Data("error: \(error)\n".utf8))
             exit(1)
         }

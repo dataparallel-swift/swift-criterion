@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import Criterion
-import CriterionCLI
+import CriterionTimingCLI
 import Foundation
 
 #if os(Linux)

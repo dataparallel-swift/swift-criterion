@@ -40,8 +40,8 @@ public struct AwaitedSum: AsyncBenchmarkOperation {
     }
 }
 
-/// Shared by the timing executable and consumer correctness tests. A future
-/// memory executable can import this module without linking CriterionCLI.
+/// Shared by timing, memory and consumer correctness tests. Only the memory
+/// executable links allocator instrumentation.
 public func makeBenchmarks() throws -> BenchmarkSuite {
     let reduce  = Benchmark("reduce", setup: { Array(0 ..< 1024) }, operation: ReduceSum())
     let loop    = Benchmark("loop", setup: { Array(0 ..< 1024) }, operation: LoopSum())

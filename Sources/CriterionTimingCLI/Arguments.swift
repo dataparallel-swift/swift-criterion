@@ -64,9 +64,12 @@ struct BenchmarkArguments {
             "--max-calibration-batches",
             "--output",
         ]
+
         while index < arguments.count {
             let option = arguments[index] == "-h" ? "--help" : arguments[index]
-            guard option == "--filter" || seen.insert(option).inserted else { throw BenchmarkCommandError("duplicate option: \(option)") }
+            guard option == "--filter" || seen.insert(option).inserted else {
+                throw BenchmarkCommandError("duplicate option: \(option)")
+            }
             switch option {
             case "--help":
                 action = .help
@@ -80,7 +83,9 @@ struct BenchmarkArguments {
             default:
                 guard valueOptions.contains(option) else { throw BenchmarkCommandError("unknown option: \(option)") }
                 index += 1
-                guard index < arguments.count, !arguments[index].hasPrefix("--") else { throw BenchmarkCommandError("missing value for \(option)") }
+                guard index < arguments.count, !arguments[index].hasPrefix("--") else {
+                    throw BenchmarkCommandError("missing value for \(option)")
+                }
                 let value = arguments[index]
                 if option == "--filter" {
                     guard !value.isEmpty else { throw BenchmarkCommandError("filter must not be empty") }
@@ -91,6 +96,7 @@ struct BenchmarkArguments {
             }
             index += 1
         }
+
         guard actions <= 1 else { throw BenchmarkCommandError("choose one of --help, --list and --smoke") }
         if action == .help {
             return
@@ -101,6 +107,7 @@ struct BenchmarkArguments {
         if action != .measure, values.keys.contains(where: { $0 != "--smoke-iterations" }) {
             throw BenchmarkCommandError("measurement/output options require a full run")
         }
+
         func integer(_ name: String, _ fallback: Int) throws -> Int {
             guard let value = values[name] else { return fallback }
             guard let parsed = Int(value) else { throw BenchmarkCommandError("invalid integer for \(name): \(value)") }
@@ -112,21 +119,35 @@ struct BenchmarkArguments {
             let digits = hexadecimal ? String(value.dropFirst(2)) : value
             let alphabet = hexadecimal ? "0123456789abcdefABCDEF" : "0123456789"
             guard digits.utf8.allSatisfy({ alphabet.utf8.contains($0) }),
-                  let parsed = UInt64(digits, radix: hexadecimal ? 16 : 10) else { throw BenchmarkCommandError("invalid unsigned seed for \(name): \(value)") }
+                  let parsed = UInt64(digits, radix: hexadecimal ? 16 : 10)
+            else {
+                throw BenchmarkCommandError("invalid unsigned seed for \(name): \(value)")
+            }
             return parsed
         }
+
         smokeIterations = try integer("--smoke-iterations", 1)
-        guard smokeIterations > 0, smokeIterations <= (1 << 53) - 1 else { throw BenchmarkCommandError("--smoke-iterations (\(smokeIterations)) must be in 1...(2^53 - 1)") }
+        guard smokeIterations > 0, smokeIterations <= (1 << 53) - 1 else {
+            throw BenchmarkCommandError("--smoke-iterations (\(smokeIterations)) must be in 1...(2^53 - 1)")
+        }
+
         let defaults = BenchmarkConfiguration.standard
         var target = defaults.targetSampleNanoseconds
         if let value = values["--target-ms"] {
-            guard let milliseconds = Double(value), milliseconds.isFinite, milliseconds * 1_000_000 >= 1,
-                  milliseconds * 1_000_000 < Double(UInt64.max) else { throw BenchmarkCommandError("invalid --target-ms: \(value)") }
+            guard let milliseconds = Double(value),
+                  milliseconds.isFinite,
+                  milliseconds * 1_000_000 >= 1,
+                  milliseconds * 1_000_000 < Double(UInt64.max)
+            else {
+                throw BenchmarkCommandError("invalid --target-ms: \(value)")
+            }
             target = UInt64(milliseconds * 1_000_000)
         }
         let resamples = try integer("--resamples", defaults.statistics.resamples)
         let (attempts, overflow) = resamples.multipliedReportingOverflow(by: 10)
-        guard !overflow else { throw BenchmarkCommandError("--resamples (\(resamples)) overflows the default bootstrap attempt budget") }
+        guard !overflow else {
+            throw BenchmarkCommandError("--resamples (\(resamples)) overflows the default bootstrap attempt budget")
+        }
         do {
             let statistics = try StatisticsConfiguration(
                 resamples: resamples,
@@ -146,6 +167,7 @@ struct BenchmarkArguments {
         } catch let BenchmarkError.invalidConfiguration(field, value, requirement) {
             throw BenchmarkCommandError("\(Self.option(for: field)) (\(value)) \(requirement)")
         }
+
         if values["--round-seed"] != nil {
             comparisonSeed = try seed("--round-seed", 0)
         }

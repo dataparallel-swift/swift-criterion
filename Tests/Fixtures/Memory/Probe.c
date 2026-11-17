@@ -260,6 +260,24 @@ int main(int argc, char **argv) {
         CHECK(criterion_memory_begin());
         criterion_memory_snapshot after = end(0, 0);
         CHECK(result.baseline_live_usable_bytes == after.baseline_live_usable_bytes);
+    } else if (!strcmp(test, "rss")) {
+        uint64_t before = 0, after = 0;
+        CHECK(criterion_memory_peak_rss(&before));
+        CHECK(before > 0);
+        const size_t size = 64 * 1024 * 1024;
+        volatile unsigned char *p = allocate(size);
+        for (size_t i = 0; i < size; i += 4096) p[i] = 1;
+        p[size - 1] = 1;
+        CHECK(criterion_memory_peak_rss(&after));
+        CHECK(after >= size && after >= before && after < before + 2 * size);
+#if defined(__APPLE__)
+        CHECK(!strcmp(criterion_memory_rss_source(), "getrusage.ru_maxrss-bytes-v1"));
+        CHECK(criterion_memory_capacity() == 0);
+#else
+        CHECK(!strcmp(criterion_memory_rss_source(), "proc-self-status.VmHWM-kibibytes-v1"));
+        CHECK(criterion_memory_capacity() == 65536);
+#endif
+        free((void *)p);
     } else if (!strcmp(test, "zero")) {
         CHECK(criterion_memory_begin());
         void *p = malloc(0);

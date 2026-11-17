@@ -4,13 +4,13 @@ Start with a closure and an ordinary executable target.
 
 ## Define and run one benchmark
 
-Add the `Criterion` and `CriterionCLI` products to your executable target's
+Add the `Criterion` and `CriterionTimingCLI` products to your executable target's
 dependencies. During local integration, use `.package(path: "../swift-criterion")`.
 Your `main.swift` can be:
 
 ```swift
 import Criterion
-import CriterionCLI
+import CriterionTimingCLI
 
 let sum = Benchmark("sum", setup: { Array(0..<1024) }) { values in
     values.reduce(0, +)

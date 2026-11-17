@@ -20,9 +20,27 @@ let package = Package(
     name: "StandaloneBenchmarks",
     platforms: [.macOS(.v14)],
     dependencies: [.package(name: "swift-criterion", path: "../..")],
-    targets: [.executableTarget(name: "TimingBenchmarks", dependencies: [
-        .product(name: "Criterion", package: "swift-criterion"),
-        .product(name: "CriterionCLI", package: "swift-criterion"),
-    ])],
+    targets: [
+        .target(
+            name: "BenchmarkDefinitions",
+            dependencies: [
+                .product(name: "Criterion", package: "swift-criterion"),
+            ]
+        ),
+        .executableTarget(
+            name: "MemoryBenchmarks",
+            dependencies: [
+                "BenchmarkDefinitions",
+                .product(name: "CriterionMemoryCLI", package: "swift-criterion"),
+            ]
+        ),
+        .executableTarget(
+            name: "TimingBenchmarks",
+            dependencies: [
+                "BenchmarkDefinitions",
+                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
+            ]
+        ),
+    ],
     swiftLanguageModes: [.v6]
 )

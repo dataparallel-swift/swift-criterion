@@ -31,8 +31,8 @@ Use `BenchmarkRunner.runAsync` for mixed sync/async definitions; see the
 [async guide](Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) for caller
 isolation and typed failures. Save versioned evidence with the
 [persistence guide](Sources/Criterion/Criterion.docc/PersistingResults.md). The
-`CriterionCLI` interface builds standalone executables; start with the
-[executable tutorial](Sources/CriterionCLI/CriterionCLI.docc/StandaloneExecutable.md)
+`CriterionTimingCLI` interface builds standalone executables; start with the
+[executable tutorial](Sources/CriterionTimingCLI/CriterionTimingCLI.docc/StandaloneExecutable.md)
 or try the minimal example:
 
 ```sh
@@ -44,6 +44,20 @@ scripts/run-example.sh --samples 10 --target-ms 10 --resamples 200 --output resu
 For shared definitions, concrete operations and matched comparisons, see
 `Examples/Comparisons` or run `scripts/run-example.sh --advanced --list`.
 
-Memory instrumentation and richer reports follow. See the
+Memory uses separate executables with shared definitions and sequential fresh
+workers. Try:
+
+```sh
+scripts/run-example.sh --memory --list
+scripts/run-example.sh --memory --operations 10 --output memory.json
+scripts/run-example.sh --advanced --memory --filter sum --operations 10
+```
+
+`CriterionMemory` provides current-process collection; `CriterionMemoryCLI`
+provides orchestration. See the [memory executable guide](Sources/CriterionMemoryCLI/CriterionMemoryCLI.docc/MemoryExecutable.md).
+The timing command product/module is now named `CriterionTimingCLI` (formerly
+`CriterionCLI`); update imports and package product dependencies together.
+
+KDE/ECDF visualization and richer reports follow. See the
 [architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md), and the
 [contributor guide](docs/DEVELOPMENT.md).

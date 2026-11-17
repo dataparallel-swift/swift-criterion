@@ -1,9 +1,9 @@
 # Memory measurement design
 
 This document explains the memory design and allocator backend for contributors.
-The allocator probes described here are implemented. The Swift memory runner,
-command interface and persisted memory result format are the next integration
-step; they are not available APIs yet.
+The allocator probes, fixed-count Swift runner, parent/worker command and memory
+result format are implemented. Public API contracts live in CriterionMemory and
+CriterionMemoryCLI; see the [memory executable how-to](../Sources/CriterionMemoryCLI/CriterionMemoryCLI.docc/MemoryExecutable.md).
 
 ## Process boundary
 
@@ -12,20 +12,33 @@ memory executables link allocator instrumentation. Instrumentation changes
 allocator behavior and scheduling even when collection is inactive, so a flag in
 a timing executable is not sufficient isolation.
 
-The initial memory command will run one selected benchmark occurrence per fresh
-process. Selection and listing must not construct fixtures. Duplicate names need
-an unambiguous occurrence selector; silently selecting the first match is unsafe.
-A script can launch multiple commands. A parent orchestrator and combined reports
-are deferred. Memory comparisons do not retain both contenders in one process.
+The memory command orchestrates selected benchmark occurrences, launching a
+fresh executable image for each occurrence. Filters may select multiple
+benchmarks. Selection and listing must not construct fixtures. Duplicate names
+remain separate occurrences, with explicit occurrence selectors available.
+The internal worker invocation must resolve exactly one occurrence before setup.
+Memory comparisons do not retain both contenders in one process. Combined timing
+and memory reports remain deferred.
 
-Benchmark definitions remain shared with timing. The memory runner will reuse
+The parent collects separate worker results; its allocations and RSS are not
+worker measurements. Worker result transport must be separate from benchmark
+stdout/stderr. Workers run sequentially. Failure stops scheduling and produces
+an explicitly
+incomplete aggregate containing only complete earlier records and the failed
+occurrence. Publication follows timing's preflight/no-overwrite/recovery policy.
+The aggregate is memory-only; no ratios or cross-worker statistical analysis are
+performed. Comparison declaration index and baseline/contender roles are retained.
+A manifest check rejects changed definitions before worker setup.
+
+Benchmark definitions remain shared with timing. The memory runner reuses
 operation repetition and fixture lifecycle, without timing calibration,
 regression, bootstrap analysis or matched rounds. Fixed operation count is an
-explicit setting. Warmup count is also recorded, with zero meaning no warmup;
-there will be no hidden warmup. Counts describe complete user operations, not
-iterations inside the user's operation.
+explicit setting. Warmup count is also recorded; it defaults to one operation so
+first-use allocations are excluded, and zero disables it. There is no hidden
+warmup. Counts describe complete user operations, not iterations inside the
+user's operation.
 
-The intended collection sequence is:
+Each worker uses this collection sequence:
 
 1. Validate options and output destination, then resolve one occurrence.
 2. Install the allocator backend before constructing the selected input.
@@ -35,10 +48,11 @@ The intended collection sequence is:
 6. Read process peak RSS before teardown, result encoding or publication.
 7. Run teardown, then construct and publish the completed result.
 
-Failure aborts the run after cleanup; an incomplete collection is not a usable
-result. Failure to publish must leave completed evidence recoverable, as with
+Failure aborts the worker after cleanup; an incomplete collection is not a
+usable measurement. Earlier complete workers remain valid evidence. Failure to
+publish leaves completed evidence recoverable, as with
 the timing command. The backend itself returns invalidity flags; integration
-must convert them into failure rather than publishing suspect numbers.
+converts them into failure rather than publishing suspect numbers.
 
 ## Meaning of the measurements
 
@@ -50,7 +64,7 @@ must convert them into failure rather than publishing suspect numbers.
 | Peak additional tracked usable heap | Maximum observed tracked live heap above its entry value, bounded below by zero. |
 | Exit tracked usable heap delta | Signed change from the entry value. Frees of pre-scope tracked allocations can make this negative. |
 | Process peak RSS | Whole-process resident high-water mark through the point it is read, including process startup, fixtures, warmup and instrumentation. It is not an operation-only peak or a baseline-subtractable quantity. |
-| Logical payload | A caller-defined count of useful data. It cannot be inferred from allocator traffic, usable sizes or RSS. |
+| Logical payload (not collected) | A caller-defined count of useful data. It cannot be inferred from allocator traffic, usable sizes or RSS. |
 
 Allocation totals are primary evidence. Per-operation event and requested-byte
 rates are derived from those totals and the recorded operation count. Heap and
@@ -73,9 +87,9 @@ Setup work can itself be measured by putting construction in the operation.
 
 ## Backend coverage
 
-The implemented experimental backend is in `Sources/CCriterionMemory`. It is
-compiled only by the isolated probe script; it is not linked into either Swift
-library or the timing examples. No public Swift memory product exists yet.
+The backend is in `Sources/CCriterionMemory`, linked only through the memory
+products. Ordinary timing products/tests do not depend on it. An isolated consumer
+package exercises Swift integration without interposing on timing test processes.
 
 | Backend | Allocation traffic | Tracked usable heap |
 | --- | --- | --- |
@@ -117,8 +131,8 @@ on the validated 64-bit environment its virtual storage is 1 MiB. Pages touched
 by instrumentation contribute to RSS even though they do not contribute to the
 tracked application heap. Capacity exhaustion or arithmetic overflow permanently
 invalidates evidence for that process. Increasing the ledger size changes the
-instrumentation configuration and must be recorded by the eventual result
-format. An untracked free does not subtract bytes that were never recorded.
+instrumentation configuration and is recorded by the result format; this reader currently accepts only the
+validated default capacity. An untracked free does not subtract bytes that were never recorded.
 
 Installation is process-lifetime and must occur before setup while application
 workers are quiescent. Scopes cannot overlap. The backend does not support
@@ -139,9 +153,46 @@ macOS additionally checks a custom zone, refusal of an existing logger and
 replacement of the installed hook.
 
 These establish the backend's observed behavior under the tested conditions.
-They do not yet establish Swift runner overhead, Swift output destruction,
-async runtime contributions, process RSS collection or memory result persistence.
-Those need independent integration fixtures before exposing reusable metrics.
+Independent Swift fixtures cover known allocation increments, output destruction,
+scope cleanup after throws/cancellation, signed pre-scope frees, touched setup RSS,
+manifest checks, fresh-process identity, duplicate selection, result persistence
+and publication recovery. Collection retains dispatch/runtime traffic rather than
+subtracting a constant; no-op probes record representative overhead in the logbook.
+Linux reads the current executable image's VmHWM from /proc/self/status in
+kibibytes and multiplies by 1024; Darwin getrusage ru_maxrss is already bytes.
+Linux getrusage was rejected after a fixture exposed a pre-exec high-water mark
+inherited from its launcher. VmHWM uses the current mm's high-water accounting;
+see [Linux task memory reporting](https://github.com/torvalds/linux/blob/v6.12/fs/proc/task_mmu.c).
+Linux RSS counters are approximate; see the [Linux manual](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html).
+These are platform/kernel resident-accounting metrics, not exact physical-memory
+attribution. The read happens after scope exit and before teardown.
 See [the contributor validation guide](DEVELOPMENT.md#check-the-memory-backend)
 for commands and [extraction provenance](EXTRACTION.md#memory-backend-provenance)
 for source revisions.
+
+## Execution and persistence boundaries
+
+The prepared benchmark already captures an untimed repetition closure and its
+teardown. Package-only `withOperations` / `withOperationsAsync` keep that fixture
+alive while CriterionMemory controls scope boundaries, and reuse BenchmarkLifecycle
+for cleanup/error aggregation. Timing code has no memory hooks or backend imports.
+The async interface inherits caller isolation; current-process calls do not spawn
+a task per operation. Cancellation checks happen at phase boundaries.
+
+The command writes a private request file containing a versioned protocol,
+full declaration manifest, global occurrence selector, effective counts and result
+path. Each child validates that manifest before setup, then writes a complete
+record after cleanup. Parent and benchmark stdout/stderr do not carry protocol
+JSON. Child crashes, missing/malformed records and cancellation abort scheduling.
+The parent terminates a cancelled child, escalating to SIGKILL after a bounded
+SIGTERM grace period. Worker records remain on disk until the aggregate has been
+constructed; publication failure preserves that aggregate through recovery.
+
+Memory schema 1 has kind `criterion-memory` and method
+`fixedCount-allProcessThreads-observeRelease-v1`. It stores selection order,
+completed records, explicit completion status, optional failed occurrence, parent
+provenance and individual worker provenance. Full-width unsigned metrics and signed
+heap deltas are canonical decimal strings; bounded counts/selectors are JSON-safe
+numbers. Readers validate the schema/method, backend/capabilities, selection prefix,
+counts, grouping, identity consistency and heap constraints. They do not authenticate
+caller-supplied provenance. Timing schema 3 remains separate and unchanged.

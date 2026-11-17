@@ -70,9 +70,19 @@ and arithmetic failures invalidate evidence; an existing Darwin logger is
 refused. The macOS callback counts successful allocation notifications without
 Tracy calls, a reentrancy key or freed-pointer size queries. Its live-heap metrics
 are explicitly unavailable. The caller must end a scope even when work fails;
-Swift lifecycle integration is not implemented yet.
+the Swift runner does so on every exit from collection.
 
 The C fixtures are newly written and validate recorded totals as well as
 allocator transparency. swift-tracy's existing transparency tests informed the
 coverage checklist but were not copied. Current coverage and proposed integration
 are explained in [the memory design](MEMORY.md).
+
+### Swift memory integration
+
+The memory runner reuses Criterion's prepared repetition closures and lifecycle
+resolution through package-only interfaces. The C backend is now a memory-only
+SPM dependency; timing products and ordinary tests retain no dependency on it.
+RSS collection uses Linux image-local /proc/self/status VmHWM and Darwin
+getrusage ru_maxrss, with explicit unit conversion.
+Parent/worker orchestration, fixed-count memory evidence and command handling are
+new implementation, with no additional code copied from sibling projects.
