@@ -45,7 +45,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     ///   - comparisons: Explicit member IDs and complete contiguous matched rounds.
     /// - Throws: ``BenchmarkDocumentError`` if evidence or provenance is inconsistent.
     ///   Validation recomputes statistical analysis, including bootstrap resampling.
-    public init(
+    package init(
         provenance: BenchmarkProvenance,
         benchmarks: [BenchmarkRecord],
         executionOrder: [BenchmarkExecutionReference],

@@ -25,7 +25,7 @@ public struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
     /// Creates an argument error from a readable diagnostic.
     ///
     /// - Parameter description: The problem to report to the command user.
-    public init(_ description: String) {
+    init(_ description: String) {
         self.description = description
     }
 }

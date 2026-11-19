@@ -185,23 +185,32 @@ func selfTest() async throws {
 
     let initialRSS = memory_fixture_rss()
     var afterTeardownRSS: UInt64 = 0
-    let retained = try MemoryBenchmarkRunner.measure(Benchmark("rss", setup: { memory_fixture_retain(64 * 1024 * 1024) },
-                                                               teardown: {
-                                                                   memory_fixture_free($0)
-                                                                   let larger = memory_fixture_retain(128 * 1024 * 1024)
-                                                                   afterTeardownRSS = memory_fixture_rss()
-                                                                   memory_fixture_free(larger)
-                                                               }) { _ in 1 })
-    try check(retained.processPeakResidentBytes >= initialRSS && retained.processPeakResidentBytes >= 64 * 1024 * 1024 && retained.processPeakResidentBytes < initialRSS + 128 * 1024 * 1024, "RSS units/touched setup")
-    try check(afterTeardownRSS > retained.processPeakResidentBytes + 32 * 1024 * 1024, "RSS must be read before teardown: initial \(initialRSS), measured \(retained.processPeakResidentBytes), after \(afterTeardownRSS)")
-    let manifest = try MemoryBenchmarkDescriptor.manifest(BenchmarkSuite(benchmarks: [noop]))
-    let metadata = BenchmarkCommandMetadata()
-    let record = try MemoryBenchmarkRecord(descriptor: manifest[0], result: sync, provenance: metadata.provenance(sync.identity, commandLine: []))
-    do {
-        _ = try MemoryDocument(configuration: .standard, selected: manifest, records: [record], provenance: metadata.provenance(.init(), commandLine: []))
-        throw CheckFailure(message: "in-process worker evidence accepted as a fresh process")
-    } catch is MemoryBenchmarkError {}
-    print("SELF TEST PASSED; sync noop \(sync.allocationEvents) events / \(sync.requestedBytes) bytes; async noop \(emptyAsync.allocationEvents) events / \(emptyAsync.requestedBytes) bytes")
+    let retained = try MemoryBenchmarkRunner.measure(Benchmark(
+        "rss",
+        setup: { memory_fixture_retain(64 * 1024 * 1024) },
+        teardown: {
+            memory_fixture_free($0)
+            let larger = memory_fixture_retain(128 * 1024 * 1024)
+            afterTeardownRSS = memory_fixture_rss()
+            memory_fixture_free(larger)
+        }
+    ) { _ in 1 })
+    try check(
+        retained.processPeakResidentBytes >= initialRSS
+            && retained.processPeakResidentBytes >= 64 * 1024 * 1024
+            && retained.processPeakResidentBytes < initialRSS + 128 * 1024 * 1024,
+        "RSS units/touched setup"
+    )
+    try check(
+        afterTeardownRSS > retained.processPeakResidentBytes + 32 * 1024 * 1024,
+        "RSS must be read before teardown: "
+            + "initial \(initialRSS), measured \(retained.processPeakResidentBytes), after \(afterTeardownRSS)"
+    )
+
+    print(
+        "SELF TEST PASSED; sync noop \(sync.allocationEvents) events / \(sync.requestedBytes) bytes; "
+            + "async noop \(emptyAsync.allocationEvents) events / \(emptyAsync.requestedBytes) bytes"
+    )
 }
 
 if CommandLine.arguments.dropFirst().first == "--self-test" {

@@ -38,7 +38,7 @@ public struct MemoryBenchmarkDescriptor: Sendable, Equatable, Codable {
 
     /// Builds a deterministic manifest. Comparison members become independent
     /// workers; names, roles and comparison declaration indices retain grouping.
-    public static func manifest(_ suite: BenchmarkSuite) -> [Self] {
+    package static func manifest(_ suite: BenchmarkSuite) -> [Self] {
         let definitions = suite.definitions
         var roles: [(String?, Int?, Role)] = suite.benchmarks.map { _ in (nil, nil, .independent) }
         for (index, comparison) in suite.comparisons.enumerated() {
@@ -94,8 +94,14 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
 
     /// Associates a selected occurrence with completed evidence. Unsupported
     /// definitions require nil result/provenance; executable definitions require both.
-    public init(descriptor: MemoryBenchmarkDescriptor, result: MemoryBenchmarkResult?, provenance: BenchmarkProvenance?) throws {
-        self.descriptor = descriptor; self.result = result; self.provenance = provenance
+    package init(
+        descriptor: MemoryBenchmarkDescriptor,
+        result: MemoryBenchmarkResult?,
+        provenance: BenchmarkProvenance?
+    ) throws {
+        self.descriptor = descriptor
+        self.result = result
+        self.provenance = provenance
         try validate()
     }
 
@@ -139,8 +145,9 @@ public struct MemoryRunFailure: Sendable, Equatable, Codable {
     public let message: String
 
     /// Describes a failure; the enclosing document validates the selector/message.
-    public init(occurrence: Int, message: String) {
-        self.occurrence = occurrence; self.message = message
+    package init(occurrence: Int, message: String) {
+        self.occurrence = occurrence
+        self.message = message
     }
 }
 
@@ -171,10 +178,16 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
 
     /// Validates selection order, completed prefix, worker identities/configuration
     /// and completion status. Throws MemoryBenchmarkError for inconsistent evidence.
-    public init(configuration: MemoryConfiguration, selected: [MemoryBenchmarkDescriptor], records: [MemoryBenchmarkRecord],
-                failure: MemoryRunFailure? = nil, provenance: BenchmarkProvenance) throws
-    {
-        schemaVersion = 1; kind = "criterion-memory"; method = "fixedCount-allProcessThreads-observeRelease-v1"
+    package init(
+        configuration: MemoryConfiguration,
+        selected: [MemoryBenchmarkDescriptor],
+        records: [MemoryBenchmarkRecord],
+        failure: MemoryRunFailure? = nil,
+        provenance: BenchmarkProvenance
+    ) throws {
+        schemaVersion = 1
+        kind = "criterion-memory"
+        method = "fixedCount-allProcessThreads-observeRelease-v1"
         status = failure == nil ? .complete : .incomplete
         self.configuration = configuration
         self.selected = selected

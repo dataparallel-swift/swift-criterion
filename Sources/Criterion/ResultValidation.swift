@@ -146,7 +146,7 @@ public struct BenchmarkExecutionReference: Codable, Sendable, Hashable {
     ///   - sampleIndex: The zero-based sample index.
     ///
     /// The containing document validates the reference against its results.
-    public init(benchmarkID: UUID, sampleIndex: Int) {
+    package init(benchmarkID: UUID, sampleIndex: Int) {
         self.benchmarkID = benchmarkID
         self.sampleIndex = sampleIndex
     }
@@ -170,7 +170,7 @@ public struct BenchmarkComparisonRound: Codable, Sendable, Equatable {
     ///   - executionOrder: One batch reference per member, in measured order.
     ///
     /// The containing document validates round completeness and consistency.
-    public init(id: UUID = UUID(), multiplier: Int, executionOrder: [BenchmarkExecutionReference]) {
+    package init(id: UUID = UUID(), multiplier: Int, executionOrder: [BenchmarkExecutionReference]) {
         self.id = id
         self.multiplier = multiplier
         self.executionOrder = executionOrder
@@ -214,7 +214,7 @@ public struct BenchmarkComparisonRecord: Codable, Sendable, Equatable {
     ///   - ordering: The member-order algorithm, or nil if only chronology is known.
     ///
     /// The containing document validates membership, rounds and seeded ordering.
-    public init(
+    package init(
         id: UUID = UUID(),
         name: String,
         description: String? = nil,

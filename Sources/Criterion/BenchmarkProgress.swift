@@ -60,7 +60,7 @@ extension SuiteEvidence {
     }
 }
 
-public extension BenchmarkRunner {
+package extension BenchmarkRunner {
     /// Whether Criterion itself was compiled with the DEBUG conditional enabled.
     /// This does not establish the optimization settings of consumer modules.
     static var isDebugBuild: Bool {

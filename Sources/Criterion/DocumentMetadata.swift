@@ -73,7 +73,7 @@ public struct BenchmarkMethod: Codable, Sendable, Equatable {
     }
 
     /// Creates identifiers for the currently supported measurement methods.
-    public init() {}
+    init() {}
 
     /// Decodes and checks the supported measurement method identifiers.
     ///

@@ -20,7 +20,7 @@ public struct BenchmarkPlotError: Error, CustomStringConvertible, Sendable {
     public let description: String
 
     /// Creates an error describing a failed plotting request.
-    public init(_ description: String) {
+    package init(_ description: String) {
         self.description = description
     }
 }
@@ -71,8 +71,10 @@ public struct VLConvertRenderer: Sendable {
     /// checks the pinned HTML wrapper before extracting its bundled script; it
     /// never extracts executable code from caller-provided evidence.
     /// - Throws: A conversion error or an unsupported HTML-wrapper diagnostic.
-    public func browserRuntime() throws -> String {
-        let specification = Data(#"{"data":{"values":[{"x":1}]},"mark":"point","encoding":{"x":{"field":"x","type":"quantitative"}}}"#.utf8)
+    func browserRuntime() throws -> String {
+        let specification = Data(
+            #"{"data":{"values":[{"x":1}]},"mark":"point","encoding":{"x":{"field":"x","type":"quantitative"}}}"#.utf8
+        )
         let html = try String(decoding: render(specification: specification, format: .html), as: UTF8.self)
 
         let opening = "<script type=\"text/javascript\">"
