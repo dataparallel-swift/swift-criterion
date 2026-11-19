@@ -124,7 +124,7 @@ func runChecks() throws {
         "duplicate selectors"
     )
     try require(setupLog() == "", "help/list ran setup")
-    for args in [["--operations", "0"], ["--warmup", "-1"], ["--operations", "9007199254740992"], ["--filter", "missing"], ["--occurrence", "999"], ["--unknown"]] {
+    for args in [["--operations", "0"], ["--warmup", "-1"], ["--operations", "9007199254740992"], ["--filter", "missing"], ["--occurrence", "999"], ["--unknown"], ["--force"], ["--force", "--force", "--output", "a.json"], ["--operations", "2", "--operations", "3"], ["--output", "a.json", "--output", "b.json"], ["-h", "--help"], ["--list", "--force", "--output", "a.json"]] {
         _ = try invoke(args, environment: environment, status: 1)
     }
     try require(setupLog() == "", "invalid arguments ran setup")
@@ -255,6 +255,29 @@ func runChecks() throws {
         status: 1
     )
     try require(setupLog() == before && equal(object(output), document), "preflight protection")
+
+    let preserved = try Data(contentsOf: output)
+    let forceFailure = try invoke(
+        ["--filter", "failure", "--force", "--output", output.path],
+        environment: environment,
+        status: 1
+    )
+    try require(Data(contentsOf: output) == preserved, "failed forced run replaced old evidence")
+    let recoveryPrefix = "Memory JSON recovered to: "
+    if let line = forceFailure.errors.split(separator: "\n").first(where: { $0.hasPrefix(recoveryPrefix) }) {
+        let recovered = URL(fileURLWithPath: String(line.dropFirst(recoveryPrefix.count)))
+        defer { try? FileManager.default.removeItem(at: recovered) }
+        try require(object(recovered)["status"] as? String == "incomplete", "forced failure recovery")
+    } else {
+        throw CheckFailure(description: "forced failure did not recover JSON: \(forceFailure.errors)")
+    }
+
+    _ = try invoke(["--filter", "allocate", "-f", "-o", output.path], environment: environment)
+    try require(
+        object(output)["status"] as? String == "complete" && !equal(object(output), document),
+        "forced memory replacement"
+    )
+
     let selected = root.appendingPathComponent("selected.json")
     _ = try invoke(["--occurrence", "11", "--output", selected.path], environment: environment)
     try require(records(object(selected)).count == 1, "occurrence selector")

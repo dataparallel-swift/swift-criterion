@@ -25,7 +25,9 @@ worker measurements. Worker result transport must be separate from benchmark
 stdout/stderr. Workers run sequentially. Failure stops scheduling and produces
 an explicitly
 incomplete aggregate containing only complete earlier records and the failed
-occurrence. Publication follows timing's preflight/no-overwrite/recovery policy.
+occurrence. Publication follows timing's preflight/recovery policy, with new-only output by
+default and `--force` for atomic replacement after complete collection. Incomplete
+evidence cannot use replacement; it is recovered to a separate file.
 The aggregate is memory-only; no ratios or cross-worker statistical analysis are
 performed. Comparison declaration index and baseline/contender roles are retained.
 A manifest check rejects changed definitions before worker setup.

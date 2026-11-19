@@ -14,7 +14,8 @@ criterion-report timing.json memory.json --output report.html \
 ```
 
 Use `-o` as shorthand for `--output`. The output's parent directory must exist.
-The command publishes the complete HTML atomically to a new file. Invalid JSON,
+Publication creates a new file by default. Pass `-f` (`--force`) to atomically
+replace an existing regular file after the report is ready. Invalid JSON,
 unsupported schemas, inconsistent evidence or rendering failures return nonzero
 without publishing a partial report. No benchmarks execute during generation.
 

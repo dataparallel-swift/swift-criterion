@@ -159,6 +159,16 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(existing.status != 0 && existing.output.contains(output.path))
     #expect(try BenchmarkDocument.read(from: output) == document)
 
+    let beforeForce = try Data(contentsOf: output)
+    let forcedFailure = try invoke(
+        [executable] + arguments + ["--force", "--output", output.path],
+        environment: ["CRITERION_FAIL": "1"]
+    )
+    #expect(try forcedFailure.status == 1 && Data(contentsOf: output) == beforeForce)
+    let forced = try invoke([executable] + arguments + ["--force", "--output", output.path])
+    #expect(forced.status == 0)
+    #expect(try BenchmarkDocument.read(from: output).provenance.commandLine.contains("--force"))
+
     let missing = scratch.appendingPathComponent("missing/out.json")
     let preflight = try invoke(
         [executable] + arguments + ["--output", missing.path],

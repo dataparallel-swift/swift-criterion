@@ -158,9 +158,15 @@ private func check() throws {
         succeeds: false,
         contains: ["duplicate option: --output"]
     )
-    try run(executable, [timing.path, "-o", output.path, "--help"], contains: ["Usage:"])
+    try run(executable, [timing.path, "-o", output.path, "--force", "--help"], contains: ["Usage:", "--force"])
     try run(executable, ["--compare", "-h"], contains: ["Usage:"])
     try require(Data(contentsOf: output) == before, "help changed the existing report")
+    try run(executable, [memoryPath.path, "-o", output.path, "-f", "--title", "Replacement"])
+    let replacement = try Data(contentsOf: output)
+    try require(
+        replacement != before && String(decoding: replacement, as: UTF8.self).contains("<title>Replacement</title>"),
+        "force did not replace the report"
+    )
 
     let manifest: [String: Any] = ["schemaVersion": 1, "groups": [
         ["name": "Arrays", "inputs": ["timing.json", "memory.json"]],
@@ -213,10 +219,13 @@ private func check() throws {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
     try run(executable, [timing.path, "--output", missing.path, "--renderer", fake.path], succeeds: false)
     try require(!FileManager.default.fileExists(atPath: missing.path), "failure published partial HTML")
+    try run(executable, [timing.path, "-o", output.path, "--force", "--renderer", fake.path], succeeds: false)
+    try require(Data(contentsOf: output) == replacement, "failed replacement changed the existing report")
 
     let link = directory.appendingPathComponent("dangling.html")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: missing)
     try run(executable, [memoryPath.path, "--output", link.path], succeeds: false)
+    try run(executable, [memoryPath.path, "-o", link.path, "--force"], succeeds: false)
     try require(
         FileManager.default.destinationOfSymbolicLink(atPath: link.path) == missing.path,
         "dangling output link changed"
@@ -224,7 +233,7 @@ private func check() throws {
 
     print(
         "Report integration passed: combined evidence, offline runtime, exact downloads, safe labels, "
-            + "manifest groups, help and no overwrite"
+            + "manifest groups, help and atomic publication"
     )
 }
 

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import CriterionCommandSupport
 import CriterionMemory
 import Foundation
 
@@ -31,6 +32,7 @@ struct Arguments {
     var occurrence: Int?
     var configuration: MemoryConfiguration
     var output: URL?
+    var overwrite = false
     init(_ arguments: [String]) throws {
         var operations = 1
         var warmup = 1
@@ -49,11 +51,18 @@ struct Arguments {
             }
             return n
         }
+
+        var seen: Set<String> = []
         while index < arguments.count {
-            let flag = arguments[index]; index += 1
+            let flag = CommandOption.canonical(arguments[index])
+            index += 1
+            guard flag == "--filter" || seen.insert(flag).inserted else {
+                throw BenchmarkCommandError("duplicate option: \(flag)")
+            }
             switch flag {
-            case "--help", "-h": help = true
+            case "--help": help = true
             case "--list": list = true
+            case "--force": overwrite = true
             case "--filter", "--occurrence", "--operations", "--warmup", "--output":
                 guard index < arguments.count else { throw BenchmarkCommandError("\(flag) requires a value") }
                 let value = arguments[index]
@@ -71,6 +80,10 @@ struct Arguments {
                 }
             default: throw BenchmarkCommandError("unknown option: \(flag)")
             }
+        }
+
+        if overwrite, output == nil || list {
+            throw BenchmarkCommandError("--force requires --output and a full run")
         }
         configuration = try MemoryConfiguration(operations: operations, warmup: warmup)
     }

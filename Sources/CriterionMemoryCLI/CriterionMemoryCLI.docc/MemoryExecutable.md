@@ -57,7 +57,8 @@ selected occurrences and the failed occurrence. It contains no partial
 measurement from the failed worker. Unsupported definitions produce declared
 unsupported records rather than measurements.
 
-Publication never replaces an existing destination. Preflight catches common
+Without `--force`, publication never replaces an existing destination; with it,
+complete evidence atomically replaces a regular file. Preflight catches common
 errors before any worker starts but cannot reserve future filesystem conditions.
 If publication fails, or a failed run has no requested destination, the command
 writes recoverable JSON to temporary storage and prints its path on stderr. If
@@ -71,3 +72,14 @@ Provide the path of an executable whose entry point calls this module's `main`
 with the same definitions and metadata. For current-process library execution,
 use `MemoryBenchmarkRunner.measure` or caller-isolated `measureAsync` from
 `CriterionMemory`; that caller owns process isolation.
+
+## Replace saved results
+
+Add `-f` (`--force`) alongside `-o results.json` (`--output results.json`) to
+replace an existing regular file atomically after collection and encoding.
+Without `--force`, an existing destination is rejected before setup. Symlinks
+and directories are rejected in both modes. Preflight and collection leave
+existing evidence untouched; a publication failure retains the document for
+recovery.
+Incomplete memory collection never replaces old results. The executable saves
+that evidence to a recovery file instead and exits nonzero.

@@ -157,3 +157,23 @@ private func reportMemory(incomplete: Bool = false) throws -> MemoryDocument {
     #expect(!html.contains("kde: unavailable")) // One line per unsupported benchmark, not per plot.
     #expect(!html.contains("window.vegaEmbed="))
 }
+
+@Test func memoryPublicationReplacementRequiresCompleteEvidence() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let destination = directory.appendingPathComponent("memory.json")
+    let original = Data("old evidence".utf8)
+    try original.write(to: destination)
+
+    let complete = try reportMemory()
+    #expect(throws: BenchmarkPublicationError.self) { try complete.write(to: destination) }
+    try MemoryDocument.preflightWrite(to: destination, overwrite: true)
+    let incomplete = try reportMemory(incomplete: true)
+    #expect(throws: BenchmarkPublicationError.self) { try incomplete.write(to: destination, overwrite: true) }
+    #expect(try Data(contentsOf: destination) == original)
+
+    try complete.write(to: destination, overwrite: true)
+    #expect(try MemoryDocument.decode(Data(contentsOf: destination)) == complete)
+    try incomplete.write(to: directory.appendingPathComponent("incomplete.json"))
+}

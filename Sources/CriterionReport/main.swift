@@ -31,6 +31,7 @@ Positional inputs form one group. A manifest defines multiple named groups;
 its input paths resolve relative to the manifest, never the working directory.
 
   -o, --output PATH  Output HTML file; parent directory must exist.
+  -f, --force        Atomically replace an existing regular output file.
   --title TEXT       Report title (default: Criterion report).
   --manifest PATH    Schema-1 JSON: {"schemaVersion":1,"groups":[
                        {"name":"Program","inputs":["timing.json","memory.json"]}]}
@@ -58,6 +59,7 @@ private struct Options {
     var title = "Criterion report"
     var manifest: URL?
     var renderer: String?
+    var overwrite = false
 
     init(_ arguments: [String]) throws {
         var destination: URL?
@@ -66,11 +68,16 @@ private struct Options {
         while index < arguments.count {
             let argument = CommandOption.canonical(arguments[index])
             if argument.hasPrefix("--") {
-                guard ["--output", "--title", "--manifest", "--renderer"].contains(argument) else {
+                guard ["--output", "--title", "--manifest", "--renderer", "--force"].contains(argument) else {
                     throw BenchmarkPlotError("unknown option: \(argument)")
                 }
                 guard singles.insert(argument).inserted else {
                     throw BenchmarkPlotError("duplicate option: \(argument)")
+                }
+                if argument == "--force" {
+                    overwrite = true
+                    index += 1
+                    continue
                 }
                 guard index + 1 < arguments.count, !CommandOption.isOption(arguments[index + 1]) else {
                     throw BenchmarkPlotError("missing value for \(argument)")
@@ -152,12 +159,12 @@ private func run(_ arguments: [String]) throws {
     }
 
     let options = try Options(arguments)
-    try BenchmarkFilePublication.preflight(to: options.output)
+    try BenchmarkFilePublication.preflight(to: options.output, overwrite: options.overwrite)
     let groups = try options.groups()
     let needsRenderer = groups.contains { $0.sources.contains { $0.needsRenderer } }
     let renderer = needsRenderer ? try rendererURL(options.renderer).map { try VLConvertRenderer(executable: $0) } : nil
     let html = try BenchmarkReport.html(groups: groups, title: options.title, renderer: renderer)
-    try BenchmarkFilePublication.write(html, to: options.output)
+    try BenchmarkFilePublication.write(html, to: options.output, overwrite: options.overwrite)
     print("Report: " + options.output.path)
 }
 

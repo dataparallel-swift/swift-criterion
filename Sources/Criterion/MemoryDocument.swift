@@ -230,15 +230,28 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
         try JSONDecoder().decode(Self.self, from: data)
     }
 
-    /// Checks a new destination before running workers; it is not reserved.
-    public static func preflightWrite(to url: URL) throws {
-        try BenchmarkFilePublication.preflight(to: url)
+    /// Checks a destination before running workers; it is not reserved.
+    /// With `overwrite`, existing regular files are accepted; symlinks and other
+    /// file types are rejected. The destination is never changed by this check.
+    public static func preflightWrite(to url: URL, overwrite: Bool = false) throws {
+        try BenchmarkFilePublication.preflight(to: url, overwrite: overwrite)
     }
 
-    /// Publishes complete or explicitly incomplete evidence without overwriting.
-    public func write(to url: URL) throws {
-        do { try BenchmarkFilePublication.write(json(), to: url) }
-        catch { throw BenchmarkPublicationError(destination: url, underlying: error) }
+    /// Publishes evidence atomically; `overwrite` permits replacing regular files.
+    /// Symlinks and other file types are rejected. Incomplete evidence cannot
+    /// replace a destination: write it to a new file with the default policy.
+    /// A concurrent entry change may be replaced; symlink targets are never followed.
+    /// Failure preserves the destination and throws `BenchmarkPublicationError`.
+    public func write(to url: URL, overwrite: Bool = false) throws {
+        do {
+            try memoryRequire(
+                !overwrite || status != .incomplete,
+                "incomplete memory evidence requires a new destination"
+            )
+            try BenchmarkFilePublication.write(json(), to: url, overwrite: overwrite)
+        } catch {
+            throw BenchmarkPublicationError(destination: url, underlying: error)
+        }
     }
 
     private func validate() throws {

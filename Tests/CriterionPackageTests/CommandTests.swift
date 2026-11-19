@@ -55,6 +55,10 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
 @Test func commandParserRejectsMalformedAndConflictingOptions() throws {
     for arguments in [
         ["--unknown"],
+        ["--force"],
+        ["-f", "--force", "-o", "a.json"],
+        ["--list", "--force", "--output", "a.json"],
+        ["--smoke", "--force", "--output", "a.json"],
         ["--compact", "--detailed"],
         ["--detailed", "--compact"],
         ["--compact", "--compact"],
@@ -422,4 +426,76 @@ func timingViewsKeepUnavailableReasons(variant: String) throws {
             #expect(text.contains("20.000 ns/op (CI unavailable: attemptBudgetExhausted)"))
         }
     }
+}
+
+@Test @MainActor
+func forcedTimingPublicationPreservesPreviousEvidenceUntilPublish() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let destination = directory.appendingPathComponent("run.json")
+    let original = Data("old evidence".utf8)
+    try original.write(to: destination)
+    let arguments = quickArguments + ["-f", "-o", destination.path]
+
+    enum Failure: Error { case setup }
+    await #expect(throws: (any Error).self) {
+        try await BenchmarkCommand.run(commandSuite { throw Failure.setup }, arguments: arguments)
+    }
+    #expect(try Data(contentsOf: destination) == original)
+
+    let result = try await BenchmarkCommand.run(commandSuite(), arguments: arguments)
+    #expect(result.overwrite)
+    #expect(try Data(contentsOf: destination) == original)
+    let reader = try FileHandle(forReadingFrom: destination)
+    defer { try? reader.close() }
+    #expect(try result.publish() == destination)
+    #expect(try BenchmarkDocument.read(from: destination) == result.document)
+    #expect(try reader.readToEnd() == original) // Replacement leaves the old inode intact.
+
+    // A destination changed after preflight must fail without touching its contents.
+    try FileManager.default.removeItem(at: destination)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+    let sentinel = destination.appendingPathComponent("sentinel")
+    try original.write(to: sentinel)
+    #expect(throws: BenchmarkPublicationError.self) { try result.publish() }
+    #expect(try Data(contentsOf: sentinel) == original)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["run.json"])
+}
+
+@Test func publicationRejectsSymlinksAndPreservesTargets() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let target = directory.appendingPathComponent("target.json")
+    let link = directory.appendingPathComponent("link.json")
+    let original = Data("old evidence".utf8)
+    try original.write(to: target)
+    let document = try BenchmarkDocument.read(
+        from: #require(Bundle.module.resourceURL?.appendingPathComponent("Fixtures/available.json"))
+    )
+
+    for dangling in [false, true] {
+        try FileManager.default.createSymbolicLink(
+            at: link,
+            withDestinationURL: dangling ? directory.appendingPathComponent("absent") : target
+        )
+        for overwrite in [false, true] {
+            #expect(throws: BenchmarkPublicationError.self) {
+                try BenchmarkDocument.preflightWrite(to: link, overwrite: overwrite)
+            }
+            #expect(throws: BenchmarkPublicationError.self) { try document.write(to: link, overwrite: overwrite) }
+        }
+        #expect(try Data(contentsOf: target) == original)
+        _ = try FileManager.default.destinationOfSymbolicLink(atPath: link.path)
+        try FileManager.default.removeItem(at: link)
+    }
+
+    let fresh = directory.appendingPathComponent("fresh.json")
+    try BenchmarkDocument.preflightWrite(to: fresh, overwrite: true)
+    try document.write(to: fresh, overwrite: true)
+    #expect(try BenchmarkDocument.read(from: fresh) == document)
+    #expect(
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == ["fresh.json", "target.json"]
+    )
 }

@@ -108,3 +108,12 @@ build configuration inferred when Criterion was compiled. Stamp source revisions
 other build details and intentional environment settings with
 ``BenchmarkCommandMetadata``; unstamped revisions are explicitly unavailable. A future
 memory executable can import a shared definition target without CriterionTimingCLI.
+
+## Replace saved results
+
+Add `-f` (`--force`) alongside `-o results.json` (`--output results.json`) to
+replace an existing regular file atomically after collection and encoding.
+Without `--force`, an existing destination is rejected before setup. Symlinks
+and directories are rejected in both modes. Preflight and collection leave
+existing evidence untouched; a publication failure retains the document for
+recovery.

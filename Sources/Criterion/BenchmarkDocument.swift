@@ -128,17 +128,21 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
     }
 
-    /// Publishes the document without replacing an existing destination.
+    /// Publishes the document, optionally replacing an existing regular file.
     ///
     /// The final file becomes visible atomically. The parent directory must exist
-    /// and the filesystem must support hard links. See <doc:PersistingResults>.
+    /// and new-only publication requires hard links. See <doc:PersistingResults>.
     ///
-    /// - Parameter url: A new destination file.
+    /// - Parameters:
+    ///   - url: The destination file.
+    ///   - overwrite: Atomically replace an existing regular file. Defaults to false.
+    ///     Symlinks and other file types are rejected. A concurrent change after
+    ///     validation may be replaced, but symlink targets are never followed.
     /// - Throws: ``BenchmarkPublicationError`` with the destination and original error.
     ///   Failure leaves an existing destination intact.
-    public func write(to url: URL) throws {
+    public func write(to url: URL, overwrite: Bool = false) throws {
         do {
-            try Self.publish(json(), to: url)
+            try Self.publish(json(), to: url, overwrite: overwrite)
         } catch {
             throw BenchmarkPublicationError(destination: url, underlying: error)
         }

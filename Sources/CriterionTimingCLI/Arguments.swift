@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import Criterion
+import CriterionCommandSupport
 import Foundation
 
 /// Command-line syntax, selection or configuration errors. Measurement failures
@@ -49,6 +50,7 @@ struct BenchmarkArguments {
     var configuration = BenchmarkConfiguration.standard
     var comparisonSeed: UInt64?
     var output: String?
+    var overwrite = false
 
     init(_ arguments: [String]) throws {
         var values: [String: String] = [:]
@@ -72,11 +74,13 @@ struct BenchmarkArguments {
         ]
 
         while index < arguments.count {
-            let option = arguments[index] == "-h" ? "--help" : arguments[index]
+            let option = CommandOption.canonical(arguments[index])
             guard option == "--filter" || seen.insert(option).inserted else {
                 throw BenchmarkCommandError("duplicate option: \(option)")
             }
             switch option {
+            case "--force":
+                overwrite = true
             case "--compact", "--detailed":
                 guard !seen.contains(option == "--compact" ? "--detailed" : "--compact") else {
                     throw BenchmarkCommandError("choose one of --compact and --detailed")
@@ -94,7 +98,7 @@ struct BenchmarkArguments {
             default:
                 guard valueOptions.contains(option) else { throw BenchmarkCommandError("unknown option: \(option)") }
                 index += 1
-                guard index < arguments.count, !arguments[index].hasPrefix("--") else {
+                guard index < arguments.count, !CommandOption.isOption(arguments[index]) else {
                     throw BenchmarkCommandError("missing value for \(option)")
                 }
                 let value = arguments[index]
@@ -183,6 +187,9 @@ struct BenchmarkArguments {
             comparisonSeed = try seed("--round-seed", 0)
         }
         output = values["--output"]
+        if overwrite, action != .measure || output == nil {
+            throw BenchmarkCommandError("--force requires --output and a full run")
+        }
         if let output, output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw BenchmarkCommandError("output path must not be empty")
         }

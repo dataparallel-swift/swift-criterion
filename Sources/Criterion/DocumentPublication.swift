@@ -13,6 +13,11 @@
 // limitations under the License.
 
 import Foundation
+#if canImport(Darwin)
+    import Darwin
+#else
+    import Glibc
+#endif
 
 /// Failure to prepare or publish a result file at the requested destination.
 public struct BenchmarkPublicationError: Error, CustomStringConvertible {
@@ -33,29 +38,40 @@ public struct BenchmarkPublicationError: Error, CustomStringConvertible {
 }
 
 public extension BenchmarkDocument {
-    /// Checks whether a new destination can be published before collection.
+    /// Checks whether a destination can be published before collection.
     ///
-    /// Creates, links and removes a probe in the parent directory. It does not reserve
+    /// Publishes and removes a probe in the parent directory. It does not reserve
     /// the destination; later publication can still fail if filesystem conditions change.
     ///
-    /// - Parameter url: A new destination in an existing parent directory.
+    /// - Parameters:
+    ///   - url: A destination in an existing parent directory.
+    ///   - overwrite: Permit atomic replacement of a regular file. Symlinks and
+    ///     other file types are rejected. The default requires a new destination.
     /// - Throws: ``BenchmarkPublicationError`` with the destination and original error.
-    static func preflightWrite(to url: URL) throws {
-        try BenchmarkFilePublication.preflight(to: url)
+    static func preflightWrite(to url: URL, overwrite: Bool = false) throws {
+        try BenchmarkFilePublication.preflight(to: url, overwrite: overwrite)
     }
 }
 
 package enum BenchmarkFilePublication {
-    package static func preflight(to url: URL) throws {
+    private static func checkDestination(_ url: URL, overwrite: Bool) throws {
+        let attributes: [FileAttributeKey: Any]
         do {
-            if FileManager.default.fileExists(atPath: url.path) ||
-                (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
-            {
-                throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path])
-            }
+            attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return
+        }
+        guard overwrite, attributes[.type] as? FileAttributeType == .typeRegular else {
+            throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path])
+        }
+    }
+
+    package static func preflight(to url: URL, overwrite: Bool = false) throws {
+        do {
+            try checkDestination(url, overwrite: overwrite)
             let probe = url.deletingLastPathComponent().appendingPathComponent(".criterion-\(UUID().uuidString).probe")
             defer { try? FileManager.default.removeItem(at: probe) }
-            try write(Data(), to: probe)
+            try write(Data(), to: probe, overwrite: overwrite)
             try FileManager.default.removeItem(at: probe)
         } catch {
             throw BenchmarkPublicationError(destination: url, underlying: error)
@@ -64,16 +80,26 @@ package enum BenchmarkFilePublication {
 }
 
 extension BenchmarkDocument {
-    static func publish(_ data: Data, to url: URL) throws {
-        try BenchmarkFilePublication.write(data, to: url)
+    static func publish(_ data: Data, to url: URL, overwrite: Bool = false) throws {
+        try BenchmarkFilePublication.write(data, to: url, overwrite: overwrite)
     }
 }
 
 package extension BenchmarkFilePublication {
-    static func write(_ data: Data, to url: URL) throws {
+    static func write(_ data: Data, to url: URL, overwrite: Bool = false) throws {
         let temporary = url.deletingLastPathComponent().appendingPathComponent(".criterion-\(UUID().uuidString).tmp")
         defer { try? FileManager.default.removeItem(at: temporary) }
         try data.write(to: temporary, options: .withoutOverwriting)
-        try FileManager.default.linkItem(at: temporary, to: url)
+
+        if overwrite {
+            try checkDestination(url, overwrite: true)
+            // Rename replaces the directory entry, never the target of a symlink
+            // introduced after the check. Both paths share a filesystem.
+            guard rename(temporary.path, url.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } else {
+            try FileManager.default.linkItem(at: temporary, to: url)
+        }
     }
 }

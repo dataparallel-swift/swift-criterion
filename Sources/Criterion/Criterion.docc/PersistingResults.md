@@ -32,7 +32,11 @@ try document.write(to: URL(fileURLWithPath: "results.json"))
 
 Supply actual build/source evidence when available. Publish only intentional
 environment entries. CLI execution constructs this envelope automatically.
-``BenchmarkDocument/write(to:)`` refuses an existing destination. Read it with
+``BenchmarkDocument/write(to:overwrite:)`` refuses an existing destination by
+default. Pass `overwrite: true` to atomically replace a regular file after encoding;
+symlinks and directories are rejected. Preflight never changes the old file, and
+failed publication preserves it. Both collector executables accept `--force`
+alongside `--output` for this policy. Read it with
 ``BenchmarkDocument/read(from:)``; decoding validates evidence and recomputes analysis.
 Schema 3 rejects previous versions explicitly; no implicit migration or name-based
 pairing occurs. Seeds and raw nanosecond values are decimal JSON strings, preserving

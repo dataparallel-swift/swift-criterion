@@ -148,17 +148,29 @@ the result/document boundaries own consistency checks. Inputs are evidence
 files, not a resource-limited parser for hostile payloads.
 
 Writing encodes a complete temporary sibling, then atomically creates the final
-name with a hard link. Existing destinations are never replaced. Failure
-removes the temporary file and leaves existing content intact. The filesystem
-must support hard links; this is atomic publication, not a power-loss
-durability guarantee.
+name with a hard link by default. With `write(to:overwrite: true)`, it instead
+renames the complete sibling over an existing regular file (or creates a new
+file). Symlinks, directories and other file types are rejected. A concurrent
+entry change after validation may be replaced; rename replaces the entry itself
+and never follows its symlink target. Parent directory symlinks resolve normally.
+Failure removes the temporary file and leaves existing content intact. New-only
+publication requires hard links; replacement requires same-filesystem rename.
+This is atomic publication, not a power-loss durability guarantee.
 
-`BenchmarkDocument.preflightWrite(to:)` tests a new destination by creating,
-hard-linking and removing a probe in the parent directory. CriterionTimingCLI
-performs this check before setup. The check does not reserve the destination:
+`BenchmarkDocument.preflightWrite(to:overwrite:)` tests destination policy and
+creates/removes a probe in the parent directory using the selected publication
+operation. Both collector CLIs perform this check before setup. The check does not reserve the destination:
 space, permissions and directory contents may change during collection.
 Preflight and publication failures carry the requested URL in
 `BenchmarkPublicationError`.
+
+Both collector CLIs accept `--force` with `--output` for replacement; their
+command results retain this policy for `publish()`. Existing files stay intact
+during preflight, collection and encoding. Timing execution failure never
+publishes; incomplete memory evidence refuses the replacement policy and uses
+the CLI recovery path instead. Callers can save incomplete evidence separately
+with the default new-only policy. Plot and report exports keep their own
+new-only publication behavior.
 
 Programmatic `BenchmarkCommand.run` separates collection from publication: it
 returns the document and requested output URL without writing them. The caller

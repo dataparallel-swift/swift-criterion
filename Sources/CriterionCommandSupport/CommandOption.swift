@@ -17,6 +17,7 @@ package enum CommandOption {
         switch argument {
         case "-h": "--help"
         case "-o": "--output"
+        case "-f": "--force"
         default: argument
         }
     }

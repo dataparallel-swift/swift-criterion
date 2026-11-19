@@ -35,15 +35,18 @@ public struct BenchmarkCommandResult: Sendable {
     public let document: MemoryDocument?
     /// Preflighted publication destination, not written by run.
     public let outputURL: URL?
+    /// Whether publication permits atomic replacement of an existing regular file.
+    public let overwrite: Bool
+
     /// False if a worker failed; completed earlier measurements remain recoverable.
     public var succeeded: Bool {
         document?.status != .incomplete
     }
 
-    /// Publishes JSON without overwriting. Failure leaves document available.
+    /// Publishes JSON using the selected replacement policy. Failure retains evidence.
     @discardableResult public func publish() throws -> URL? {
         guard let document, let outputURL else { return nil }
-        try document.write(to: outputURL)
+        try document.write(to: outputURL, overwrite: overwrite)
         return outputURL
     }
 }
@@ -71,7 +74,7 @@ public enum BenchmarkCommand {
     ) async throws -> BenchmarkCommandResult {
         let options = try Arguments(arguments)
         if options.help {
-            return .init(text: usage, document: nil, outputURL: nil)
+            return .init(text: usage, document: nil, outputURL: nil, overwrite: false)
         }
 
         let manifest = MemoryBenchmarkDescriptor.manifest(suite)
@@ -80,11 +83,19 @@ public enum BenchmarkCommand {
         let commandLine = [executableURL.path] + arguments
         let provenance = try metadata.provenance(.init(), commandLine: commandLine)
         if options.list {
-            return .init(text: selected.map { "\($0.name) [occurrence \($0.occurrence)] [\($0.unsupportedReason.map { "unsupported: \($0)" } ?? $0.execution!.rawValue)]" }.joined(separator: "\n"), document: nil, outputURL: nil)
+            return .init(
+                text: selected.map {
+                    "\($0.name) [occurrence \($0.occurrence)] "
+                        + "[\($0.unsupportedReason.map { "unsupported: \($0)" } ?? $0.execution!.rawValue)]"
+                }.joined(separator: "\n"),
+                document: nil,
+                outputURL: nil,
+                overwrite: false
+            )
         }
 
         if let url = options.output {
-            try MemoryDocument.preflightWrite(to: url)
+            try MemoryDocument.preflightWrite(to: url, overwrite: options.overwrite)
         }
         if BenchmarkRunner.isDebugBuild {
             errorOutput?(
@@ -133,9 +144,20 @@ public enum BenchmarkCommand {
                 break
             }
         }
-        let document = try MemoryDocument(configuration: options.configuration, selected: selected, records: records,
-                                          failure: failure, provenance: provenance)
-        return .init(text: records.map(render).joined(separator: "\n"), document: document, outputURL: options.output)
+
+        let document = try MemoryDocument(
+            configuration: options.configuration,
+            selected: selected,
+            records: records,
+            failure: failure,
+            provenance: provenance
+        )
+        return .init(
+            text: records.map(render).joined(separator: "\n"),
+            document: document,
+            outputURL: options.output,
+            overwrite: options.overwrite
+        )
     }
 
     /// Runs independent definitions through the suite overload.
@@ -307,13 +329,14 @@ public enum BenchmarkCommand {
     /// Supported public arguments. One fresh worker executes each selected occurrence.
     public static let usage = """
     Usage: memory-benchmarks [options]
-      --help, -h          Show help
+      -h, --help          Show help
       --list              List selected occurrences without setup
       --filter TEXT       Select literal name substrings (repeat for OR)
       --occurrence N      Select a one-based suite occurrence, independent of filters
       --operations N      Complete operations per worker (default 1)
-      --warmup N          Operations before collection (default 0)
-      --output PATH       Publish memory JSON; preflight, never overwrite
+      --warmup N          Operations before collection (default 1; 0 disables)
+      --force             Atomically replace complete JSON (requires --output)
+      --output PATH       Publish memory JSON; preflight, new destination by default
 
     Workers run sequentially, each in a fresh process. Failure stops scheduling,
     exits nonzero and preserves completed evidence as an incomplete document.

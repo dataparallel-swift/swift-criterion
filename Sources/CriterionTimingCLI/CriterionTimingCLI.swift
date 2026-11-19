@@ -28,16 +28,20 @@ public struct BenchmarkCommandResult: Sendable {
     /// Requested destination, preflighted before collection but not yet written.
     public let outputURL: URL?
 
-    init(text: String, document: BenchmarkDocument?, outputURL: URL? = nil) {
+    /// Whether publication permits atomic replacement of an existing regular file.
+    public let overwrite: Bool
+
+    init(text: String, document: BenchmarkDocument?, outputURL: URL? = nil, overwrite: Bool = false) {
         self.text = text
         self.document = document
         self.outputURL = outputURL
+        self.overwrite = overwrite
     }
 
     /// Publishes a completed timing document at the requested destination.
     ///
     /// Failure leaves the complete result available for retry or recovery elsewhere.
-    /// Existing destinations are never replaced.
+    /// Replacement follows the `--force` policy selected for this run.
     ///
     /// - Returns: The destination URL, or nil if no document output was requested.
     /// - Throws: A Criterion `BenchmarkPublicationError` retaining the destination
@@ -45,7 +49,7 @@ public struct BenchmarkCommandResult: Sendable {
     @discardableResult
     public func publish() throws -> URL? {
         guard let outputURL, let document else { return nil }
-        try document.write(to: outputURL)
+        try document.write(to: outputURL, overwrite: overwrite)
         return outputURL
     }
 }
@@ -126,7 +130,7 @@ public enum BenchmarkCommand {
 
         let outputURL = options.output.map { URL(fileURLWithPath: $0) }
         if let outputURL {
-            try BenchmarkDocument.preflightWrite(to: outputURL)
+            try BenchmarkDocument.preflightWrite(to: outputURL, overwrite: options.overwrite)
         }
         if let warning = debugWarning(isDebugBuild: BenchmarkRunner.isDebugBuild) {
             errorOutput?(warning)
@@ -164,8 +168,16 @@ public enum BenchmarkCommand {
             },
             matching: options.matches
         )
-        let document = try result.document(provenance: metadata.provenance(result.identity, commandLine: [executableName] + arguments))
-        return .init(text: render(document, view: options.view), document: document, outputURL: outputURL)
+
+        let document = try result.document(
+            provenance: metadata.provenance(result.identity, commandLine: [executableName] + arguments)
+        )
+        return .init(
+            text: render(document, view: options.view),
+            document: document,
+            outputURL: outputURL,
+            overwrite: options.overwrite
+        )
     }
 
     /// Runs the executable interface using process arguments and terminal output.
@@ -275,7 +287,7 @@ public enum BenchmarkCommand {
     /// The supported command options and their usage.
     public static let usage = """
     Usage: benchmarks [options]
-      --help, -h                Show help
+      -h, --help                Show help
       --list                    List selected names without setup
       --filter TEXT             Select literal name substrings (repeat for OR)
       --compact                 Aligned timing rows (default)
@@ -292,7 +304,8 @@ public enum BenchmarkCommand {
       --round-seed N            Member-order seed (decimal or 0x hex UInt64)
       --max-iterations N        Hard operation count per batch
       --max-calibration-batches N  Calibration batch budget
-      --output PATH             Publish JSON on success; preflight, never overwrite
+      -f, --force               Atomically replace result JSON (requires --output)
+      -o, --output PATH         Publish JSON on success; preflight, new destination by default
 
     Calibration can overshoot the threshold or stop below it at a configured limit.
     Sample durations and total run time are not bounded by --target-ms.
