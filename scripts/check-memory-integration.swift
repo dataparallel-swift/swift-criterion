@@ -113,7 +113,8 @@ func runChecks() throws {
     let selfTest = try invoke(["--self-test"])
     try require(selfTest.output.contains("SELF TEST PASSED"), "direct library self-test")
     print(selfTest.output, terminator: "")
-    let invalid = try invoke(["--invalid-backend"])
+
+    let invalid = try invoke(["--invalid-backend"], environment: ["CRITERION_MEMORY_TEST_LEDGER_LIMIT": "65536"])
     try require(invalid.output.contains("INVALID BACKEND CHECK PASSED"), "invalid backend evidence escaped")
 
     _ = try invoke(["--help"], environment: environment)
@@ -182,7 +183,11 @@ func runChecks() throws {
                 "macOS heap capability"
             )
         #else
-            try require(heap["status"] as? String == "available" && result["ledgerCapacity"] as? Int == 65536, "Linux heap capability")
+            let slots = result["ledgerCapacity"] as? Int ?? 0
+            try require(
+                heap["status"] as? String == "available" && slots >= 4096 && slots & (slots - 1) == 0,
+                "Linux heap capability"
+            )
         #endif
     }
 

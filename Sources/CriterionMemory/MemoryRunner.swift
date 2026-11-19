@@ -111,7 +111,17 @@ public enum MemoryBenchmarkRunner {
     }
 
     private static func validate(_ snapshot: criterion_memory_snapshot) throws {
-        try memoryRequire(snapshot.errors == 0, "invalid allocation evidence: backend flags \(snapshot.errors)")
+        let reasons: [(UInt32, String)] = [
+            (UInt32(CRITERION_MEMORY_OVERFLOW), "counter overflow"),
+            (UInt32(CRITERION_MEMORY_CAPACITY), "allocation ledger could not grow"),
+            (UInt32(CRITERION_MEMORY_PROTOCOL), "scope or ledger protocol violation"),
+            (UInt32(CRITERION_MEMORY_HOOK_CHANGED), "allocator hook replaced"),
+        ]
+        let names = reasons.filter { snapshot.errors & $0.0 != 0 }.map(\.1).joined(separator: ", ")
+        try memoryRequire(
+            snapshot.errors == 0,
+            "invalid allocation evidence: backend flags \(snapshot.errors) (\(names))"
+        )
     }
 
     private static func residentBytes() throws -> UInt64 {

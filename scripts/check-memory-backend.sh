@@ -27,9 +27,12 @@ for fixture in noop malloc free-errno calloc aligned realloc in-place realloc-nu
   "${BUILD_DIR}/probe" "${fixture}"
 done
 if [[ "${PLATFORM}" == Linux ]]; then
-  "${CC:-clang}" "${flags[@]}" -DCRITERION_MEMORY_SLOTS=8 \
+  "${CC:-clang}" "${flags[@]}" -DCRITERION_MEMORY_INITIAL_SLOTS=8 \
+    -I Sources/CCriterionMemory/include "${sources[@]}" -o "${BUILD_DIR}/growth-probe"
+  "${BUILD_DIR}/growth-probe" capacity-churn
+  "${BUILD_DIR}/growth-probe" growth
+  "${CC:-clang}" "${flags[@]}" -DCRITERION_MEMORY_INITIAL_SLOTS=8 -DCRITERION_MEMORY_MAX_SLOTS=64 \
     -I Sources/CCriterionMemory/include "${sources[@]}" -o "${BUILD_DIR}/capacity-probe"
-  "${BUILD_DIR}/capacity-probe" capacity-churn
   "${BUILD_DIR}/capacity-probe" capacity
 elif [[ "${PLATFORM}" == Darwin ]]; then
   "${BUILD_DIR}/probe" zones

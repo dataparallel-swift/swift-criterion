@@ -158,7 +158,8 @@ public struct MemoryBenchmarkResult: Sendable, Equatable, Codable {
     public let configuration: MemoryConfiguration
     /// Validated instrumentation implementation identifier.
     public let backend: String
-    /// Live pointer capacity on Linux, nil when no ledger is used.
+    /// Linux ledger slots at collection end: a power of two that grows with live
+    /// allocations. Nil when no ledger is used.
     public let ledgerCapacity: Int?
     /// Native OS process identifier; identity.processID is the stronger process token.
     public let processIdentifier: Int
@@ -277,7 +278,11 @@ public struct MemoryBenchmarkResult: Sendable, Equatable, Codable {
         try memoryRequire(allocationEvents > 0 || requestedBytes == 0, "requested bytes without allocation events")
         switch (backend, heap) {
         case ("glibc-entry-points-v1", .available):
-            try memoryRequire(ledgerCapacity == 65536 && residentSource == "proc-self-status.VmHWM-kibibytes-v1", "unsupported Linux instrumentation configuration")
+            try memoryRequire(
+                ledgerCapacity.map { (4096 ... 1 << 30).contains($0) && $0 & ($0 - 1) == 0 } == true
+                    && residentSource == "proc-self-status.VmHWM-kibibytes-v1",
+                "unsupported Linux instrumentation configuration"
+            )
         case ("darwin-malloc-logger-v1", .unavailable):
             try memoryRequire(
                 ledgerCapacity == nil && residentSource == "getrusage.ru_maxrss-bytes-v1",

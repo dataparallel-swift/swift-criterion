@@ -64,7 +64,7 @@ comes from `swift-tracy` at `9ec3c14ddcf85d0f0b72474bd0b1fabafbc63abc`,
 Tracy runtime dependency.
 
 The adapted implementation is changed substantially: counters and scope changes
-are serialized; Linux uses a bounded pointer ledger rather than subtracting all
+are serialized; Linux uses a growable pointer ledger rather than subtracting all
 frees from a process-wide balance; heap exit deltas retain their sign; capacity
 and arithmetic failures invalidate evidence; an existing Darwin logger is
 refused. The macOS callback counts successful allocation notifications without

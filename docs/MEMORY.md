@@ -127,14 +127,21 @@ serializes the underlying allocator calls with ledger updates, preventing a
 freed address being reused by another hooked allocation before removal. This is
 profiling instrumentation, not a source of valid timing observations.
 
-The Linux ledger is a fixed-capacity hash table in BSS, with backward-shift
-deletion and no allocations of its own. It holds at most 65,536 live pointers;
-on the validated 64-bit environment its virtual storage is 1 MiB. Pages touched
-by instrumentation contribute to RSS even though they do not contribute to the
-tracked application heap. Capacity exhaustion or arithmetic overflow permanently
-invalidates evidence for that process. Increasing the ledger size changes the
-instrumentation configuration and is recorded by the result format; this reader currently accepts only the
-validated default capacity. An untracked free does not subtract bytes that were never recorded.
+The Linux ledger is an open-addressing hash table with Fibonacci hashing and
+backward-shift deletion. It starts with 4,096 slots (64 KiB) in BSS and doubles
+into `mmap`'d storage whenever it would exceed half full, so it never calls the
+allocator it instruments and probes stay short. Rehashing is linear in live
+entries but happens only on doubling; one million live allocations cost about
+0.07 µs per malloc or free in the validated container. The table holds up to
+2^30 slots. Its pages count toward process RSS, at roughly 32 bytes per live
+allocation, even though they are not part of the tracked application heap. The
+result records the final slot count.
+
+If the ledger cannot grow, or a counter overflows, evidence is permanently
+invalid for that process, and ledger work stops so an invalid run fails promptly.
+The test-only `CRITERION_MEMORY_TEST_LEDGER_LIMIT` environment variable caps the
+slot count to exercise that path; a malformed value refuses installation. An
+untracked free does not subtract bytes that were never recorded.
 
 Installation is process-lifetime and must occur before setup while application
 workers are quiescent. Scopes cannot overlap. The backend does not support
@@ -150,7 +157,9 @@ unfinished allocator call into a completed event.
 The isolated C fixtures test known requests, successful/failed/in-place realloc,
 zero-size requests, aligned allocation, pre-install frees, pre-scope lifetimes,
 retention, scope misuse, concurrent counts and overflow rejection. Linux also
-checks ledger churn at full capacity and permanent capacity-exhaustion failure.
+builds the ledger with an 8-slot initial table to force repeated growth, dense
+collisions and backward-shift deletion over permuted frees, and with a 64-slot
+cap to check permanent capacity failure.
 macOS additionally checks a custom zone, refusal of an existing logger and
 replacement of the installed hook.
 

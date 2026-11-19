@@ -85,18 +85,31 @@ static void allocation(size_t requested) {
 
 #if defined(__linux__) && defined(__GLIBC__)
 #include <malloc.h>
+#include <stdlib.h>
+#include <sys/mman.h>
 
-// Fixed BSS storage avoids recursively allocating inside hooks. Track only
-// allocations observed after install; earlier pointers are ignored on free.
-// Backward-shift deletion prevents tombstones accumulating over long runs.
-// Overflow invalidates evidence permanently rather than silently losing frees.
-#ifndef CRITERION_MEMORY_SLOTS
-#define CRITERION_MEMORY_SLOTS 65536
+// Track only allocations observed after install; earlier pointers are ignored
+// on free. The ledger starts in fixed BSS storage and grows by doubling into
+// mmap'd memory, so bookkeeping never re-enters the allocator. Keeping the load
+// factor at most one half keeps linear probes short and guarantees an empty
+// slot. Backward-shift deletion prevents tombstones accumulating over long runs.
+// Failed growth invalidates evidence permanently; ledger work then stops, so an
+// invalid run fails promptly instead of scanning a saturated table.
+#ifndef CRITERION_MEMORY_INITIAL_SLOTS
+#define CRITERION_MEMORY_INITIAL_SLOTS 4096
+#endif
+#ifndef CRITERION_MEMORY_MAX_SLOTS
+#define CRITERION_MEMORY_MAX_SLOTS ((size_t)1 << 30)
 #endif
 
 _Static_assert(
-  CRITERION_MEMORY_SLOTS >= 2 && (CRITERION_MEMORY_SLOTS & (CRITERION_MEMORY_SLOTS - 1)) == 0,
-  "ledger capacity must be a power of two"
+  CRITERION_MEMORY_INITIAL_SLOTS >= 2 && (CRITERION_MEMORY_INITIAL_SLOTS & (CRITERION_MEMORY_INITIAL_SLOTS - 1)) == 0,
+  "initial ledger capacity must be a power of two"
+);
+_Static_assert(
+  CRITERION_MEMORY_MAX_SLOTS >= CRITERION_MEMORY_INITIAL_SLOTS && CRITERION_MEMORY_MAX_SLOTS <= UINT32_MAX &&
+    (CRITERION_MEMORY_MAX_SLOTS & (CRITERION_MEMORY_MAX_SLOTS - 1)) == 0,
+  "maximum ledger capacity must be a power of two between the initial capacity and UINT32_MAX"
 );
 
 struct entry {
@@ -104,67 +117,91 @@ struct entry {
   size_t usable;
 };
 
-static struct entry ledger[CRITERION_MEMORY_SLOTS];
+static struct entry initial_ledger[CRITERION_MEMORY_INITIAL_SLOTS];
+static struct entry *ledger = initial_ledger;
+static size_t capacity = CRITERION_MEMORY_INITIAL_SLOTS;
+static size_t maximum_capacity = CRITERION_MEMORY_MAX_SLOTS;
+static size_t entries;
 
+// Fibonacci hashing keeps the high bits of the product, so every address bit
+// influences the slot; aligned or arena-strided pointers do not cluster.
 static size_t bucket(uintptr_t pointer) {
-    return ((pointer >> 4) * UINT64_C(11400714819323198485)) & (CRITERION_MEMORY_SLOTS - 1);
+    return (size_t)(((uint64_t)pointer * UINT64_C(11400714819323198485)) >> (64 - __builtin_ctzll(capacity)));
+}
+
+static void place(struct entry item) {
+    size_t slot = bucket(item.pointer);
+    while (ledger[slot].pointer) {
+        slot = (slot + 1) & (capacity - 1);
+    }
+    ledger[slot] = item;
+}
+
+// Rehashing is linear in the live entries but happens only when capacity doubles.
+static int grow(void) {
+    if (capacity >= maximum_capacity) return 0;
+    int saved_errno = errno;
+    size_t next = capacity * 2;
+    void *memory = mmap(NULL, next * sizeof(struct entry), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    errno = saved_errno;
+    if (memory == MAP_FAILED) return 0;
+    struct entry *old = ledger;
+    size_t old_capacity = capacity;
+    ledger = memory;
+    capacity = next;
+    for (size_t slot = 0; slot < old_capacity; slot++) {
+        if (old[slot].pointer) place(old[slot]);
+    }
+    if (old != initial_ledger) munmap(old, old_capacity * sizeof(struct entry));
+    errno = saved_errno;
+    return 1;
 }
 
 static void insert(void *pointer) {
-    if (!pointer) return;
+    if (!pointer || (permanent_errors & CRITERION_MEMORY_CAPACITY)) return;
+    if (entries + 1 > capacity / 2 && !grow()) {
+        permanent_errors |= CRITERION_MEMORY_CAPACITY;
+        return;
+    }
 
     uintptr_t key = (uintptr_t)pointer;
     size_t slot = bucket(key);
-    for (size_t n = 0; n < CRITERION_MEMORY_SLOTS; n++) {
-        if (!ledger[slot].pointer) {
-            size_t usable = malloc_usable_size(pointer);
-            ledger[slot] = (struct entry){ key, usable };
-            add(&live_bytes, usable);
-            if (active && live_bytes > peak_bytes) {
-                peak_bytes = live_bytes;
-            }
-            return;
-        }
+    while (ledger[slot].pointer) {
         if (ledger[slot].pointer == key) {
             permanent_errors |= CRITERION_MEMORY_PROTOCOL;
             return;
         }
-        slot = (slot + 1) & (CRITERION_MEMORY_SLOTS - 1);
+        slot = (slot + 1) & (capacity - 1);
     }
-    permanent_errors |= CRITERION_MEMORY_CAPACITY;
+    size_t usable = malloc_usable_size(pointer);
+    ledger[slot] = (struct entry){ key, usable };
+    entries++;
+    add(&live_bytes, usable);
+    if (active && live_bytes > peak_bytes) {
+        peak_bytes = live_bytes;
+    }
 }
 
 static void remove_pointer(uintptr_t key) {
-    if (!key) return;
+    if (!key || (permanent_errors & CRITERION_MEMORY_CAPACITY)) return;
 
-    size_t slot = bucket(key);
-    for (size_t n = 0; n < CRITERION_MEMORY_SLOTS; n++) {
-        if (!ledger[slot].pointer) {
-            return;
-        }
-        if (ledger[slot].pointer == key) {
-            live_bytes -= ledger[slot].usable;
-            size_t hole = slot;
-            size_t next = (hole + 1) & (CRITERION_MEMORY_SLOTS - 1);
-            // The bounded walk also handles a completely full ledger.
-            for (size_t scanned = 0; scanned < CRITERION_MEMORY_SLOTS - 1; scanned++) {
-                if (!ledger[next].pointer) {
-                    break;
-                }
-
-                size_t home = bucket(ledger[next].pointer);
-                size_t distance_next = (next - home) & (CRITERION_MEMORY_SLOTS - 1);
-                size_t distance_hole = (hole - home) & (CRITERION_MEMORY_SLOTS - 1);
-                if (distance_hole < distance_next) {
-                    ledger[hole] = ledger[next];
-                    hole = next;
-                }
-                next = (next + 1) & (CRITERION_MEMORY_SLOTS - 1);
+    size_t mask = capacity - 1;
+    for (size_t slot = bucket(key); ledger[slot].pointer; slot = (slot + 1) & mask) {
+        if (ledger[slot].pointer != key) continue;
+        live_bytes -= ledger[slot].usable;
+        entries--;
+        // Shift later cluster members back unless that would move one before
+        // its home slot. The cluster ends at an empty slot, which always exists.
+        size_t hole = slot;
+        for (size_t next = (hole + 1) & mask; ledger[next].pointer; next = (next + 1) & mask) {
+            size_t home = bucket(ledger[next].pointer);
+            if (((hole - home) & mask) < ((next - home) & mask)) {
+                ledger[hole] = ledger[next];
+                hole = next;
             }
-            ledger[hole] = (struct entry){0, 0};
-            return;
         }
-        slot = (slot + 1) & (CRITERION_MEMORY_SLOTS - 1);
+        ledger[hole] = (struct entry){0, 0};
+        return;
     }
 }
 
@@ -269,7 +306,21 @@ void *memalign(size_t alignment, size_t size) {
     return aligned(alignment, size);
 }
 
+// A test-only cap exercises capacity failure handling in real processes.
+// Malformed values refuse installation rather than being silently ignored.
 static int install_backend(void) {
+    const char *text = getenv("CRITERION_MEMORY_TEST_LEDGER_LIMIT");
+    if (text) {
+        int saved_errno = errno;
+        char *end;
+        errno = 0;
+        unsigned long long value = strtoull(text, &end, 10);
+        int invalid = errno || *text < '0' || *text > '9' || *end || value < CRITERION_MEMORY_INITIAL_SLOTS ||
+            value > CRITERION_MEMORY_MAX_SLOTS || (value & (value - 1));
+        errno = saved_errno;
+        if (invalid) return 0;
+        maximum_capacity = (size_t)value;
+    }
     return 1;
 }
 
@@ -474,7 +525,10 @@ const char *criterion_memory_rss_source(void) {
 
 uint32_t criterion_memory_capacity(void) {
 #if defined(__linux__) && defined(__GLIBC__)
-    return CRITERION_MEMORY_SLOTS;
+    pthread_mutex_lock(&lock);
+    size_t slots = capacity;
+    pthread_mutex_unlock(&lock);
+    return (uint32_t)slots;
 #else
     return 0;
 #endif

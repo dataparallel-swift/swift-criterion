@@ -275,7 +275,8 @@ int main(int argc, char **argv) {
         CHECK(criterion_memory_capacity() == 0);
 #else
         CHECK(!strcmp(criterion_memory_rss_source(), "proc-self-status.VmHWM-kibibytes-v1"));
-        CHECK(criterion_memory_capacity() == 65536);
+        uint32_t slots = criterion_memory_capacity();
+        CHECK(slots >= 8 && (slots & (slots - 1)) == 0);
 #endif
         free((void *)p);
     } else if (!strcmp(test, "zero")) {
@@ -354,12 +355,26 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 8; i++) free(pointers[(i * 5) % 8]);
         }
         released(end(8192, 8192 * 64));
-    } else if (!strcmp(test, "capacity")) {
+    } else if (!strcmp(test, "growth")) {
+        // Built with a tiny initial ledger: forces repeated doubling, dense
+        // collisions and backward-shift deletion across permuted frees.
+        enum { count = 20000 };
+        static void *pointers[count];
         CHECK(criterion_memory_begin());
-        void *pointers[16];
-        for (int i = 0; i < 16; i++) pointers[i] = allocate(64);
+        for (int i = 0; i < count; i++) pointers[i] = allocate(32 + (size_t)(i % 7) * 16);
+        CHECK(criterion_memory_capacity() >= 2 * count);
+        for (int i = 0; i < count; i++) free(pointers[(i * 7919) % count]);
+        uint64_t bytes = 0;
+        for (int i = 0; i < count; i++) bytes += 32 + (uint64_t)(i % 7) * 16;
+        released(end(count, bytes));
+    } else if (!strcmp(test, "capacity")) {
+        // Built with a 64-slot maximum: growth stops at 32 live pointers.
+        enum { count = 64 };
+        void *pointers[count];
+        CHECK(criterion_memory_begin());
+        for (int i = 0; i < count; i++) pointers[i] = allocate(64);
         CHECK(criterion_memory_end().errors & CRITERION_MEMORY_CAPACITY);
-        for (int i = 0; i < 16; i++) free(pointers[i]);
+        for (int i = 0; i < count; i++) free(pointers[i]);
         CHECK(criterion_memory_begin());
         CHECK(criterion_memory_end().errors & CRITERION_MEMORY_CAPACITY);
 #if defined(__APPLE__)

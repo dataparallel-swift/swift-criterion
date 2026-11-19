@@ -29,8 +29,9 @@ by this initial runner. Allocations from all observed process threads contribute
 including async runtime activity. A benchmark must await/join its own work before
 returning. No task-local attribution or automatic overhead subtraction is applied.
 
-The Linux ledger has bounded capacity; capacity exhaustion, arithmetic overflow,
-hook replacement and invalid scope transitions reject evidence. macOS uses a
+The Linux ledger grows with live allocations; its pages count toward process
+RSS. Failed ledger growth, arithmetic overflow, hook replacement and invalid
+scope transitions reject evidence. macOS uses a
 private allocator hook and refuses an already-owned hook. Other allocators and
 competing allocator profilers/sanitizers are unsupported. Validate each consumer
 and supported platform before relying on results.
