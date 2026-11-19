@@ -22,8 +22,10 @@ let package = Package(
     products: [
         .library(name: "Criterion", targets: ["Criterion"]),
         .library(name: "CriterionMemory", targets: ["CriterionMemory"]),
+        .library(name: "CriterionReporting", targets: ["CriterionReporting"]),
         .library(name: "CriterionTimingCLI", targets: ["CriterionTimingCLI"]),
         .library(name: "CriterionMemoryCLI", targets: ["CriterionMemoryCLI"]),
+        .executable(name: "criterion-plot", targets: ["CriterionPlot"]),
     ],
     targets: [
         .target(
@@ -55,6 +57,12 @@ let package = Package(
             ]
         ),
         .target(
+            name: "CriterionReporting",
+            dependencies: [
+                "Criterion",
+            ]
+        ),
+        .target(
             name: "CriterionCommandSupport",
             dependencies: [
                 "Criterion",
@@ -70,10 +78,18 @@ let package = Package(
                 .define("_DARWIN_C_SOURCE", .when(platforms: [.macOS])),
             ]
         ),
+        .executableTarget(
+            name: "CriterionPlot",
+            dependencies: [
+                "Criterion",
+                "CriterionReporting",
+            ]
+        ),
         .testTarget(
             name: "CriterionPackageTests",
             dependencies: [
                 "Criterion",
+                "CriterionReporting",
                 "CriterionTimingCLI",
             ],
             resources: [.copy("Fixtures")]

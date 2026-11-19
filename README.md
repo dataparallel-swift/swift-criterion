@@ -58,6 +58,10 @@ provides orchestration. See the [memory executable guide](Sources/CriterionMemor
 The timing command product/module is now named `CriterionTimingCLI` (formerly
 `CriterionCLI`); update imports and package product dependencies together.
 
-KDE/ECDF visualization and richer reports follow. See the
+`CriterionReporting` and the `criterion-plot` executable generate single-run
+KDE/ECDF, fitted-time, residual and sample-order diagnostics from saved timing
+JSON. Export editable Vega-Lite specifications, SVG, or bundled per-chart HTML.
+See the [plotting guide](Sources/CriterionReporting/CriterionReporting.docc/PlottingResults.md)
+and [renderer setup](docs/PLOTTING.md). Combined reports follow. See the
 [architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md), and the
 [contributor guide](docs/DEVELOPMENT.md).

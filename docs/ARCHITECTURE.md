@@ -15,8 +15,8 @@ comparison validation.
 The first release provides calibrated timing, statistical analysis, structured
 results and a small runner, plus separate-process memory instrumentation.
 The allocator backend and runner integration are described in
-[Memory measurement](MEMORY.md). KDE/ECDF visualization and rich reports follow
-memory measurement. Dedicated mutable-input/reset policies, built-in answer
+[Memory measurement](MEMORY.md). Single-run KDE/ECDF, fit, residual and sample-order plots are exported through
+CriterionReporting and an external renderer; rich report composition follows. Dedicated mutable-input/reset policies, built-in answer
 validators, additional collection modes and native-suite import are deferred
 until a consumer needs them.
 
@@ -36,6 +36,11 @@ The following layers separate workload definitions from execution and process po
   separate evidence documents. `CriterionMemoryCLI` runs sequential fresh workers
   and publishes individual records, including an explicit completed prefix after
   failure. Only these targets depend on `CCriterionMemory`.
+- `CriterionReporting` prepares self-contained Vega-Lite diagnostics from validated
+  timing documents and optionally invokes pinned vl-convert. The `criterion-plot`
+  executable owns selection, file publication and manifest state. It depends on
+  Criterion, without allocator instrumentation or a renderer linked into collectors.
+  See [plotting setup and design](PLOTTING.md).
 - `CriterionCommandSupport` shares command provenance internally; it has no
   standalone product. Package-only Criterion interfaces reuse prepared operation
   loops, fixture cleanup, file publication, and the duration and ratio precision
