@@ -64,8 +64,34 @@ checked with lstat, including dangling symlinks; a write probe checks the actual
 directory, and exclusive final writes protect against subsequent conflicts.
 The manifest is replaced atomically only after this invocation first creates it
 exclusively. Neither target depends on the memory backend.
-The measurement products acquire no plotting runtime dependency. HTML report
-composition, cross-run analysis and timing/memory association are separate work.
+The measurement products acquire no plotting runtime dependency.
+
+## Compose HTML reports
+
+```sh
+scripts/run-report.sh timing.json memory.json --output report.html
+scripts/run-report.sh --manifest groups.json --output grouped.html
+scripts/check-reports.sh
+```
+
+The [public composition guide](../Sources/CriterionReporting/CriterionReporting.docc/ComposingReports.md)
+owns CLI usage and grouping semantics. `CriterionReport` handles input selection,
+manifest-relative paths and atomic no-overwrite publication. `BenchmarkReport`
+owns HTML composition. It calls the pinned converter once with a fixed inline
+specification, verifies the known HTML wrapper and extracts its bundled runtime.
+All charts share this runtime and render when they scroll into view or their
+section expands; no per-chart iframe or independent runtime copy is needed.
+Display overrides (page font, container width, unit-scaled nanosecond axes, dark
+theme) apply at embed time, so specification downloads stay identical to
+`criterion-plot` output and are built on click rather than duplicated as base64.
+A changed converter wrapper fails explicitly.
+
+Evidence-derived markup is escaped, inline chart JSON escapes script terminators,
+and downloads retain exact source bytes. No source label is loaded as a URL.
+Memory persistence lives in Criterion, so neither report generation nor memory
+JSON decoding links allocator instrumentation. CriterionMemory preserves its
+previous evidence names as public type aliases. Cross-run analysis and
+timing/memory row association remain separate future work.
 
 Gaussian KDE uses `h = 0.9 * min(positive sample SD, positive IQR / 1.349) * n^-0.2`.
 Zero scales are excluded; a constant distribution is explicitly unavailable.

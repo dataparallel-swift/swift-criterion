@@ -13,6 +13,7 @@
 // limitations under the License.
 
 @testable import Criterion
+import CriterionReporting
 @testable import CriterionTimingCLI
 import Foundation
 import Testing
@@ -202,4 +203,57 @@ private func noisyResult() throws -> BenchmarkResult {
     )
 
     #expect(text == "tiny     0.0200 ns/op (95% CI 0.0200–0.0200, ±0.0%)")
+}
+
+/// Report HTML for one result. Charts only need the browser runtime, so a stub
+/// stands in for vl-convert.
+private func reportHTML(_ result: BenchmarkResult) throws -> String {
+    let provenance = try BenchmarkProvenance(
+        identity: result.identity,
+        operatingSystem: "test Linux",
+        architecture: "aarch64",
+        logicalProcessorCount: 4,
+        toolchain: .known("Swift 6.3.3"),
+        buildConfiguration: .known("release"),
+        sources: [.init(identifier: "criterion", revision: .unavailable(reason: "fixture"), dirty: nil)],
+        commandLine: ["bench"]
+    )
+    let document = try BenchmarkDocument.sequential(provenance: provenance, benchmarks: [.init(result: result)])
+    let source = try BenchmarkReportSource(name: "\(result.name).json", data: document.json())
+
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("criterion-renderer-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let stub = directory.appendingPathComponent("vl-convert")
+    try Data(
+        """
+        #!/bin/sh
+        if [ "$1" = --version ]; then echo 'vl-convert 1.9.0'; exit 0; fi
+        printf '<script type="text/javascript">window.vegaEmbed=0;window.vegaLite=0;</script>' > "$5"
+        """.utf8
+    ).write(to: stub)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+
+    return try String(
+        decoding: BenchmarkReport.html(
+            groups: [.init(name: result.name, sources: [source])],
+            renderer: VLConvertRenderer(executable: stub)
+        ),
+        as: UTF8.self
+    )
+}
+
+@Test func reportKeepsPrecisionForSmallZeroWidthEstimates() throws {
+    let html = try reportHTML(smallResult())
+
+    #expect(html.contains("<strong>0.0200 ns</strong>"))
+    #expect(html.contains("0.0200–0.0200 ns"))
+    #expect(!html.contains("0.0–0.0 ns"))
+}
+
+@Test func reportKeepsSmallEstimatesUnderWideIntervals() throws {
+    let html = try reportHTML(noisyResult())
+
+    #expect(html.contains("<strong>0.000400 ns</strong>"))
 }

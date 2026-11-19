@@ -1,0 +1,159 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+@testable import Criterion
+import CriterionReporting
+import Foundation
+import Testing
+
+private func reportTiming() throws -> BenchmarkDocument {
+    try BenchmarkDocument.read(from: Bundle.module.resourceURL!.appendingPathComponent("Fixtures/available.json"))
+}
+
+/// A fresh worker process identity: memory documents reject reused process tokens.
+private func workerIdentity(_ parent: BenchmarkRunIdentity) throws -> BenchmarkRunIdentity {
+    var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(parent)) as? [String: Any])
+    object["runID"] = UUID().uuidString
+    object["processID"] = UUID().uuidString
+    return try JSONDecoder().decode(BenchmarkRunIdentity.self, from: JSONSerialization.data(withJSONObject: object))
+}
+
+private func workerProvenance(
+    _ parent: BenchmarkProvenance,
+    _ identity: BenchmarkRunIdentity
+) throws -> BenchmarkProvenance {
+    try BenchmarkProvenance(
+        identity: identity,
+        operatingSystem: parent.operatingSystem,
+        architecture: parent.architecture,
+        logicalProcessorCount: parent.logicalProcessorCount,
+        toolchain: parent.toolchain,
+        buildConfiguration: parent.buildConfiguration,
+        sources: parent.sources,
+        commandLine: parent.commandLine
+    )
+}
+
+private func reportMemory(incomplete: Bool = false) throws -> MemoryDocument {
+    let provenance = try reportTiming().provenance
+    let suite = try BenchmarkSuite(benchmarks: [
+        Benchmark("same") {},
+        Benchmark("same") {},
+        Benchmark.unsupported("missing", reason: "no backend"),
+    ])
+    let descriptors = MemoryBenchmarkDescriptor.manifest(suite)
+    let worker = try workerIdentity(provenance.identity)
+
+    let result = MemoryBenchmarkResult(
+        identity: worker,
+        name: "same",
+        description: nil,
+        execution: .synchronous,
+        configuration: .standard,
+        backend: "glibc-entry-points-v1",
+        ledgerCapacity: 65536,
+        processIdentifier: 42,
+        allocationEvents: UInt64.max,
+        requestedBytes: UInt64.max,
+        heap: .available(.init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20)),
+        processPeakResidentBytes: 1000,
+        residentSource: "proc-self-status.VmHWM-kibibytes-v1"
+    )
+    let first = try MemoryBenchmarkRecord(
+        descriptor: descriptors[0],
+        result: result,
+        provenance: workerProvenance(provenance, worker)
+    )
+
+    // Complete documents require distinct worker run identities. A single selected
+    // record suffices to exercise full-width evidence without manufacturing runs.
+    return try MemoryDocument(
+        configuration: .standard,
+        selected: incomplete ? descriptors : [descriptors[0]],
+        records: [first],
+        failure: incomplete ? .init(occurrence: 2, message: "worker </script><script>alert(1)</script> failed") : nil,
+        provenance: provenance
+    )
+}
+
+@Test func reportMemoryNeedsNoRendererAndPreservesExactDownload() throws {
+    let data = try reportMemory().json() + Data("\n".utf8)
+    let source = try BenchmarkReportSource(name: "memory.json", data: data)
+    let html = try String(
+        decoding: BenchmarkReport.html(groups: [.init(name: "Program", sources: [source, source])]),
+        as: UTF8.self
+    )
+
+    #expect(html.contains("18446744073709551615"))
+    #expect(html.contains("data:application/json;base64," + data.base64EncodedString()))
+    #expect(html.contains("Exit delta"))
+    #expect(html.contains("title=\"-20 bytes\">−20 B</td>"))
+    #expect(html.contains("id=\"document-1\""))
+    #expect(html.contains("id=\"document-2\""))
+    #expect(!html.contains("window.vegaEmbed="))
+}
+
+@Test func reportShowsFailedAndUnattemptedMemoryWithoutFabricatingZeros() throws {
+    let source = try BenchmarkReportSource(name: "memory.json", data: reportMemory(incomplete: true).json())
+    let html = try String(
+        decoding: BenchmarkReport.html(
+            groups: [.init(name: "<Program>", sources: [source])],
+            title: "</title><script>bad()</script>"
+        ),
+        as: UTF8.self
+    )
+
+    #expect(html.contains("<h3>Memory <span class=\"pill warn\">incomplete</span></h3>"))
+    #expect(html.contains("Failed: worker &lt;/script&gt;"))
+    #expect(html.contains("Not attempted"))
+    #expect(html.contains("&lt;Program&gt;"))
+    #expect(!html.contains("<script>bad()"))
+    #expect(!html.contains("<script>alert(1)"))
+    #expect(!html.contains("Unsupported: no backend")) // This definition was never attempted.
+}
+
+@Test func reportRejectsInvalidEvidenceAndEmptyComposition() throws {
+    #expect(throws: (any Error).self) {
+        try BenchmarkReportSource(name: "source", data: Data(#"{"kind":"unknown"}"#.utf8))
+    }
+    #expect(throws: (any Error).self) {
+        try BenchmarkReportSource(name: "source", data: Data(#"{"schemaVersion":1}"#.utf8))
+    }
+    #expect(throws: (any Error).self) { try BenchmarkReportSource(name: " ", data: Data()) }
+    #expect(throws: (any Error).self) { try BenchmarkReportGroup(name: "empty", sources: []) }
+    #expect(throws: (any Error).self) { try BenchmarkReport.html(groups: []) }
+
+    let source = try BenchmarkReportSource(name: "timing.json", data: reportTiming().json())
+    #expect(throws: BenchmarkPlotError.self) {
+        try BenchmarkReport.html(groups: [.init(name: "timing", sources: [source])])
+    }
+}
+
+@Test func reportUnsupportedTimingNeedsNoRenderer() throws {
+    let provenance = try reportTiming().provenance
+    let document = try BenchmarkDocument.sequential(
+        provenance: provenance,
+        benchmarks: [.init(unsupported: "GPU", reason: "unavailable here")]
+    )
+    let source = try BenchmarkReportSource(name: "unsupported.json", data: document.json())
+    let html = try String(
+        decoding: BenchmarkReport.html(groups: [.init(name: "GPU", sources: [source])]),
+        as: UTF8.self
+    )
+
+    #expect(html.contains("Unsupported: unavailable here"))
+    #expect(html.contains("<span class=\"pill muted\">unsupported</span> unavailable here"))
+    #expect(!html.contains("kde: unavailable")) // One line per unsupported benchmark, not per plot.
+    #expect(!html.contains("window.vegaEmbed="))
+}

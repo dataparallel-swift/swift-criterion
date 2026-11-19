@@ -62,6 +62,16 @@ The timing command product/module is now named `CriterionTimingCLI` (formerly
 KDE/ECDF, fitted-time, residual and sample-order diagnostics from saved timing
 JSON. Export editable Vega-Lite specifications, SVG, or bundled per-chart HTML.
 See the [plotting guide](Sources/CriterionReporting/CriterionReporting.docc/PlottingResults.md)
-and [renderer setup](docs/PLOTTING.md). Combined reports follow. See the
+and [renderer setup](docs/PLOTTING.md). See the
 [architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md), and the
 [contributor guide](docs/DEVELOPMENT.md).
+
+Generate an offline interactive report from saved timing and memory evidence:
+
+```sh
+scripts/run-report.sh timing.json memory.json --output report.html
+```
+
+See [HTML report composition](Sources/CriterionReporting/CriterionReporting.docc/ComposingReports.md)
+for named groups, downloadable evidence and interpretation. Report generation uses
+the [pinned plotting renderer](docs/PLOTTING.md); recipients only need a browser.

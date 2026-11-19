@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import Criterion
 import Foundation
 
 /// A declaration-order selector and metadata, without running setup. Occurrence
@@ -46,10 +45,18 @@ public struct MemoryBenchmarkDescriptor: Sendable, Equatable, Codable {
             roles += [(comparison.name, index + 1, .baseline)]
             roles += comparison.contenders.map { _ in (comparison.name, index + 1, .contender) }
         }
+
         return definitions.enumerated().map { index, benchmark in
-            Self(occurrence: index + 1, name: benchmark.name, description: benchmark.description,
-                 execution: benchmark.execution, unsupportedReason: benchmark.unsupportedReason,
-                 comparison: roles[index].0, comparisonIndex: roles[index].1, role: roles[index].2)
+            Self(
+                occurrence: index + 1,
+                name: benchmark.name,
+                description: benchmark.description,
+                execution: benchmark.execution,
+                unsupportedReason: benchmark.unsupportedReason,
+                comparison: roles[index].0,
+                comparisonIndex: roles[index].1,
+                role: roles[index].2
+            )
         }
     }
 
@@ -57,15 +64,21 @@ public struct MemoryBenchmarkDescriptor: Sendable, Equatable, Codable {
         try memoryRequire((1 ... 9_007_199_254_740_991).contains(occurrence), "invalid occurrence selector")
         try memoryRequire(!name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "blank descriptor name")
         if let reason = unsupportedReason {
-            try memoryRequire(execution == nil && !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "invalid unsupported descriptor")
+            try memoryRequire(
+                execution == nil && !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                "invalid unsupported descriptor"
+            )
         } else {
             try memoryRequire(execution != nil, "missing descriptor execution mode")
         }
         if role == .independent {
             try memoryRequire(comparison == nil && comparisonIndex == nil, "independent occurrence has comparison")
         } else {
-            try memoryRequire(comparison?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false && (1 ... 9_007_199_254_740_991).contains(comparisonIndex ?? 0),
-                              "missing comparison grouping")
+            try memoryRequire(
+                comparison?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    && (1 ... 9_007_199_254_740_991).contains(comparisonIndex ?? 0),
+                "missing comparison grouping"
+            )
         }
     }
 }
@@ -87,7 +100,9 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
     }
 
     private struct Payload: Decodable {
-        let descriptor: MemoryBenchmarkDescriptor; let result: MemoryBenchmarkResult?; let provenance: BenchmarkProvenance?
+        let descriptor: MemoryBenchmarkDescriptor
+        let result: MemoryBenchmarkResult?
+        let provenance: BenchmarkProvenance?
     }
 
     public init(from decoder: any Decoder) throws {
@@ -100,10 +115,16 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
         if descriptor.unsupportedReason != nil {
             try memoryRequire(result == nil && provenance == nil, "unsupported occurrence contains measured evidence")
         } else {
-            guard let result, let provenance else { throw MemoryBenchmarkError("missing worker result/provenance") }
+            guard let result, let provenance else {
+                throw MemoryBenchmarkError("missing worker result/provenance")
+            }
             try result.validate()
-            try memoryRequire(result.name == descriptor.name && result.description == descriptor.description && result.execution == descriptor.execution,
-                              "worker result does not match occurrence")
+            try memoryRequire(
+                result.name == descriptor.name
+                    && result.description == descriptor.description
+                    && result.execution == descriptor.execution,
+                "worker result does not match occurrence"
+            )
             try memoryRequire(result.identity == provenance.identity, "worker provenance identity mismatch")
         }
     }
@@ -116,6 +137,7 @@ public struct MemoryRunFailure: Sendable, Equatable, Codable {
     public let occurrence: Int
     /// Worker diagnostic or a crash/protocol/cancellation diagnostic.
     public let message: String
+
     /// Describes a failure; the enclosing document validates the selector/message.
     public init(occurrence: Int, message: String) {
         self.occurrence = occurrence; self.message = message
@@ -154,21 +176,43 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
     {
         schemaVersion = 1; kind = "criterion-memory"; method = "fixedCount-allProcessThreads-observeRelease-v1"
         status = failure == nil ? .complete : .incomplete
-        self.configuration = configuration; self.selected = selected; self.records = records; self.failure = failure; self.provenance = provenance
+        self.configuration = configuration
+        self.selected = selected
+        self.records = records
+        self.failure = failure
+        self.provenance = provenance
+
         try validate()
     }
 
     private struct Payload: Decodable {
-        let schemaVersion: Int; let kind: String; let method: String; let status: Status
-        let configuration: MemoryConfiguration; let selected: [MemoryBenchmarkDescriptor]; let records: [MemoryBenchmarkRecord]
-        let failure: MemoryRunFailure?; let provenance: BenchmarkProvenance
+        let schemaVersion: Int
+        let kind: String
+        let method: String
+        let status: Status
+        let configuration: MemoryConfiguration
+        let selected: [MemoryBenchmarkDescriptor]
+        let records: [MemoryBenchmarkRecord]
+        let failure: MemoryRunFailure?
+        let provenance: BenchmarkProvenance
     }
 
     public init(from decoder: any Decoder) throws {
         let p = try Payload(from: decoder)
-        try memoryRequire(p.schemaVersion == 1 && p.kind == "criterion-memory" && p.method == "fixedCount-allProcessThreads-observeRelease-v1",
-                          "unsupported memory schema or collection method")
-        try self.init(configuration: p.configuration, selected: p.selected, records: p.records, failure: p.failure, provenance: p.provenance)
+        try memoryRequire(
+            p.schemaVersion == 1
+                && p.kind == "criterion-memory"
+                && p.method == "fixedCount-allProcessThreads-observeRelease-v1",
+            "unsupported memory schema or collection method"
+        )
+
+        try self.init(
+            configuration: p.configuration,
+            selected: p.selected,
+            records: p.records,
+            failure: p.failure,
+            provenance: p.provenance
+        )
         try memoryRequire(p.status == status, "inconsistent document completion status")
     }
 
@@ -176,7 +220,8 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
     /// deltas use canonical decimal strings; bounded operation counts are numbers.
     public func json() throws -> Data {
         try validate()
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(self)
     }
 
@@ -204,19 +249,37 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
             try memoryRequire(descriptor.occurrence > last, "unordered or duplicate occurrence")
             last = descriptor.occurrence
         }
+
         var runs: Set<UUID> = []
+        var processes: Set<UUID> = [provenance.identity.processID]
         for (index, record) in records.enumerated() {
             try record.validate()
             try memoryRequire(record.descriptor == selected[index], "records are not a completed selection prefix")
             if let result = record.result {
-                try memoryRequire(result.configuration == configuration && runs.insert(result.identity.runID).inserted, "inconsistent worker configuration or duplicate run")
+                try memoryRequire(
+                    result.configuration == configuration && runs.insert(result.identity.runID).inserted,
+                    "inconsistent worker configuration or duplicate run"
+                )
+                try memoryRequire(
+                    processes.insert(result.identity.processID).inserted,
+                    "worker evidence must come from a fresh process distinct from the parent and other workers"
+                )
             }
         }
+
         if let failure {
-            try memoryRequire(status == .incomplete && records.count < selected.count && failure.occurrence == selected[records.count].occurrence &&
-                !failure.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "invalid failed occurrence")
+            try memoryRequire(
+                status == .incomplete
+                    && records.count < selected.count
+                    && failure.occurrence == selected[records.count].occurrence
+                    && !failure.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                "invalid failed occurrence"
+            )
         } else {
-            try memoryRequire(status == .complete && records.count == selected.count, "incomplete evidence marked complete")
+            try memoryRequire(
+                status == .complete && records.count == selected.count,
+                "incomplete evidence marked complete"
+            )
         }
     }
 }

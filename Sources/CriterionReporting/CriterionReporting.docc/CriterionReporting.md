@@ -1,13 +1,14 @@
 # ``CriterionReporting``
 
-Generate editable diagnostic plots from saved timing evidence.
+Generate diagnostic plots and interactive reports from saved benchmark evidence.
 
 ## Overview
 
 `CriterionReporting` prepares self-contained Vega-Lite specifications. It never
 executes a benchmark or links allocator instrumentation. ``VLConvertRenderer``
 optionally converts a specification into SVG or bundled per-plot HTML using an
-external executable. HTML report composition across plots or runs is separate.
+external executable. ``BenchmarkReport`` composes timing and memory documents
+into offline interactive HTML, without associating rows across documents.
 
 ## Topics
 
@@ -22,3 +23,10 @@ external executable. HTML report composition across plots or runs is separate.
 
 - ``VLConvertRenderer``
 - ``BenchmarkPlotError``
+
+### Compose reports
+
+- <doc:ComposingReports>
+- ``BenchmarkReport``
+- ``BenchmarkReportSource``
+- ``BenchmarkReportGroup``

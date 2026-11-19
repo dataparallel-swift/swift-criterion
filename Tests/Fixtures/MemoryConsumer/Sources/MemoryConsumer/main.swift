@@ -166,8 +166,19 @@ func selfTest() async throws {
     }
     _ = try MemoryBenchmarkRunner.measure(noop)
 
-    let baseline = try MemoryBenchmarkRunner.measure(Benchmark("baseline", setup: { memory_fixture_retain(4096) },
-                                                               teardown: { _ in }) { pointer in memory_fixture_free(pointer); return 1 })
+    // Single-shot: the operation frees its input, so it must not run during a warmup.
+    let baseline = try MemoryBenchmarkRunner.measure(
+        Benchmark(
+            "baseline",
+            setup: { memory_fixture_retain(4096) },
+            teardown: { _ in },
+            operation: { pointer in
+                memory_fixture_free(pointer)
+                return 1
+            }
+        ),
+        configuration: MemoryConfiguration(operations: 1, warmup: 0)
+    )
     if case let .available(heap) = baseline.heap {
         try check(heap.exitDeltaBytes <= -4096, "signed pre-scope free")
     }
@@ -186,8 +197,10 @@ func selfTest() async throws {
     let manifest = try MemoryBenchmarkDescriptor.manifest(BenchmarkSuite(benchmarks: [noop]))
     let metadata = BenchmarkCommandMetadata()
     let record = try MemoryBenchmarkRecord(descriptor: manifest[0], result: sync, provenance: metadata.provenance(sync.identity, commandLine: []))
-    let document = try MemoryDocument(configuration: .standard, selected: manifest, records: [record], provenance: metadata.provenance(.init(), commandLine: []))
-    try check(MemoryDocument.decode(document.json()) == document, "memory document round trip")
+    do {
+        _ = try MemoryDocument(configuration: .standard, selected: manifest, records: [record], provenance: metadata.provenance(.init(), commandLine: []))
+        throw CheckFailure(message: "in-process worker evidence accepted as a fresh process")
+    } catch is MemoryBenchmarkError {}
     print("SELF TEST PASSED; sync noop \(sync.allocationEvents) events / \(sync.requestedBytes) bytes; async noop \(emptyAsync.allocationEvents) events / \(emptyAsync.requestedBytes) bytes")
 }
 

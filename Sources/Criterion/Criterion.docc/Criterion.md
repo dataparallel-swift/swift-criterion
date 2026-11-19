@@ -84,3 +84,15 @@ CriterionTimingCLI supplies the standalone executable interface.
 
 - <doc:DefinitionsAndLifecycle>
 - ``BenchmarkCleanupError``
+
+### Memory evidence without instrumentation
+
+- ``MemoryDocument``
+- ``MemoryBenchmarkDescriptor``
+- ``MemoryBenchmarkRecord``
+- ``MemoryRunFailure``
+- ``MemoryBenchmarkError``
+- ``MemoryConfiguration``
+- ``MemoryBenchmarkResult``
+- ``MemoryHeap``
+- ``MemoryHeapEvidence``

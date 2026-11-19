@@ -1,0 +1,901 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Criterion
+import Foundation
+
+/// One validated evidence document and its original bytes for download.
+public struct BenchmarkReportSource: Sendable {
+    /// Display label only; never interpreted as a URL or HTML.
+    public let name: String
+    fileprivate let data: Data
+    fileprivate let evidence: Evidence
+
+    fileprivate enum Evidence: Sendable {
+        case timing(BenchmarkDocument)
+        case memory(MemoryDocument)
+    }
+
+    /// Validates a timing schema-3 or memory schema-1 document, retaining exact input.
+    /// Unknown kinds, unsupported versions and inconsistent evidence throw.
+    public init(name: String, data: Data) throws {
+        try reportLabel(name)
+        let header = try JSONDecoder().decode(Header.self, from: data)
+        if let kind = header.kind {
+            guard kind == "criterion-memory" else { throw BenchmarkPlotError("unknown report document kind: \(kind)") }
+            evidence = try .memory(MemoryDocument.decode(data))
+        } else {
+            evidence = try .timing(JSONDecoder().decode(BenchmarkDocument.self, from: data))
+        }
+        self.name = name
+        self.data = data
+    }
+
+    package var needsRenderer: Bool {
+        if case let .timing(document) = evidence {
+            return document.benchmarks.contains { $0.result != nil }
+        }
+        return false
+    }
+
+    private struct Header: Decodable { let kind: String? }
+}
+
+/// An explicit presentation group; membership does not associate benchmark rows.
+public struct BenchmarkReportGroup: Sendable {
+    /// A caller-supplied program or experiment label; repeated labels are allowed.
+    public let name: String
+    /// Documents in display order, including repeated inputs if requested.
+    public let sources: [BenchmarkReportSource]
+
+    /// Requires a nonblank label and at least one validated document.
+    public init(name: String, sources: [BenchmarkReportSource]) throws {
+        try reportLabel(name)
+        guard !sources.isEmpty else { throw BenchmarkPlotError("report group has no inputs: \(name)") }
+        self.name = name
+        self.sources = sources
+    }
+}
+
+/// Composes independent saved evidence into a self-contained interactive report.
+public enum BenchmarkReport {
+    /// Builds HTML without running benchmarks, pooling samples or matching rows.
+    ///
+    /// Each timing document opens with an overview chart and summary table, followed
+    /// by recorded comparisons and one card per benchmark with its distribution and
+    /// fit charts. Further diagnostics and raw evidence are collapsed. Memory tables
+    /// remain separate within each document and group. Source downloads preserve
+    /// exact input bytes; plot specifications from ``BenchmarkPlots`` are embedded
+    /// unchanged and downloadable.
+    ///
+    /// - Parameters:
+    ///   - groups: Nonempty presentation groups, in caller order.
+    ///   - title: Nonblank report title.
+    ///   - renderer: Pinned converter, required only when any chart is available.
+    /// - Returns: Offline HTML with one bundled runtime and no external resources.
+    /// - Throws: Invalid composition, plot preparation or renderer failures.
+    public static func html(
+        groups: [BenchmarkReportGroup],
+        title: String = "Criterion report",
+        renderer: VLConvertRenderer? = nil
+    ) throws -> Data {
+        try reportLabel(title)
+        guard !groups.isEmpty else { throw BenchmarkPlotError("report has no groups") }
+
+        var builder = ReportBuilder()
+        var navigation = ""
+        let single = groups.count == 1
+        for (index, group) in groups.enumerated() {
+            let anchor = "group-\(index + 1)"
+            navigation += "<li><a href=\"#\(anchor)\">\(escape(group.name))</a></li>"
+            builder.body += "<section class=\"group\" id=\"\(anchor)\">"
+            // A lone group named after the report would only repeat the title.
+            if !single || group.name != title {
+                builder.body += "<h2>\(escape(group.name))</h2>"
+            }
+            for source in group.sources {
+                try builder.append(source)
+            }
+            builder.body += "</section>"
+        }
+
+        var runtime = ""
+        if !builder.charts.isEmpty {
+            guard let renderer else {
+                throw BenchmarkPlotError("a vl-convert renderer is required for interactive timing charts")
+            }
+            runtime = try "<script>\(renderer.browserRuntime())</script>"
+        }
+
+        let documents = groups.map(\.sources.count).reduce(0, +)
+        let summary = "\(documents) evidence document\(documents == 1 ? "" : "s")"
+            + (single ? "" : " in \(groups.count) groups")
+        let payload = try scriptJSON(builder.charts)
+        let html = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>\(escape(title))</title><style>\(reportStyle)</style></head><body>
+        <header class="page"><h1>\(escape(title))</h1><p class="lede">\(summary)</p>\
+        \(single ? "" : "<nav aria-label=\"Report groups\"><ul>\(navigation)</ul></nav>")</header>
+        <noscript><p class="note">JavaScript renders charts and specification downloads. \
+        Tables, provenance and source downloads remain available.</p></noscript>
+        <main>\(builder.body)</main>
+        <footer><p>Timing and memory are separate measurements; \
+        grouping does not assert that rows correspond or are comparable,
+        and no cross-document estimates are calculated. \
+        Distributions describe batch averages, not individual invocation latency.</p>
+        <p>Generated by CriterionReporting. \
+        Charts: vl-convert \(VLConvertRenderer.version), Vega-Lite \(VLConvertRenderer.vegaLiteVersion).</p></footer>
+        \(runtime)
+        <script type="application/json" id="criterion-charts">\(payload)</script>
+        <script>\(reportScript)</script></body></html>
+        """
+        return Data(html.utf8)
+    }
+}
+
+private struct ReportBuilder {
+    var body = ""
+    var charts: [[String: Any]] = []
+    var documentIndex = 0
+
+    /// Registers an embedded specification and returns its chart element.
+    mutating func chart(_ spec: Any, kind: String, label: String, classes: String = "chart") -> String {
+        let id = "chart-\(charts.count + 1)"
+        charts.append(["id": id, "kind": kind, "label": label, "spec": spec])
+        return "<div class=\"\(classes)\" id=\"\(id)\" data-chart role=\"img\" aria-label=\"\(escape(label))\"></div>"
+    }
+
+    mutating func append(_ source: BenchmarkReportSource) throws {
+        documentIndex += 1
+        let prefix = "document-\(documentIndex)"
+        body += "<article class=\"document\" id=\"\(prefix)\">"
+        switch source.evidence {
+        case let .timing(document): try timing(document, source: source, prefix: prefix)
+        case let .memory(document): try memory(document, source: source, prefix: prefix)
+        }
+        body += "</article>"
+    }
+
+    mutating func header(
+        _ kind: String,
+        status: String? = nil,
+        source: BenchmarkReportSource,
+        provenance: BenchmarkProvenance,
+        prefix: String
+    ) {
+        let pill = status.map { " <span class=\"pill\($0 == "complete" ? "" : " warn")\">\(escape($0))</span>" } ?? ""
+        body += "<header class=\"document-header\"><h3>\(kind)\(pill)</h3><p class=\"source\">\(escape(source.name)) · "
+        body += download(source.data, filename: "\(prefix)-source.json", label: "Download source JSON") + "</p>"
+        body += "<div class=\"chips\">\(chips(provenance))</div></header>"
+    }
+
+    mutating func timing(_ document: BenchmarkDocument, source: BenchmarkReportSource, prefix: String) throws {
+        header("Timing", source: source, provenance: document.provenance, prefix: prefix)
+        body += "<p class=\"lede\">Time per operation is the OLS slope of total batch time against operations per batch, "
+        body += "with a 95% pairs-bootstrap interval. Run <code>\(document.provenance.identity.runID)</code>.</p>"
+
+        var points: [[String: Any]] = []
+        var rows: [String] = []
+        for (index, record) in document.benchmarks.enumerated() {
+            let label = "\(index + 1). \(record.name)"
+            let link = "<a href=\"#\(prefix)-benchmark-\(index + 1)\">\(escape(record.name))</a>"
+            guard let result = record.result else {
+                if case let .unsupported(reason) = record.outcome {
+                    rows.append(
+                        "<tr class=\"muted\"><td class=\"num\">\(index + 1)</td><td>\(link)</td>"
+                            + "<td colspan=\"4\">Unsupported: \(escape(reason))</td></tr>"
+                    )
+                }
+                continue
+            }
+            let fit = result.statistics.regression.fit.flatMap(\.rSquared).map { fixed($0, 4) } ?? "—"
+            guard let ns = result.estimate.nanosecondsPerOperation else {
+                let reason = result.estimate.unavailableReason?.rawValue ?? "unknown"
+                rows.append(
+                    "<tr><td class=\"num\">\(index + 1)</td><td>\(link)</td>"
+                        + "<td colspan=\"3\">Unavailable: \(escape(reason))</td>"
+                        + "<td class=\"num\">\(fit)</td></tr>"
+                )
+                continue
+            }
+            let time = timeText(ns, result.estimate.interval)
+            rows.append(
+                "<tr><td class=\"num\">\(index + 1)</td><td>\(link)</td>"
+                    + "<td class=\"num\"><strong>\(time.value)</strong></td>"
+                    + "<td class=\"num\">\(time.interval)</td>"
+                    + "<td class=\"num\">\(time.relative)</td>"
+                    + "<td class=\"num\">\(fit)</td></tr>"
+            )
+            var point: [String: Any] = [
+                "label": label,
+                "ns": ns,
+                "text": time.value,
+                "interval": time.interval,
+                "labelAt": ns,
+            ]
+            if case let .available(lower, upper, _) = result.estimate.interval {
+                point["lo"] = lower
+                point["hi"] = upper
+                point["labelAt"] = max(upper, ns)
+            }
+            points.append(point)
+        }
+
+        if !points.isEmpty {
+            body += chart(
+                overviewSpec(points),
+                kind: "overview",
+                label: "Time per operation for each measured benchmark",
+                classes: "chart overview"
+            )
+        }
+        body += table(["#", "Benchmark", "Time/op", "95% CI", "±", "R²"], numeric: [0, 2, 3, 4, 5], rows)
+        try comparisons(document, prefix: prefix)
+
+        let plots = try BenchmarkPlots.make(document: document, source: "\(prefix)-source.json")
+        for (index, record) in document.benchmarks.enumerated() {
+            benchmark(record, index: index, plots: plots.filter { $0.occurrence == index + 1 }, prefix: prefix)
+        }
+        body += try encodedDetails(
+            "Provenance and methods",
+            [("Provenance", document.provenance), ("Method identifiers", document.method)]
+        )
+    }
+
+    mutating func comparisons(_ document: BenchmarkDocument, prefix _: String) throws {
+        guard !document.comparisons.isEmpty else { return }
+        func member(_ id: UUID) -> String {
+            guard let index = document.benchmarks.firstIndex(where: { $0.id == id }) else { return "unknown" }
+            return "\(index + 1). \(document.benchmarks[index].name)"
+        }
+
+        var rows: [String] = []
+        var forest: [[String: Any]] = []
+        for comparison in document.comparisons {
+            for estimate in document.comparisonEstimates where estimate.comparisonID == comparison.id {
+                let pair = "\(member(estimate.contenderID)) vs \(member(comparison.baselineID))"
+                switch estimate.estimate {
+                case let .available(median, lower, upper, rounds, _):
+                    let ratio = RatioFormat(lower: lower, upper: upper)
+                    // A slowdown reads as the reciprocal factor, so its precision comes from the reciprocal interval.
+                    let slowdown = RatioFormat(lower: 1 / upper, upper: 1 / lower)
+                    let reading = if lower <= 1, upper >= 1 {
+                        "no detectable difference"
+                    } else if lower > 1 {
+                        "contender \(ratio.estimate(median))× faster"
+                    } else {
+                        "contender \(slowdown.estimate(1 / median))× slower"
+                    }
+                    let interval = ratio(lower) + "–" + ratio(upper)
+                    rows.append(
+                        "<tr><td>\(escape(comparison.name))</td><td>\(escape(pair))</td>"
+                            + "<td class=\"num\"><strong>\(ratio.estimate(median))</strong></td>"
+                            + "<td class=\"num\">\(interval)</td>"
+                            + "<td class=\"num\">\(rounds)</td>"
+                            + "<td><span class=\"pill\(lower <= 1 && upper >= 1 ? "" : " strong")\">"
+                            + "\(reading)</span></td></tr>"
+                    )
+                    forest.append([
+                        "label": pair,
+                        "ratio": median,
+                        "lo": lower,
+                        "hi": upper,
+                        "ratioText": ratio.estimate(median) + "×",
+                        "intervalText": interval + "×",
+                        "reading": reading,
+                    ])
+                case let .unavailable(reason):
+                    rows.append(
+                        "<tr><td>\(escape(comparison.name))</td><td>\(escape(pair))</td>"
+                            + "<td colspan=\"4\">Unavailable: \(escape(reason))</td></tr>"
+                    )
+                }
+            }
+        }
+
+        body += "<h4 class=\"section\">Recorded timing comparisons</h4>"
+            + "<p class=\"lede\">Matched rounds within this run. "
+        body += "The ratio is baseline time ÷ contender time per round (median); "
+            + "above 1 means the contender is faster.</p>"
+        if !forest.isEmpty {
+            body += chart(
+                forestSpec(forest),
+                kind: "comparison",
+                label: "Comparison ratios with 95% intervals",
+                classes: "chart forest"
+            )
+        }
+        body += table(
+            ["Comparison", "Contender vs baseline", "Ratio", "95% CI", "Rounds", "Reading"],
+            numeric: [2, 3, 4],
+            rows
+        )
+    }
+
+    mutating func benchmark(_ record: BenchmarkRecord, index: Int, plots: [BenchmarkPlot], prefix: String) {
+        body += "<section class=\"benchmark\" id=\"\(prefix)-benchmark-\(index + 1)\">"
+            + "<h4>\(index + 1). \(escape(record.name))</h4>"
+        if let description = record.description {
+            body += "<p class=\"description\">\(escape(description))</p>"
+        }
+        guard let result = record.result else {
+            if case let .unsupported(reason) = record.outcome {
+                body += "<p><span class=\"pill muted\">unsupported</span> \(escape(reason))</p>"
+            }
+            body += "</section>"
+            return
+        }
+
+        headline(result)
+        let byKind = Dictionary(plots.map { ($0.kind, $0) }, uniquingKeysWith: { first, _ in first })
+        let distribution: BenchmarkPlotKind = byKind[.kde]?.specification == nil ? .ecdf : .kde
+        let primary = [distribution, .fit]
+        body += "<div class=\"grid\">" + primary.compactMap { byKind[$0] }.map { figure($0) }.joined() + "</div>"
+        let secondary = BenchmarkPlotKind.allCases.filter { !primary.contains($0) }.compactMap { byKind[$0] }
+        body += "<details class=\"diagnostics\"><summary>More diagnostics: "
+            + "\(secondary.map { plotLabel($0.kind).lowercased() }.joined(separator: ", "))</summary>"
+        body += "<div class=\"grid\">" + secondary.map { figure($0) }.joined() + "</div></details>"
+
+        let d = result.statistics.descriptive
+        let batch = DurationFormat(d.median)
+        func time(_ value: Double) -> String {
+            batch(value) + " " + batch.unit
+        }
+        var facts: [(String, String)] = [
+            ("Batch-average median", time(d.median)),
+            ("Batch-average p10–p90", batch(d.p10) + "–" + time(d.p90)),
+            ("Batch-average mean", time(d.mean)),
+            ("Standard deviation", d.standardDeviation.map(time) ?? "unavailable"),
+        ]
+        if let fit = result.statistics.regression.fit {
+            let intercept = DurationFormat(fit.interceptNanoseconds)
+            facts.append(("Intercept per batch", intercept(fit.interceptNanoseconds) + " " + intercept.unit))
+        }
+        facts.append((
+            "Calibration",
+            "base \(grouped(UInt64(result.calibration.baseIterations))) operations; "
+                + "\(result.calibration.termination.rawValue)"
+        ))
+
+        body += "<details class=\"raw\"><summary>Raw evidence</summary><dl class=\"facts\">"
+        body += facts.map { "<dt>\($0.0)</dt><dd>\(escape($0.1))</dd>" }.joined() + "</dl>"
+        let downloads = plots.filter { $0.specification != nil }.map { plot in
+            "<a href=\"#\" class=\"spec-download\" data-chart-spec=\"\(plotIDs[plot.filename] ?? "")\" "
+                + "download=\"\(prefix)-\(index + 1)-\(plot.kind.rawValue).vl.json\">\(plotLabel(plot.kind))</a>"
+        }
+        if !downloads.isEmpty {
+            body += "<p class=\"downloads\">Vega-Lite specifications: " + downloads.joined(separator: " · ") + "</p>"
+        }
+        body += (try? encodedDetails("Timing configuration", [("Configuration", result.configuration)])) ?? ""
+        body += (try? encodedDetails("Calibration observations", [("Calibration", result.calibration)])) ?? ""
+        body += (try? encodedDetails("Full statistical diagnostics", [("Statistics", result.statistics)])) ?? ""
+        body += "</details></section>"
+    }
+
+    /// Chart identifiers by plot filename, for specification downloads.
+    var plotIDs: [String: String] = [:]
+
+    mutating func figure(_ plot: BenchmarkPlot) -> String {
+        guard let specification = plot.specification,
+              let spec = try? JSONSerialization.jsonObject(with: specification)
+        else {
+            return "<p class=\"unavailable\">\(plotLabel(plot.kind)): unavailable — "
+                + "\(escape(plot.unavailableReason ?? "unknown"))</p>"
+        }
+        let element = chart(spec, kind: plot.kind.rawValue, label: plot.name + " — " + plotLabel(plot.kind))
+        plotIDs[plot.filename] = "chart-\(charts.count)"
+        return "<figure>\(element)</figure>"
+    }
+
+    mutating func headline(_ result: BenchmarkResult) {
+        let estimate = result.estimate
+        body += "<div class=\"headline\">"
+        if let ns = estimate.nanosecondsPerOperation {
+            let time = timeText(ns, estimate.interval)
+            body += "<span class=\"big\">\(time.value)</span><span class=\"unit\">per operation</span>"
+            switch estimate.interval {
+            case .available:
+                body += "<span class=\"ci\">95% CI \(time.interval) (\(time.relative))</span>"
+            case let .unavailable(reason, _):
+                body += "<span class=\"ci\">95% CI unavailable: \(escape(reason.rawValue))</span>"
+            }
+        } else {
+            body += "<span class=\"big muted\">Unavailable</span>"
+                + "<span class=\"ci\">\(escape(estimate.unavailableReason?.rawValue ?? "unknown"))</span>"
+        }
+
+        if let rSquared = result.statistics.regression.fit?.rSquared {
+            body += "<span class=\"pill\">R² \(fixed(rSquared, 4))</span>"
+        }
+        let levels = Set(result.samples.map(\.iterations)).count
+        body += "<span class=\"pill\">\(result.samples.count) batches · \(levels) sizes</span>"
+            + "<span class=\"pill\">\(result.execution.rawValue)</span>"
+        if result.calibration.termination != .targetReached {
+            body += "<span class=\"pill warn\" title=\"Calibration stopped before reaching its threshold\">"
+                + "calibration: \(result.calibration.termination.rawValue)</span>"
+        }
+        body += "</div>"
+    }
+
+    mutating func memory(_ document: MemoryDocument, source: BenchmarkReportSource, prefix: String) throws {
+        header(
+            "Memory",
+            status: document.status.rawValue,
+            source: source,
+            provenance: document.provenance,
+            prefix: prefix
+        )
+        let results = document.records.compactMap(\.result)
+        let heapAvailable = results.contains {
+            if case .available = $0.heap {
+                true
+            } else {
+                false
+            }
+        }
+
+        var lede = "\(grouped(UInt64(document.configuration.operations))) operations per fresh worker after "
+        lede += "\(grouped(UInt64(document.configuration.warmup))) warmup. "
+            + "Requested bytes are allocation traffic, not net heap growth. "
+        lede += "Peak RSS is the whole-process high-water mark, including startup, setup and warmup."
+        if !heapAvailable, let reason = results.lazy.compactMap({
+            if case let .unavailable(reason) = $0.heap {
+                reason
+            } else {
+                nil
+            }
+        }).first {
+            lede += " Tracked heap: unavailable (\(reason))."
+        }
+        body += "<p class=\"lede\">\(escape(lede))</p>"
+        if let failure = document.failure {
+            body += "<p class=\"failure\">"
+                + "Incomplete run: occurrence \(failure.occurrence) failed: \(escape(failure.message)). "
+                + "Earlier completed records are retained.</p>"
+        }
+
+        var headers = ["#", "Benchmark", "Allocations", "Requested", "Peak RSS"]
+        if heapAvailable {
+            headers += ["Tracked baseline", "Peak additional", "Exit delta"]
+        }
+        var rows: [String] = []
+        for (index, descriptor) in document.selected.enumerated() {
+            let record = document.records.indices.contains(index) ? document.records[index] : nil
+            let lead = "<td class=\"num\">\(descriptor.occurrence)</td><td>\(escape(descriptor.name))</td>"
+            guard let result = record?.result else {
+                let status = if let reason = record?.descriptor.unsupportedReason {
+                    "Unsupported: \(escape(reason))"
+                } else if descriptor.occurrence == document.failure?.occurrence {
+                    "<span class=\"failed\">Failed: \(escape(document.failure?.message ?? "unknown"))</span>"
+                } else {
+                    "Not attempted"
+                }
+                rows.append("<tr class=\"muted\">\(lead)<td colspan=\"\(headers.count - 2)\">\(status)</td></tr>")
+                continue
+            }
+            let operations = Double(result.configuration.operations)
+            var cells = [
+                exact(
+                    grouped(result.allocationEvents),
+                    "\(result.allocationEvents) events",
+                    per: fixed(Double(result.allocationEvents) / operations, 2) + "/op"
+                ),
+                exact(
+                    bytes(Double(result.requestedBytes)),
+                    "\(result.requestedBytes) bytes",
+                    per: bytes(Double(result.requestedBytes) / operations) + "/op"
+                ),
+                exact(bytes(Double(result.processPeakResidentBytes)), "\(result.processPeakResidentBytes) bytes"),
+            ]
+            if heapAvailable {
+                switch result.heap {
+                case let .available(heap):
+                    cells += [
+                        exact(bytes(Double(heap.baselineBytes)), "\(heap.baselineBytes) bytes"),
+                        exact(bytes(Double(heap.peakAdditionalBytes)), "\(heap.peakAdditionalBytes) bytes"),
+                        exact(bytes(Double(heap.exitDeltaBytes)), "\(heap.exitDeltaBytes) bytes"),
+                    ]
+                case let .unavailable(reason):
+                    cells.append("<td colspan=\"3\">Unavailable: \(escape(reason))</td>")
+                }
+            }
+            rows.append("<tr>\(lead)\(cells.joined())</tr>")
+        }
+        body += table(headers, numeric: Array([0] + Array(2 ..< headers.count)), rows)
+
+        var details: [(String, any Encodable)] = document.records.map {
+            ("Occurrence \($0.descriptor.occurrence): \($0.descriptor.name)", $0)
+        }
+        details.append(("Configuration", document.configuration))
+        details.append(("Parent provenance", document.provenance))
+        body += try encodedDetails("Worker evidence and provenance", details)
+    }
+}
+
+private func reportLabel(_ label: String) throws {
+    guard !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw BenchmarkPlotError("report labels must not be blank")
+    }
+}
+
+private extension Double {
+    /// floor(log10(self)) for positive values; zero otherwise.
+    var log10Floor: Double {
+        self > 0 ? Foundation.log10(self).rounded(.down) : 0
+    }
+}
+
+private func fixed(_ value: Double, _ decimals: Int) -> String {
+    String(format: "%.\(max(0, decimals))f", locale: Locale(identifier: "en_US_POSIX"), value)
+}
+
+/// A time with precision chosen to resolve its interval, the interval and its
+/// half-width relative to the estimate.
+private func timeText(
+    _ nanoseconds: Double,
+    _ interval: SlopeBootstrap
+) -> (value: String, interval: String, relative: String) {
+    let duration = DurationFormat(nanoseconds, interval: interval)
+    let value = duration.estimate(nanoseconds) + " " + duration.unit
+    guard case let .available(lower, upper, _) = interval else {
+        return (value, "—", "—")
+    }
+    let relative = nanoseconds > 0 ? "±" + fixed(100 * (upper - lower) / 2 / nanoseconds, 1) + "%" : "—"
+    return (value, duration(lower) + "–" + duration(upper) + " " + duration.unit, relative)
+}
+
+private func grouped(_ value: UInt64) -> String {
+    let digits = Array(String(value))
+    return digits.enumerated().map { index, digit in
+        index > 0 && (digits.count - index) % 3 == 0 ? ",\(digit)" : "\(digit)"
+    }.joined()
+}
+
+private func bytes(_ value: Double) -> String {
+    let units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
+    var scaled = value.magnitude
+    var unit = 0
+    while scaled >= 1024, unit < units.count - 1 {
+        scaled /= 1024
+        unit += 1
+    }
+    let sign = value < 0 ? "−" : ""
+    return sign + (unit == 0 ? fixed(scaled, scaled.rounded() == scaled ? 0 : 1) : fixed(scaled, 1)) + " " + units[unit]
+}
+
+private func exact(_ display: String, _ title: String, per: String? = nil) -> String {
+    "<td class=\"num\" title=\"\(escape(title))\">\(escape(display))"
+        + "\(per.map { " <span class=\"sub\">(\(escape($0)))</span>" } ?? "")</td>"
+}
+
+private func plotLabel(_ kind: BenchmarkPlotKind) -> String {
+    switch kind {
+    case .kde: "Distribution of batch averages"
+    case .ecdf: "Cumulative distribution"
+    case .fit: "Batch time vs operations (OLS fit)"
+    case .residuals: "Residuals vs operations"
+    case .residualsFitted: "Residuals vs fitted"
+    case .order: "Measurement order"
+    }
+}
+
+private func chips(_ provenance: BenchmarkProvenance) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "UTC")
+    formatter.dateFormat = "yyyy-MM-dd HH:mm"
+
+    var items = [
+        formatter.string(from: Date(timeIntervalSince1970: provenance.identity.startedAtUnixSeconds)) + " UTC",
+        provenance.operatingSystem,
+        "\(provenance.architecture) · \(provenance.logicalProcessorCount) cores",
+    ].map { "<span class=\"chip\">\(escape($0))</span>" }
+    for (label, evidence) in [("toolchain", provenance.toolchain), ("build", provenance.buildConfiguration)] {
+        switch evidence {
+        case let .known(value):
+            items.append("<span class=\"chip\" title=\"\(label)\">\(escape(value))</span>")
+        case let .unavailable(reason):
+            items.append("<span class=\"chip warn\" title=\"\(escape(reason))\">\(label) not recorded</span>")
+        }
+    }
+    for source in provenance.sources {
+        if case let .known(revision) = source.revision {
+            let short = revision.count > 12 && revision.allSatisfy(\.isHexDigit)
+                ? String(revision.prefix(12))
+                : revision
+            items.append(
+                "<span class=\"chip\">\(escape(source.identifier)) \(escape(short))"
+                    + "\(source.dirty == true ? " (dirty)" : "")</span>"
+            )
+        }
+    }
+    return items.joined()
+}
+
+/// Expresses nanosecond axis values in the largest fitting time unit.
+private let unitExpression = """
+datum.value >= 1e9 ? format(datum.value / 1e9, '.3~g') + ' s' : datum.value >= 1e6 ? format(datum.value / 1e6, '.3~g') + ' ms' : \
+datum.value >= 1e3 ? format(datum.value / 1e3, '.3~g') + ' µs' : format(datum.value, '.3~g') + ' ns'
+"""
+
+private func overviewSpec(_ rows: [[String: Any]]) -> [String: Any] {
+    let lows = rows.map { ($0["lo"] as? Double) ?? ($0["ns"] as! Double) }
+    let highs = rows.map { ($0["hi"] as? Double) ?? ($0["ns"] as! Double) }
+    let logarithmic = lows.min()! > 0 && highs.max()! / lows.min()! > 10
+    let scale: [String: Any] = logarithmic ? ["type": "log"] : ["zero": false]
+    var axis: [String: Any] = ["labelExpr": unitExpression, "labelOverlap": "greedy"]
+    if logarithmic {
+        // 1-2-5 ticks per decade keep unit labels legible on a logarithmic axis.
+        let minimum: Double = lows.min()!, maximum: Double = highs.max()!
+        var ticks: [Double] = []
+        for decade in Int(minimum.log10Floor) ... Int(maximum.log10Floor) {
+            let base: Double = pow(10, Double(decade))
+            for step: Double in [1, 2, 5] where step * base >= minimum / 2 && step * base <= maximum * 2 {
+                ticks.append(step * base)
+            }
+        }
+        axis["values"] = ticks
+    }
+    let x: [String: Any] = [
+        "field": "ns",
+        "type": "quantitative",
+        "scale": scale,
+        "title": logarithmic ? "Time per operation (log scale)" : "Time per operation",
+        "axis": axis,
+    ]
+
+    return [
+        "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+        "width": "container",
+        "height": ["step": 30],
+        "data": ["values": rows],
+        "encoding": [
+            "y": [
+                "field": "label",
+                "type": "nominal",
+                "sort": NSNull(),
+                "title": NSNull(),
+                "axis": ["labelLimit": 320],
+            ],
+        ],
+        "layer": [
+            [
+                "mark": ["type": "rule", "strokeWidth": 3, "color": "#8db6e0"],
+                "encoding": ["x": ["field": "lo", "type": "quantitative", "scale": scale], "x2": ["field": "hi"]],
+            ],
+            [
+                "mark": ["type": "point", "filled": true, "size": 80, "color": "#1f5fa8"],
+                "encoding": [
+                    "x": x,
+                    "tooltip": [
+                        ["field": "label", "title": "Benchmark"],
+                        ["field": "text", "title": "Time/op"],
+                        ["field": "interval", "title": "95% CI"],
+                    ],
+                ],
+            ],
+            [
+                "mark": ["type": "text", "align": "left", "dx": 9],
+                "encoding": [
+                    "x": ["field": "labelAt", "type": "quantitative", "scale": scale],
+                    "text": ["field": "text"],
+                ],
+            ],
+        ],
+    ]
+}
+
+private func forestSpec(_ rows: [[String: Any]]) -> [String: Any] {
+    let extent = rows.flatMap {
+        [$0["lo"] as! Double, $0["hi"] as! Double, $0["ratio"] as! Double]
+    }.map { ($0 - 1).magnitude }.max()!
+    let span = max(extent * 1.3, 0.005)
+    let scale: [String: Any] = ["domain": [1 - span, 1 + span], "zero": false]
+    let y: [String: Any] = [
+        "field": "label",
+        "type": "nominal",
+        "sort": NSNull(),
+        "title": NSNull(),
+        "axis": ["labelLimit": 360],
+    ]
+
+    return [
+        "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+        "width": "container",
+        "height": ["step": 40],
+        "layer": [
+            [
+                "data": ["values": [["x": 1]]],
+                "mark": ["type": "rule", "strokeDash": [4, 3], "color": "#7d8b9a"],
+                "encoding": ["x": [
+                    "field": "x",
+                    "type": "quantitative",
+                    "scale": scale,
+                    "title": "Baseline time ÷ contender time   (← contender slower · contender faster →)",
+                ]],
+            ],
+            [
+                "data": ["values": rows],
+                "mark": ["type": "rule", "strokeWidth": 3, "color": "#e0a458"],
+                "encoding": [
+                    "y": y,
+                    "x": ["field": "lo", "type": "quantitative", "scale": scale],
+                    "x2": ["field": "hi"],
+                ],
+            ],
+            [
+                "data": ["values": rows],
+                "mark": ["type": "point", "filled": true, "size": 90, "color": "#b5651d"],
+                "encoding": [
+                    "y": y,
+                    "x": ["field": "ratio", "type": "quantitative", "scale": scale],
+                    "tooltip": [
+                        ["field": "label", "title": "Pair"],
+                        ["field": "ratio", "title": "Ratio", "format": ".4f"],
+                        ["field": "lo", "title": "Lower", "format": ".4f"],
+                        ["field": "hi", "title": "Upper", "format": ".4f"],
+                        ["field": "reading", "title": "Reading"],
+                    ],
+                ],
+            ],
+        ],
+    ]
+}
+
+private func escape(_ value: String) -> String {
+    value.replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+        .replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "'", with: "&#39;")
+}
+
+private func table(_ headers: [String], numeric: [Int], _ rows: [String]) -> String {
+    "<div class=\"table-scroll\"><table><thead><tr>" + headers.enumerated().map { index, header in
+        "<th scope=\"col\"\(numeric.contains(index) ? " class=\"num\"" : "")>\(escape(header))</th>"
+    }.joined() + "</tr></thead><tbody>" + rows.joined() + "</tbody></table></div>"
+}
+
+private func download(_ data: Data, filename: String, label: String) -> String {
+    "<a download=\"\(filename)\" href=\"data:application/json;base64,\(data.base64EncodedString())\">"
+        + "\(escape(label))</a>"
+}
+
+private func encodedDetails(_ label: String, _ values: [(String, any Encodable)]) throws -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    let blocks = try values.map { name, value in
+        try "<h5>\(escape(name))</h5><pre>\(escape(String(decoding: encoder.encode(value), as: UTF8.self)))</pre>"
+    }
+    return "<details class=\"evidence\"><summary>\(escape(label))</summary>\(blocks.joined())</details>"
+}
+
+private func scriptJSON(_ value: Any) throws -> String {
+    // Escape '<' even inside JSON strings, so evidence cannot close a script tag.
+    let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
+    return String(decoding: data, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
+        .replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+}
+
+private let reportStyle = """
+:root { --ink: #1d2b3a; --muted: #5b6b7d; --line: #e3e9f0; --bg: #f4f6f9; --card: #fff; --accent: #1f5fa8; --soft: #eef3f8;
+  --warn-ink: #8a4b00; --warn-bg: #fff4e0; --warn-line: #f3d39b; color-scheme: light dark;
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ink); background: var(--bg); }
+@media (prefers-color-scheme: dark) { :root { --ink: #e6edf5; --muted: #9fb0c3; --line: #2a3644; --bg: #10161d; --card: #17202a;
+  --accent: #7fb2ee; --soft: #1e2a36; --warn-ink: #f3c27a; --warn-bg: #3a2a12; --warn-line: #6b4a17; } }
+body { max-width: 1120px; margin: 0 auto; padding: 2rem 1.5rem; } a { color: var(--accent); }
+header.page h1 { margin: 0 0 .2rem; font-size: 1.9rem; letter-spacing: -.01em; }
+nav ul { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; list-style: none; padding: 0; margin: .6rem 0 0; }
+h2 { font-size: 1.3rem; margin: 2rem 0 .8rem; padding-bottom: .3rem; border-bottom: 2px solid var(--line); }
+article.document { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem 1.5rem; margin: 1.25rem 0; }
+.document-header h3 { margin: 0; font-size: 1.25rem; } .source { margin: .2rem 0 0; color: var(--muted); font-size: .85rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 0; }
+.chip { font-size: .78rem; padding: .12rem .55rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--card); }
+.chip.warn, .pill.warn { color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-line); }
+.pill { display: inline-block; font-size: .75rem; padding: .08rem .5rem; border-radius: 999px; background: var(--soft); color: var(--accent); }
+.pill.muted { color: var(--muted); } .pill.strong { font-weight: 600; }
+.lede, .description { color: var(--muted); font-size: .9rem; margin: .8rem 0; } .note { color: var(--muted); }
+h4.section { font-size: 1.05rem; margin: 1.6rem 0 0; }
+.table-scroll { overflow-x: auto; margin: .6rem 0 1rem; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 600; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+  border-bottom: 1px solid var(--line); padding: .5rem .6rem; white-space: nowrap; }
+td { padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+th.num, td.num { text-align: right; white-space: nowrap; } tr.muted td { color: var(--muted); } .sub { color: var(--muted); font-size: .85em; }
+section.benchmark { border-top: 1px solid var(--line); margin-top: 1.4rem; padding-top: 1rem; }
+section.benchmark h4 { margin: 0; font-size: 1.05rem; }
+.headline { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem .8rem; margin: .4rem 0 .8rem; }
+.headline .big { font-size: 1.9rem; font-weight: 650; letter-spacing: -.02em; } .headline .unit, .headline .ci { color: var(--muted); }
+.headline .muted { color: var(--muted); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem 1.5rem; }
+figure { margin: 0; min-width: 0; } .chart { width: 100%; min-height: 3rem; } .chart.overview, .chart.forest { margin: .4rem 0 .6rem; }
+.unavailable { color: var(--muted); font-size: .9rem; }
+details { margin-top: .8rem; } summary { cursor: pointer; color: var(--accent); }
+details[open] > summary { margin-bottom: .6rem; }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: 0 0 .8rem; font-variant-numeric: tabular-nums; }
+dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
+.downloads { font-size: .9rem; } h5 { margin: .8rem 0 .2rem; font-size: .85rem; color: var(--muted); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; background: var(--soft); padding: .6rem; border-radius: 6px; }
+.failure, .failed { color: #b42318; font-weight: 600; } footer { margin-top: 2rem; color: var(--muted); font-size: .8rem; }
+@media print { body { max-width: none; padding: 0; } article.document { border: none; padding: 0; } }
+"""
+
+private let reportScript = #"""
+(() => {
+const entries = JSON.parse(document.getElementById('criterion-charts').textContent);
+const charts = new Map(entries.map(entry => [entry.id, entry]));
+const font = getComputedStyle(document.body).fontFamily;
+const UNIT = "abs(datum.value) >= 1e9 ? format(datum.value / 1e9, '.3~g') + ' s' : abs(datum.value) >= 1e6 ? format(datum.value / 1e6, '.3~g') + ' ms' : " +
+    "abs(datum.value) >= 1e3 ? format(datum.value / 1e3, '.3~g') + ' µs' : format(datum.value, '.3~g') + ' ns'";
+const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+// Display-only overrides: page font and size. Downloads keep the original specification.
+function display(entry) {
+    const spec = JSON.parse(JSON.stringify(entry.spec));
+    const config = spec.config || {};
+    spec.config = {...config, font, background: 'transparent',
+        axis: {...(config.axis || {}), labelFontSize: 11, titleFontSize: 12, titleFontWeight: 500},
+        legend: {orient: 'bottom', direction: 'horizontal', titleOrient: 'left', labelFontSize: 11, titleFontSize: 11, labelLimit: 400},
+        text: {color: dark ? '#cfd9e3' : '#33475b'}};
+    if (entry.kind !== 'overview' && entry.kind !== 'comparison') {
+        // Nanosecond totals read better in the largest fitting unit.
+        for (const layer of spec.layer || []) for (const channel of ['x', 'y']) {
+            const encoding = layer.encoding && layer.encoding[channel];
+            if (encoding && typeof encoding.title === 'string' && encoding.title.endsWith(' (ns)')) {
+                encoding.title = encoding.title.slice(0, -5);
+                encoding.axis = {...(encoding.axis || {}), labelExpr: UNIT};
+            }
+        }
+        spec.width = 'container';
+        spec.height = 240;
+        spec.title = {text: entry.label.split(' — ').pop(), anchor: 'start', fontSize: 13, fontWeight: 600};
+        // Titles sit above all content, and tick labels or hover targets overflow the
+        // plot by data-dependent amounts. A fixed invisible mark above every plot
+        // makes that overflow uniform, so plots and axes align across a row.
+        spec.layer = [...spec.layer, {
+            data: {values: [{}]},
+            mark: {type: 'rule', opacity: 0},
+            encoding: {x: {value: 0}, x2: {value: 1}, y: {value: -14}},
+        }];
+    }
+    return spec;
+}
+function render(element) {
+    if (element.dataset.rendered) return;
+    element.dataset.rendered = 'true';
+    vegaEmbed(element, display(charts.get(element.id)), {renderer: 'svg', actions: false, theme: dark ? 'dark' : undefined})
+        .catch(error => { element.textContent = 'Plot rendering failed: ' + error.message; delete element.dataset.rendered; });
+}
+const observer = 'IntersectionObserver' in window ? new IntersectionObserver(seen => {
+    for (const item of seen) if (item.isIntersecting) { observer.unobserve(item.target); render(item.target); }
+}, {rootMargin: '300px'}) : null;
+for (const element of document.querySelectorAll('[data-chart]')) {
+    if (element.closest('details')) continue;
+    if (observer) observer.observe(element); else render(element);
+}
+for (const detail of document.querySelectorAll('details')) {
+    detail.addEventListener('toggle', () => {
+        if (!detail.open) return;
+        for (const element of detail.querySelectorAll('[data-chart]')) if (!element.parentElement.closest('details:not([open])')) render(element);
+    });
+}
+for (const link of document.querySelectorAll('a[data-chart-spec]')) {
+    link.addEventListener('click', () => {
+        const entry = charts.get(link.dataset.chartSpec);
+        if (!entry) return;
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(entry.spec, null, 2) + '\n'], {type: 'application/json'}));
+    });
+}
+})();
+"""#

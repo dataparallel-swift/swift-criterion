@@ -26,6 +26,7 @@ let package = Package(
         .library(name: "CriterionTimingCLI", targets: ["CriterionTimingCLI"]),
         .library(name: "CriterionMemoryCLI", targets: ["CriterionMemoryCLI"]),
         .executable(name: "criterion-plot", targets: ["CriterionPlot"]),
+        .executable(name: "criterion-report", targets: ["CriterionReport"]),
     ],
     targets: [
         .target(
@@ -84,6 +85,10 @@ let package = Package(
                 "Criterion",
                 "CriterionReporting",
             ]
+        ),
+        .executableTarget(
+            name: "CriterionReport",
+            dependencies: ["Criterion", "CriterionCommandSupport", "CriterionReporting"]
         ),
         .testTarget(
             name: "CriterionPackageTests",

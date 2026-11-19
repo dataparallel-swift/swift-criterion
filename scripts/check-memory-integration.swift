@@ -223,6 +223,20 @@ func runChecks() throws {
         { mutateResult(&$0, key: "allocationEvents", value: "18446744073709551616") },
         { mutateResult(&$0, key: "backend", value: "unknown") },
         { mutateResult(&$0, key: "configuration", value: ["operations": 0, "warmup": 0]) },
+        { mutateResult(&$0, key: "allocationEvents", value: "0") },
+        { document in // a worker cannot share the parent's process token
+            var rows = records(document)
+            let parent = ((document["provenance"] as! [String: Any])["identity"] as! [String: Any])["processID"]!
+            var result = rows[0]["result"] as! [String: Any]
+            var identity = result["identity"] as! [String: Any]
+            identity["processID"] = parent
+            result["identity"] = identity
+            rows[0]["result"] = result
+            var provenance = rows[0]["provenance"] as! [String: Any]
+            provenance["identity"] = identity
+            rows[0]["provenance"] = provenance
+            document["records"] = rows
+        },
     ]
     for (index, mutate) in mutations.enumerated() {
         var bad = document

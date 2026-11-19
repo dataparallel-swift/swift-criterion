@@ -65,6 +65,28 @@ public struct VLConvertRenderer: Sendable {
         }
     }
 
+    /// Returns the pinned Vega, Vega-Lite and embedding runtime for offline HTML.
+    ///
+    /// Invokes the converter once with a fixed, inline specification. The adapter
+    /// checks the pinned HTML wrapper before extracting its bundled script; it
+    /// never extracts executable code from caller-provided evidence.
+    /// - Throws: A conversion error or an unsupported HTML-wrapper diagnostic.
+    public func browserRuntime() throws -> String {
+        let specification = Data(#"{"data":{"values":[{"x":1}]},"mark":"point","encoding":{"x":{"field":"x","type":"quantitative"}}}"#.utf8)
+        let html = try String(decoding: render(specification: specification, format: .html), as: UTF8.self)
+
+        let opening = "<script type=\"text/javascript\">"
+        guard let start = html.range(of: opening),
+              let end = html.range(of: "</script>", range: start.upperBound ..< html.endIndex)
+        else { throw BenchmarkPlotError("unsupported vl-convert bundled HTML wrapper") }
+        let runtime = String(html[start.upperBound ..< end.lowerBound])
+        guard runtime.contains("window.vegaEmbed="),
+              runtime.contains("window.vegaLite="),
+              !runtime.lowercased().contains("</script")
+        else { throw BenchmarkPlotError("missing vl-convert browser runtime") }
+        return runtime
+    }
+
     /// Converts a self-contained Vega-Lite specification, leaving it unchanged.
     ///
     /// Uses the pinned compiler and an empty configuration instead of the user's
