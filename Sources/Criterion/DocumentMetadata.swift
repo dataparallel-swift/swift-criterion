@@ -16,7 +16,7 @@ import Foundation
 
 /// The collection, analysis and encoding methods used by a result document.
 ///
-/// Readers require these identifiers to match the supported schema-3 methods.
+/// Readers require these identifiers to match the supported schema-1 methods.
 public struct BenchmarkMethod: Codable, Sendable, Equatable {
     /// The encoding convention for integer evidence.
     public let integerEncoding = "decimalUInt64Strings-safeIntegerCounts-v1"

@@ -27,7 +27,7 @@ public struct BenchmarkReportSource: Sendable {
         case memory(MemoryDocument)
     }
 
-    /// Validates a timing schema-3 or memory schema-1 document, retaining exact input.
+    /// Validates a timing or memory schema-1 document, retaining exact input.
     /// Unknown kinds, unsupported versions and inconsistent evidence throw.
     public init(name: String, data: Data) throws {
         try reportLabel(name)

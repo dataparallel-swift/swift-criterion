@@ -38,7 +38,7 @@ symlinks and directories are rejected. Preflight never changes the old file, and
 failed publication preserves it. Both collector executables accept `--force`
 alongside `--output` for this policy. Read it with
 ``BenchmarkDocument/read(from:)``; decoding validates evidence and recomputes analysis.
-Schema 3 rejects previous versions explicitly; no implicit migration or name-based
+Readers reject other schema versions explicitly; no implicit migration or name-based
 pairing occurs. Seeds and raw nanosecond values are decimal JSON strings, preserving
 their full `UInt64` range through JSON tools. Counts and indices are numeric safe
 integers; statistical estimates remain floating point. Public Swift properties

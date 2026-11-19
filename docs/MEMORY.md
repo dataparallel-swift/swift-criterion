@@ -206,4 +206,4 @@ provenance and individual worker provenance. Full-width unsigned metrics and sig
 heap deltas are canonical decimal strings; bounded counts/selectors are JSON-safe
 numbers. Readers validate the schema/method, backend/capabilities, selection prefix,
 counts, grouping, identity consistency and heap constraints. They do not authenticate
-caller-supplied provenance. Timing schema 3 remains separate and unchanged.
+caller-supplied provenance. Timing schema 1 remains separate and unchanged.

@@ -128,7 +128,7 @@ private func assertPortableJSON(_ value: Any) {
     }
 }
 
-@Test func goldenDocumentsPinSchemaThree() throws {
+@Test func goldenDocumentsPinSchemaOne() throws {
     for name in goldenNames {
         let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
         let original = try Data(contentsOf: url)

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The v3 wire representation is explicit and independent of associated-value
+// The wire representation is explicit and independent of associated-value
 // labels. Full-width unsigned integers are canonical decimal strings so that
 // JSON tooling can copy evidence without binary64 precision loss.
 

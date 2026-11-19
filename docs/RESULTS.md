@@ -1,6 +1,6 @@
 # Result documents and comparison evidence
 
-This explanation describes the version 3 persistence model for contributors.
+This explanation describes the version 1 persistence model for contributors.
 For public usage, see [Persist benchmark
 results](../Sources/Criterion/Criterion.docc/PersistingResults.md) and the API
 reference. BenchmarkSuite collects shuffled matched rounds and CriterionTimingCLI
@@ -11,13 +11,13 @@ publishes their documents from a standalone executable.
 `BenchmarkDocument` is one complete successful run, encoded as JSON. It
 requires `schemaVersion`, `method`, `provenance`, `benchmarks`,
 `executionOrder`, `comparisons` and `comparisonEstimates`. Readers accept
-version 3 only, check the version before other fields, and throw for
+version 1 only, check the version before other fields, and throw for
 unsupported versions. Required evidence cannot be omitted. Unknown extra object
 keys are ignored for forward-compatible annotations; unknown method
 identifiers, execution modes, statuses and units are rejected. There is no
 migration or legacy native-protocol importer.
 
-The v3 representation uses explicit tags and named payload keys. Outcomes use
+The representation uses explicit tags and named payload keys. Outcomes use
 `{"status":"measured","result":{...}}` or
 `{"status":"unsupported","reason":"missing backend"}`. Regression uses `status:
 "available"` with `fit`, or `status: "unavailable"` with `reason` and an
@@ -74,9 +74,8 @@ explanation](../Sources/Criterion/Criterion.docc/DefinitionsAndLifecycle.md)
 for the definition-to-occurrence model. Setup/operation/teardown failure aborts
 execution and has no successful document representation. Unsupported
 occurrences have explicit reasons and no timing values. Unavailable
-fits/intervals retain their measured evidence. Schemas 1 and 2 are rejected by
-the schema-3 reader, without implicit migration. Schema 1 used names/contracts;
-schema 2 used synthesized enum payloads and numeric UInt64 values.
+fits/intervals retain their measured evidence. Other schema versions are
+rejected without implicit migration.
 
 ## Measurement meaning
 
