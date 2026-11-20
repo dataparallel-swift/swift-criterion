@@ -194,9 +194,9 @@ The command writes a private request file containing a versioned protocol,
 full declaration manifest, global occurrence selector, effective counts and result
 path. Each child validates that manifest before setup, then writes a complete
 record after cleanup. Parent and benchmark stdout/stderr do not carry protocol
-JSON. Child crashes, missing/malformed records and cancellation abort scheduling.
-The parent terminates a cancelled child, escalating to SIGKILL after a bounded
-SIGTERM grace period. Worker records remain on disk until the aggregate has been
+JSON. Child crashes, missing/malformed records, cancellation and an exceeded
+optional `--timeout` abort scheduling. The parent terminates a cancelled or
+timed-out child, escalating to SIGKILL after a bounded SIGTERM grace period. Worker records remain on disk until the aggregate has been
 constructed; publication failure preserves that aggregate through recovery.
 
 Memory schema 1 has kind `criterion-memory` and method

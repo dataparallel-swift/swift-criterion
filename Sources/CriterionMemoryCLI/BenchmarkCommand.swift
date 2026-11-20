@@ -119,11 +119,20 @@ public enum BenchmarkCommand {
         for descriptor in selected {
             errorOutput?("Running \(descriptor.name) [occurrence \(descriptor.occurrence)]…")
             do {
-                let request = WorkerRequest(protocolVersion: 1, manifest: manifest, occurrence: descriptor.occurrence,
-                                            configuration: options.configuration,
-                                            resultURL: directory.appendingPathComponent("\(descriptor.occurrence).result.json"), commandLine: commandLine)
-                let record = try await launch(executable: executableURL, request: request,
-                                              requestURL: directory.appendingPathComponent("\(descriptor.occurrence).request.json"))
+                let request = WorkerRequest(
+                    protocolVersion: 1,
+                    manifest: manifest,
+                    occurrence: descriptor.occurrence,
+                    configuration: options.configuration,
+                    resultURL: directory.appendingPathComponent("\(descriptor.occurrence).result.json"),
+                    commandLine: commandLine
+                )
+                let record = try await launch(
+                    executable: executableURL,
+                    request: request,
+                    requestURL: directory.appendingPathComponent("\(descriptor.occurrence).request.json"),
+                    timeout: options.timeout
+                )
                 if let result = record.result {
                     guard result.identity.processID != provenance.identity.processID,
                           !records.contains(where: { $0.result?.identity.processID == result.identity.processID })
@@ -335,11 +344,13 @@ public enum BenchmarkCommand {
       --occurrence N      Select a one-based suite occurrence, independent of filters
       --operations N      Complete operations per worker (default 1)
       --warmup N          Operations before collection (default 1; 0 disables)
-      --force             Atomically replace complete JSON (requires --output)
-      --output PATH       Publish memory JSON; preflight, new destination by default
+      --timeout SECONDS   Terminate a worker that runs longer (default: no limit)
+      -f, --force         Atomically replace complete JSON (requires --output)
+      -o, --output PATH   Publish memory JSON; preflight, new destination by default
 
-    Workers run sequentially, each in a fresh process. Failure stops scheduling,
-    exits nonzero and preserves completed evidence as an incomplete document.
+    Workers run sequentially, each in a fresh process. Failure, including a worker
+    exceeding --timeout, stops scheduling, exits nonzero and preserves completed
+    evidence as an incomplete document.
     Allocation totals include output destruction and all observed process threads.
     Process peak RSS includes startup/setup/warmup/instrumentation; it is not an
     operation-only peak. Tracked usable heap is unavailable on macOS.

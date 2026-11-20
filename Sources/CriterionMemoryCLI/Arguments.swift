@@ -33,6 +33,8 @@ struct Arguments {
     var configuration: MemoryConfiguration
     var output: URL?
     var overwrite = false
+    var timeout: Int?
+
     init(_ arguments: [String]) throws {
         var operations = 1
         var warmup = 1
@@ -63,8 +65,10 @@ struct Arguments {
             case "--help": help = true
             case "--list": list = true
             case "--force": overwrite = true
-            case "--filter", "--occurrence", "--operations", "--warmup", "--output":
-                guard index < arguments.count else { throw BenchmarkCommandError("\(flag) requires a value") }
+            case "--filter", "--occurrence", "--operations", "--warmup", "--timeout", "--output":
+                guard index < arguments.count, !CommandOption.isOption(arguments[index]) else {
+                    throw BenchmarkCommandError("\(flag) requires a value")
+                }
                 let value = arguments[index]
                 index += 1
                 switch flag {
@@ -74,6 +78,7 @@ struct Arguments {
                 case "--occurrence": occurrence = try positive(value, flag: flag)
                 case "--operations": operations = try positive(value, flag: flag)
                 case "--warmup": warmup = try positive(value, flag: flag, zero: true)
+                case "--timeout": timeout = try positive(value, flag: flag)
                 default:
                     guard !value.isEmpty else { throw BenchmarkCommandError("--output requires a path") }
                     output = URL(fileURLWithPath: value)

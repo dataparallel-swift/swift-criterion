@@ -77,8 +77,18 @@ func definitions() throws -> BenchmarkSuite {
         await Task.yield()
         return memory_fixture_allocate(256)
     }
-    let output = Benchmark("output", setup: { try setup("output") }, teardown: { memory_fixture_free($0) }) { _ in Output() }
-    let failure = Benchmark("failure", setup: { try setup("failure") }, teardown: { memory_fixture_free($0) }) { _ throws(Expected) -> Int in
+    let hang = ProcessInfo.processInfo.environment["MEMORY_HANG"] != nil
+    let output = Benchmark("output", setup: { try setup("output") }, teardown: { memory_fixture_free($0) }) { _ in
+        if hang {
+            sleep(120)
+        }
+        return Output()
+    }
+    let failure = Benchmark(
+        "failure",
+        setup: { try setup("failure") },
+        teardown: { memory_fixture_free($0) }
+    ) { _ throws(Expected) -> Int in
         _ = memory_fixture_allocate(128)
         throw blank ? .blank : .operation
     }

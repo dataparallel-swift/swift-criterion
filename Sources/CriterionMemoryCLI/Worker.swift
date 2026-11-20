@@ -85,7 +85,12 @@ extension BenchmarkCommand {
         }
     }
 
-    static func launch(executable: URL, request: WorkerRequest, requestURL: URL) async throws -> MemoryBenchmarkRecord {
+    static func launch(
+        executable: URL,
+        request: WorkerRequest,
+        requestURL: URL,
+        timeout: Int? = nil
+    ) async throws -> MemoryBenchmarkRecord {
         try JSONEncoder().encode(request).write(to: requestURL, options: .withoutOverwriting)
         let process = Process()
         process.executableURL = executable
@@ -96,18 +101,24 @@ extension BenchmarkCommand {
 
         try Task.checkCancellation()
         try process.run()
+        let deadline = timeout.map { ContinuousClock.now + .seconds($0) }
         do {
             // Poll instead of calling waitUntilExit: on macOS it can block forever once this task
             // resumes on a thread other than the one that launched the worker, and cancellation
             // cannot interrupt it. The termination status is valid once isRunning is false.
             while process.isRunning {
+                if let deadline, let timeout, ContinuousClock.now >= deadline {
+                    throw BenchmarkCommandError(
+                        "worker \(request.occurrence) exceeded --timeout \(timeout) s and was terminated"
+                    )
+                }
                 try await Task.sleep(for: .milliseconds(10))
             }
             try Task.checkCancellation()
         } catch {
             if process.isRunning {
                 process.terminate()
-                // Bound cancellation cleanup even if benchmark code ignores SIGTERM.
+                // Bound cleanup after cancellation or timeout, even if benchmark code ignores SIGTERM.
                 for _ in 0 ..< 25 where process.isRunning {
                     usleep(10000)
                 }

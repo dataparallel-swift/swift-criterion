@@ -51,7 +51,9 @@ macOS heap accounting.
 
 ## Recover an interrupted run
 
-Worker failure stops scheduling and exits nonzero. A requested output file
+Worker failure stops scheduling and exits nonzero. Pass `--timeout SECONDS` to
+treat a worker that runs longer as a failure; it is terminated rather than left
+running. There is no timeout by default. A requested output file
 contains an explicitly incomplete document with completed earlier workers,
 selected occurrences and the failed occurrence. It contains no partial
 measurement from the failed worker. Unsupported definitions produce declared

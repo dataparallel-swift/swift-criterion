@@ -125,7 +125,22 @@ func runChecks() throws {
         "duplicate selectors"
     )
     try require(setupLog() == "", "help/list ran setup")
-    for args in [["--operations", "0"], ["--warmup", "-1"], ["--operations", "9007199254740992"], ["--filter", "missing"], ["--occurrence", "999"], ["--unknown"], ["--force"], ["--force", "--force", "--output", "a.json"], ["--operations", "2", "--operations", "3"], ["--output", "a.json", "--output", "b.json"], ["-h", "--help"], ["--list", "--force", "--output", "a.json"]] {
+
+    for args in [
+        ["--operations", "0"],
+        ["--warmup", "-1"],
+        ["--operations", "9007199254740992"],
+        ["--filter", "missing"],
+        ["--occurrence", "999"],
+        ["--unknown"],
+        ["--force"],
+        ["-f", "--force", "-o", "a.json"],
+        ["--operations", "2", "--operations", "3"],
+        ["--timeout", "0"],
+        ["--output", "a.json", "--output", "b.json"],
+        ["-h", "--help"],
+        ["--list", "--force", "--output", "a.json"],
+    ] {
         _ = try invoke(args, environment: environment, status: 1)
     }
     try require(setupLog() == "", "invalid arguments ran setup")
@@ -313,8 +328,29 @@ func runChecks() throws {
         status: 1
     )
     let blankDocument = try object(blank)
-    try require(blankDocument["status"] as? String == "incomplete" && records(blankDocument).count == 1 &&
-        !((blankDocument["failure"] as! [String: Any])["message"] as! String).isEmpty, "blank worker error lost completed evidence")
+    try require(
+        blankDocument["status"] as? String == "incomplete"
+            && records(blankDocument).count == 1
+            && !((blankDocument["failure"] as! [String: Any])["message"] as! String).isEmpty,
+        "blank worker error lost completed evidence"
+    )
+
+    let timeout = root.appendingPathComponent("timeout.json")
+    let started = Date()
+    _ = try invoke(
+        ["--filter", "allocate", "--filter", "output", "--timeout", "1", "--output", timeout.path],
+        environment: environment.merging(["MEMORY_HANG": "1"]) { _, value in value },
+        status: 1
+    )
+    try require(Date().timeIntervalSince(started) < 60, "timed-out worker was not terminated promptly")
+    let timedOut = try object(timeout)
+    try require(
+        timedOut["status"] as? String == "incomplete"
+            && records(timedOut).count == 1
+            && ((timedOut["failure"] as! [String: Any])["message"] as! String).contains("--timeout 1 s"),
+        "worker timeout must fail the run and keep earlier records"
+    )
+
     _ = try invoke(["--decode", partial.path])
 
     let crashed = root.appendingPathComponent("crashed.json")
