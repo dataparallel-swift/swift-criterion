@@ -154,6 +154,14 @@ files in the whitespace check. It requires Bash, Git, ripgrep, and the pinned
 formatter/linter; it does not run Swift builds or tests. Before source targets
 exist, formatting and linting check whichever package paths are present.
 
+SwiftFormat wraps argument, parameter and collection lists before their first
+item and rejects semicolon-joined statements. It only splits a list into one
+item per line when the first item shares the opening line, so three layout
+conventions are left to review: keep one item per line in vertical lists, wrap
+lines longer than about 120 columns by hand, and separate the phases of longer
+bodies (validation, setup, work, cleanup, result) with a blank line. Short
+guard, `if` and `case` bodies may stay on one line.
+
 To exercise the runner and build/test wrappers independently of library source:
 
 ```sh
