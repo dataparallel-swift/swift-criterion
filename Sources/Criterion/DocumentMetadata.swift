@@ -123,7 +123,7 @@ private struct MethodKey: CodingKey {
 
 /// A provenance value or an explicit reason it is unavailable.
 ///
-/// A missing required field is malformed evidence, not an unknown value.
+/// Required fields carry a value or an explicit unavailable reason.
 public enum BenchmarkEvidence: Sendable, Equatable, Codable {
     /// A nonblank value supplied as provenance evidence.
     case known(String)
@@ -219,6 +219,8 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
     public let architecture: String
     /// The caller-supplied number of logical processors.
     public let logicalProcessorCount: Int
+    /// The processor model when recorded. Older documents may omit this field.
+    public let processorModel: BenchmarkEvidence?
     /// The compiler identification or an explicit unavailable reason.
     public let toolchain: BenchmarkEvidence
     /// The build settings or an explicit unavailable reason.
@@ -235,6 +237,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         let operatingSystem: String
         let architecture: String
         let logicalProcessorCount: Int
+        let processorModel: BenchmarkEvidence?
         let toolchain: BenchmarkEvidence
         let buildConfiguration: BenchmarkEvidence
         let sources: [BenchmarkSource]
@@ -249,6 +252,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
     ///   - operatingSystem: A nonblank operating system description.
     ///   - architecture: A nonblank processor architecture description.
     ///   - logicalProcessorCount: A processor count in `1...(2^53 - 1)`.
+    ///   - processorModel: Processor identification or an explicit unavailable reason.
     ///   - toolchain: Compiler identification or an explicit unavailable reason.
     ///   - buildConfiguration: Build settings or an explicit unavailable reason.
     ///   - sources: Unique source entries, including an entry named `criterion`.
@@ -260,6 +264,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         operatingSystem: String,
         architecture: String,
         logicalProcessorCount: Int,
+        processorModel: BenchmarkEvidence? = nil,
         toolchain: BenchmarkEvidence,
         buildConfiguration: BenchmarkEvidence,
         sources: [BenchmarkSource],
@@ -272,6 +277,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
             logicalProcessorCount > 0 && logicalProcessorCount <= maximumExactIterations,
             "processor count must be in 1...(2^53 - 1)"
         )
+        try processorModel?.validate()
         try toolchain.validate()
         try buildConfiguration.validate()
         try requireDocument(
@@ -286,6 +292,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         self.operatingSystem = operatingSystem
         self.architecture = architecture
         self.logicalProcessorCount = logicalProcessorCount
+        self.processorModel = processorModel
         self.toolchain = toolchain
         self.buildConfiguration = buildConfiguration
         self.sources = sources
@@ -301,6 +308,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
             operatingSystem: p.operatingSystem,
             architecture: p.architecture,
             logicalProcessorCount: p.logicalProcessorCount,
+            processorModel: p.processorModel,
             toolchain: p.toolchain,
             buildConfiguration: p.buildConfiguration,
             sources: p.sources,

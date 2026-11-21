@@ -16,6 +16,8 @@ import Criterion
 import Foundation
 #if canImport(Glibc)
     import Glibc
+#elseif canImport(Darwin)
+    import Darwin
 #endif
 
 /// Build evidence recorded by benchmark commands, independent of fixture setup.
@@ -35,7 +37,7 @@ public struct BenchmarkCommandMetadata: Sendable {
 
     /// Creates metadata to stamp into command result documents.
     ///
-    /// The command records host OS, architecture and processor count separately.
+    /// The command records host OS, architecture, processor count and model separately.
     /// By default the toolchain is the Swift compiler version, and the build
     /// configuration is `debug` or `release`, both inferred at compile time. SwiftPM
     /// builds a package graph with one toolchain and configuration, so these match
@@ -74,6 +76,7 @@ public struct BenchmarkCommandMetadata: Sendable {
             operatingSystem: Self.operatingSystem,
             architecture: Self.architecture,
             logicalProcessorCount: ProcessInfo.processInfo.processorCount,
+            processorModel: Self.processorModel,
             toolchain: toolchain,
             buildConfiguration: buildConfiguration,
             sources: sources,
@@ -148,5 +151,43 @@ public struct BenchmarkCommandMetadata: Sendable {
         #else
             "unknown (not stamped)"
         #endif
+    }
+
+    private static var processorModel: BenchmarkEvidence {
+        #if os(macOS)
+            let key = "machdep.cpu.brand_string"
+            var size = 0
+            if sysctlbyname(key, nil, &size, nil, 0) == 0, size > 0 {
+                var bytes = [UInt8](repeating: 0, count: size)
+                if sysctlbyname(key, &bytes, &size, nil, 0) == 0 {
+                    let model = String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !model.isEmpty { return .known(model) }
+                }
+            }
+        #elseif os(Linux)
+            if let info = try? String(contentsOfFile: "/proc/cpuinfo", encoding: .utf8) {
+                let processors = info.components(separatedBy: "\n\n").map { stanza in
+                    stanza.split(separator: "\n").reduce(into: [String: String]()) { fields, line in
+                        let pair = line.split(separator: ":", maxSplits: 1).map {
+                            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                        if pair.count == 2, !pair[1].isEmpty {
+                            fields[pair[0]] = pair[1]
+                        }
+                    }
+                }
+                let models = Set(processors.compactMap { $0["model name"] })
+                if !models.isEmpty { return .known(models.sorted().joined(separator: " / ")) }
+
+                // Arm Linux can expose CPU IDs in place of a marketing name.
+                let parts = processors.compactMap { fields -> String? in
+                    guard let implementer = fields["CPU implementer"], let part = fields["CPU part"] else { return nil }
+                    return "\(implementer):\(part)"
+                }
+                if !parts.isEmpty { return .known("ARM " + Set(parts).sorted().joined(separator: " / ")) }
+            }
+        #endif
+        return .unavailable(reason: "processor model not exposed by the operating system")
     }
 }

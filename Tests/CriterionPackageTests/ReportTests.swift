@@ -45,8 +45,17 @@ private func workerProvenance(
     )
 }
 
-private func reportMemory(incomplete: Bool = false) throws -> MemoryDocument {
-    let provenance = try reportTiming().provenance
+private func reportMemory(
+    incomplete: Bool = false,
+    identity: BenchmarkRunIdentity? = nil,
+    heap: MemoryHeap = .init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20)
+) throws -> MemoryDocument {
+    let original = try reportTiming().provenance
+    let provenance = if let identity {
+        try workerProvenance(original, identity)
+    } else {
+        original
+    }
     let suite = try BenchmarkSuite(benchmarks: [
         Benchmark("same") {},
         Benchmark("same") {},
@@ -66,7 +75,7 @@ private func reportMemory(incomplete: Bool = false) throws -> MemoryDocument {
         processIdentifier: 42,
         allocationEvents: UInt64.max,
         requestedBytes: UInt64.max,
-        heap: .available(.init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20)),
+        heap: .available(heap),
         processPeakResidentBytes: 1000,
         residentSource: "proc-self-status.VmHWM-kibibytes-v1"
     )
@@ -176,4 +185,29 @@ private func reportMemory(incomplete: Bool = false) throws -> MemoryDocument {
     try complete.write(to: destination, overwrite: true)
     #expect(try MemoryDocument.decode(Data(contentsOf: destination)) == complete)
     try incomplete.write(to: directory.appendingPathComponent("incomplete.json"))
+}
+
+@Test func memoryComparisonRetainsSignedHeapPrecisionAndAmbiguousNames() throws {
+    let baseline = try reportMemory(
+        heap: .init(baselineBytes: UInt64.max, peakAdditionalBytes: 0, exitDeltaBytes: Int64.min)
+    )
+    let candidate = try reportMemory(
+        identity: .init(),
+        heap: .init(baselineBytes: 0, peakAdditionalBytes: UInt64(Int64.max), exitDeltaBytes: Int64.max)
+    )
+    let comparison = try MemoryRunComparison(baseline: baseline, candidate: candidate)
+    let row = try #require(comparison.rows.first)
+    let exit = try #require(row.metrics.last)
+    #expect(exit.baseline == "-9,223,372,036,854,775,808")
+    #expect(exit.candidate == "9,223,372,036,854,775,807")
+    #expect(exit.delta == "+18,446,744,073,709,551,615")
+    #expect(row.metrics.first?.baseline == "18,446,744,073,709,551,615")
+    let reverse = try MemoryRunComparison(baseline: candidate, candidate: baseline)
+    #expect(reverse.rows.first?.metrics.last?.delta == "-18,446,744,073,709,551,615")
+
+    let incomplete = try reportMemory(incomplete: true, identity: .init())
+    let unmatched = try MemoryRunComparison(baseline: baseline, candidate: incomplete)
+    let ambiguous = try #require(unmatched.rows.first { $0.name == "same" })
+    #expect(ambiguous.notes == ["Ambiguous (1 baseline, 2 candidate occurrences)"])
+    #expect(ambiguous.metrics.isEmpty)
 }

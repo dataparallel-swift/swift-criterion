@@ -55,10 +55,11 @@ Provenance evidence uses an explicit `status` of `known` with `value`, or
 have an unavailable reason; an absent dirty flag means unknown, not clean.
 Provenance includes the Criterion source alongside consumer sources. The library
 types take every field from the caller. The command layer fills OS (with the
-macOS build or Linux kernel release), architecture and processor count, and
+macOS build or Linux kernel release), architecture, processor count and model, and
 defaults the toolchain and build configuration to values inferred at compile
 time; source revisions and environment entries remain caller supplied. Nothing
-spawns discovery commands or captures the entire environment.
+spawns discovery commands or captures the entire environment. Processor model is
+optional in schema 1, so older documents continue to load with that field unknown.
 
 A suite collection invocation shares a generated run UUID, logical process UUID
 and Unix wall-clock start time. Direct calls create separate runs. The process
@@ -130,8 +131,49 @@ For each contender, the estimator is the median of round-wise
 the contender. The 95% percentile interval resamples complete round ratios with
 the configured bootstrap seed and count. It is not a ratio of OLS slopes. Any
 zero elapsed batch makes this comparison unavailable; invalid rounds are not
-silently dropped. Separate process runs require a different future campaign
-design.
+silently dropped.
+
+## Comparing saved timing runs
+
+`CriterionReporting` derives an unpaired comparison from two validated timing
+documents with distinct run IDs and compatible method identifiers. Unique
+qualified names establish correspondence. A repeated name on either side is
+ambiguous, regardless of collection order. Unsupported, unmatched and
+unidentifiable results retain their reasons. The operator is responsible for
+checking that matched names represent comparable workloads.
+
+The point estimate divides the baseline OLS slope by the candidate OLS slope.
+Each bootstrap attempt independently draws a full resample of batches with
+replacement from each run and refits both slopes with intercepts. The analysis
+uses the standard deterministic resampling budget and seed, independently of
+the input documents' per-run bootstrap settings. The 95% interval is the 2.5th
+to 97.5th percentiles of the resulting ratios, conditional on identifiable
+fits in both runs. Exhausting the attempt budget or encountering a nonpositive
+slope in a jointly identifiable draw makes the interval unavailable. A
+positive point estimate remains available. The interval captures batch-level
+uncertainty in the two observed runs. Estimating between-run variation would
+require repeated runs on each side.
+
+Differences in recorded machine, operating system, toolchain, build,
+environment or material per-case collection evidence appear as warnings.
+Missing processor model, toolchain or build evidence is also surfaced. Source
+and command changes are shown as context. Seeds and observed calibration
+counts can vary independently. Comparisons are derived for display and the
+original timing documents remain the persisted evidence.
+
+## Comparing saved memory runs
+
+Memory comparison matches unique qualified names in two validated memory
+documents. Matching uses the full selection, including occurrences left
+unattempted by a worker failure. Each measured side contributes one recorded
+observation. The displayed changes are exact candidate-minus-baseline integer
+differences. There is no resampling.
+
+Deltas require equal operation counts, warmup counts, execution modes and
+allocator backends. RSS deltas also require the same resident-size source.
+Heap deltas require available tracked-heap evidence on both sides. Environment
+and source differences are shown from the parent and worker provenance. Raw
+values remain visible where a delta is withheld.
 
 ## Validation and publication
 

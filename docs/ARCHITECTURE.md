@@ -192,10 +192,16 @@ exits.
 `CriterionReporting` composes validated timing and memory documents into a single
 offline HTML file. Sources retain their exact downloadable bytes and independent
 identity; explicit named groups control presentation only. Each document owns its
-tables and diagnostics. No row matching, sample pooling or cross-run analysis is
-inferred. The existing Vega-Lite specifications supply interactive charts, with
-one pinned runtime bundle per report and rendering deferred until a chart is
-visible.
+tables and diagnostics. The existing Vega-Lite specifications supply interactive
+charts, with one pinned runtime bundle per report and rendering deferred until a
+chart is visible.
+
+The explicit cross-run comparison mode uses the same analysis as
+`criterion-compare`. Timing and memory share name matching and provenance
+checks. The Criterion statistics module owns timing resampling and slope
+fitting. Memory comparison derives integer deltas from compatible worker
+observations. HTML embeds the original evidence and can chart timing ratios.
+See [result methods](RESULTS.md#comparing-saved-timing-runs).
 
 Memory evidence and configuration types live in Criterion independently of the
 collection backend. CriterionMemory provides compatibility aliases and owns

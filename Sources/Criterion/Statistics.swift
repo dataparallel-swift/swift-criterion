@@ -175,11 +175,7 @@ public enum BenchmarkStatistics {
         var attempts = 0
         while estimates.count < configuration.resamples && attempts < configuration.maximumAttempts {
             attempts += 1
-            draw.removeAll(keepingCapacity: true)
-            for _ in samples.indices {
-                draw.append(samples[random.index(upperBound: samples.count)])
-            }
-            if let fit = linearFit(draw) {
+            if let fit = resampledFit(samples, draw: &draw, random: &random) {
                 estimates.append(fit.slopeNanoseconds)
             }
         }
@@ -209,6 +205,54 @@ public enum BenchmarkStatistics {
             regression: regression,
             slopeBootstrap: interval
         )
+    }
+
+    package enum UnpairedRatioInterval: Sendable, Equatable {
+        case available(lower: Double, upper: Double)
+        case attemptBudgetExhausted
+        case nonPositiveSlope
+    }
+
+    /// A percentile interval from independent pairs draws, conditional on the
+    /// two observed runs and identifiable fits.
+    package static func unpairedRatioInterval(
+        baseline: [BatchObservation],
+        candidate: [BatchObservation],
+        configuration: StatisticsConfiguration = .standard
+    ) -> UnpairedRatioInterval {
+        var random = BenchmarkRandom(seed: configuration.seed)
+        var estimates: [Double] = []
+        var referenceDraw: [BatchObservation] = []
+        var candidateDraw: [BatchObservation] = []
+        estimates.reserveCapacity(configuration.resamples)
+        referenceDraw.reserveCapacity(baseline.count)
+        candidateDraw.reserveCapacity(candidate.count)
+        for _ in 0 ..< configuration.maximumAttempts {
+            let a = resampledFit(baseline, draw: &referenceDraw, random: &random)
+            let b = resampledFit(candidate, draw: &candidateDraw, random: &random)
+            guard let a, let b else { continue }
+            // Dropping nonpositive slopes would hide uncertainty about whether
+            // these samples support a positive multiplicative comparison.
+            guard a.slopeNanoseconds > 0, b.slopeNanoseconds > 0 else { return .nonPositiveSlope }
+            estimates.append(a.slopeNanoseconds / b.slopeNanoseconds)
+            if estimates.count == configuration.resamples {
+                estimates.sort()
+                return .available(lower: percentile(estimates, 0.025), upper: percentile(estimates, 0.975))
+            }
+        }
+        return .attemptBudgetExhausted
+    }
+
+    private static func resampledFit(
+        _ samples: [BatchObservation],
+        draw: inout [BatchObservation],
+        random: inout BenchmarkRandom
+    ) -> LinearFit? {
+        draw.removeAll(keepingCapacity: true)
+        for _ in samples.indices {
+            draw.append(samples[random.index(upperBound: samples.count)])
+        }
+        return linearFit(draw)
     }
 
     static func percentile(_ ordered: [Double], _ fraction: Double) -> Double {

@@ -20,13 +20,14 @@ private func require(_ condition: @autoclosure () throws -> Bool, _ message: Str
     }
 }
 
+@discardableResult
 private func run(
     _ executable: URL,
     _ arguments: [String],
     succeeds: Bool = true,
     directory: URL? = nil,
     contains expected: [String] = []
-) throws {
+) throws -> String {
     let process = Process()
     process.executableURL = executable
     process.arguments = arguments
@@ -41,11 +42,189 @@ private func run(
     for text in expected {
         try require(output.contains(text), "missing \(text) in output:\n\(output)")
     }
+    return output
+}
+
+private func chartPayload(_ html: String) throws -> [[String: Any]] {
+    let start = html.range(of: "<script type=\"application/json\" id=\"criterion-charts\">")!.upperBound
+    let end = html.range(of: "</script>", range: start ..< html.endIndex)!.lowerBound
+    return try JSONSerialization.jsonObject(with: Data(html[start ..< end].utf8)) as! [[String: Any]]
+}
+
+private func checkComparison(
+    report: URL,
+    compare: URL,
+    renderer: String,
+    directory: URL,
+    original: Data,
+    memory: URL
+) throws {
+    let baseline = directory.appendingPathComponent("baseline.json")
+    let candidate = directory.appendingPathComponent("candidate.json")
+    try original.write(to: baseline)
+    var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
+    var provenance = document["provenance"] as! [String: Any]
+    var identity = provenance["identity"] as! [String: Any]
+    identity["runID"] = UUID().uuidString
+    identity["processID"] = UUID().uuidString
+    provenance["identity"] = identity
+    provenance["toolchain"] = ["status": "known", "value": "candidate Swift"]
+    document["provenance"] = provenance
+    var benchmarks = document["benchmarks"] as! [[String: Any]]
+    for index in benchmarks.indices {
+        var outcome = benchmarks[index]["outcome"] as! [String: Any]
+        if var result = outcome["result"] as? [String: Any] {
+            result["identity"] = identity
+            outcome["result"] = result
+            benchmarks[index]["outcome"] = outcome
+        }
+    }
+    document["benchmarks"] = benchmarks
+    let candidateData = try JSONSerialization.data(withJSONObject: document)
+    try candidateData.write(to: candidate)
+
+    let text = try run(
+        compare,
+        [baseline.path, candidate.path],
+        contains: ["Warning: Toolchain:", "Baseline time/op", "Interval includes 1×"]
+    )
+    try require(text.hasPrefix("Unpaired comparison"), "comparison output did not start with its explanation")
+    try run(compare, [baseline.path, baseline.path], succeeds: false, contains: ["same timing run"])
+    try run(compare, [baseline.path, candidate.path, "--help"], contains: ["Usage:"])
+    try run(
+        compare,
+        [baseline.path],
+        succeeds: false,
+        contains: ["expected two inputs", "Usage: criterion-compare BASELINE.json CANDIDATE.json\n\nCompare"]
+    )
+    try run(
+        compare,
+        ["--verbose", baseline.path, candidate.path],
+        succeeds: false,
+        contains: ["unknown option: --verbose"]
+    )
+    try run(
+        compare,
+        [baseline.path, memory.path],
+        succeeds: false,
+        contains: ["requires two timing documents or two memory documents"]
+    )
+    let output = directory.appendingPathComponent("comparison.html")
+    let flags = ["-o", output.path, "--renderer", renderer]
+    try run(report, ["--compare", baseline.path, memory.path] + flags, succeeds: false)
+    try require(!FileManager.default.fileExists(atPath: output.path), "invalid comparison published HTML")
+    try run(report, ["--compare", baseline.path, candidate.path] + flags)
+    let html = try String(contentsOf: output, encoding: .utf8)
+    try require(
+        html.contains("Provenance warnings") && html.contains("Toolchain: synthetic Swift 6.3 → candidate Swift")
+            && html.contains("data:application/json;base64," + original.base64EncodedString())
+            && html.contains("data:application/json;base64," + candidateData.base64EncodedString())
+            && html.contains("Interval includes 1×") && html.contains("Baseline time/op")
+            && html.contains("window.vegaEmbed="),
+        "cross-run evidence or runtime missing"
+    )
+    let charts = try chartPayload(html)
+    try require(charts.count == 1 && charts[0]["kind"] as? String == "cross-run-comparison", "ratio chart missing")
+    let specification = directory.appendingPathComponent("comparison.vl.json")
+    let svg = directory.appendingPathComponent("comparison.svg")
+    try JSONSerialization.data(withJSONObject: charts[0]["spec"] as! [String: Any]).write(to: specification)
+    try run(URL(fileURLWithPath: renderer), [
+        "vl2svg",
+        "--vl-version",
+        "6.1",
+        "--input",
+        specification.path,
+        "--output",
+        svg.path,
+    ])
+    try require(String(contentsOf: svg, encoding: .utf8).contains("Baseline time"), "ratio chart axis missing")
+}
+
+private func checkMemoryComparison(
+    report: URL,
+    compare: URL,
+    directory: URL,
+    baseline: URL,
+    incomplete: Data
+) throws {
+    var document = try JSONSerialization.jsonObject(with: incomplete) as! [String: Any]
+    var parent = document["provenance"] as! [String: Any]
+    parent["identity"] = freshIdentity(parent["identity"] as! [String: Any])
+    parent["toolchain"] = ["status": "known", "value": "memory candidate Swift"]
+    document["provenance"] = parent
+    var records = document["records"] as! [[String: Any]]
+    var result = records[0]["result"] as! [String: Any]
+    var worker = records[0]["provenance"] as! [String: Any]
+    worker["identity"] = freshIdentity(worker["identity"] as! [String: Any])
+    result["identity"] = worker["identity"]
+    result["allocationEvents"] = "0"
+    result["requestedBytes"] = "0"
+    records[0]["result"] = result
+    records[0]["provenance"] = worker
+    document["records"] = records
+    // Make the failed occurrence unique so its status can be matched by name.
+    var selected = document["selected"] as! [[String: Any]]
+    selected[1]["name"] = "fails"
+    document["selected"] = selected
+
+    let candidate = directory.appendingPathComponent("memory-candidate.json")
+    let data = try JSONSerialization.data(withJSONObject: document)
+    try data.write(to: candidate)
+    try run(compare, [baseline.path, candidate.path], contains: [
+        "Memory comparison",
+        "Warning: Toolchain:",
+        "-18,446,744,073,709,551,615",
+        "Candidate: failed (worker failed)",
+        "Candidate: not attempted",
+        "tracked heap: unavailable",
+    ])
+    try run(compare, [baseline.path, baseline.path], succeeds: false, contains: ["same memory run"])
+
+    let output = directory.appendingPathComponent("memory-comparison.html")
+    try run(report, [
+        "--compare",
+        baseline.path,
+        candidate.path,
+        "-o",
+        output.path,
+        "--renderer",
+        "/nonexistent/renderer",
+    ])
+    let html = try String(contentsOf: output, encoding: .utf8)
+    try require(
+        html.contains("Criterion memory comparison")
+            && html.contains("-18,446,744,073,709,551,615")
+            && html.contains("Candidate: failed (worker failed)")
+            && html.contains("Candidate: not attempted")
+            && html.contains("data:application/json;base64," + data.base64EncodedString())
+            && !html.contains("window.vegaEmbed="),
+        "memory comparison lost evidence or unexpectedly required a renderer"
+    )
+
+    let settings = ["operations": 2, "warmup": 1]
+    document["configuration"] = settings
+    result["configuration"] = settings
+    records[0]["result"] = result
+    document["records"] = records
+    try JSONSerialization.data(withJSONObject: document).write(to: candidate)
+    try run(compare, [baseline.path, candidate.path], contains: [
+        "Deltas withheld because collection settings differ",
+        "Operations: 1 → 2",
+        "Warmup operations: 0 → 1",
+    ])
+}
+
+private func freshIdentity(_ original: [String: Any]) -> [String: Any] {
+    var identity = original
+    identity["runID"] = UUID().uuidString
+    identity["processID"] = UUID().uuidString
+    return identity
 }
 
 private func check() throws {
     let executable = URL(fileURLWithPath: CommandLine.arguments[1])
     let renderer = CommandLine.arguments[2]
+    let compare = URL(fileURLWithPath: CommandLine.arguments[3])
     let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let directory = root.appendingPathComponent(".build/report-check-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -106,7 +285,8 @@ private func check() throws {
         "failure": ["occurrence": 2, "message": "worker failed"],
     ]
     let memoryPath = directory.appendingPathComponent("memory.json")
-    try JSONSerialization.data(withJSONObject: memory).write(to: memoryPath)
+    let incompleteMemory = try JSONSerialization.data(withJSONObject: memory)
+    try incompleteMemory.write(to: memoryPath)
 
     let output = directory.appendingPathComponent("report.html")
     try run(
@@ -132,9 +312,7 @@ private func check() throws {
         html.contains("Recorded timing comparisons") && html.contains("Full statistical diagnostics"),
         "timing summary/details missing"
     )
-    let start = html.range(of: "<script type=\"application/json\" id=\"criterion-charts\">")!.upperBound
-    let end = html.range(of: "</script>", range: start ..< html.endIndex)!.lowerBound
-    let charts = try JSONSerialization.jsonObject(with: Data(html[start ..< end].utf8)) as! [[String: Any]]
+    let charts = try chartPayload(html)
     let plotKinds: Set = ["kde", "ecdf", "fit", "residuals", "residuals-fitted", "order"]
     let plots = charts.filter { plotKinds.contains($0["kind"] as? String ?? "") }
     try require(plots.count == 12, "expected six plots per measured occurrence")
@@ -231,9 +409,26 @@ private func check() throws {
         "dangling output link changed"
     )
 
+    try checkComparison(
+        report: executable,
+        compare: compare,
+        renderer: renderer,
+        directory: directory,
+        original: original,
+        memory: memoryPath
+    )
+
+    try checkMemoryComparison(
+        report: executable,
+        compare: compare,
+        directory: directory,
+        baseline: memoryPath,
+        incomplete: incompleteMemory
+    )
+
     print(
         "Report integration passed: combined evidence, offline runtime, exact downloads, safe labels, "
-            + "manifest groups, help and atomic publication"
+            + "manifest groups, saved timing and memory comparisons, help and atomic publication"
     )
 }
 

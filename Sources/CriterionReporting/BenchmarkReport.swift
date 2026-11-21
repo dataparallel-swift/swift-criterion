@@ -42,6 +42,27 @@ public struct BenchmarkReportSource: Sendable {
         self.data = data
     }
 
+    package static func read(from path: URL) throws -> Self {
+        do {
+            return try Self(name: path.lastPathComponent, data: Data(contentsOf: path))
+        } catch {
+            throw BenchmarkPlotError("\(path.path): \(error)")
+        }
+    }
+
+    package enum ComparisonDocuments {
+        case timing(BenchmarkDocument, BenchmarkDocument)
+        case memory(MemoryDocument, MemoryDocument)
+    }
+
+    package func comparisonDocuments(with candidate: Self) throws -> ComparisonDocuments {
+        switch (evidence, candidate.evidence) {
+        case let (.timing(a), .timing(b)): .timing(a, b)
+        case let (.memory(a), .memory(b)): .memory(a, b)
+        default: throw BenchmarkPlotError("comparison requires two timing documents or two memory documents")
+        }
+    }
+
     package var needsRenderer: Bool {
         if case let .timing(document) = evidence {
             return document.benchmarks.contains { $0.result != nil }
@@ -110,6 +131,73 @@ public enum BenchmarkReport {
             builder.body += "</section>"
         }
 
+        let documents = groups.map(\.sources.count).reduce(0, +)
+        let summary = "\(documents) evidence document\(documents == 1 ? "" : "s")"
+            + (single ? "" : " in \(groups.count) groups")
+        return try render(
+            builder,
+            title: title,
+            summary: summary,
+            renderer: renderer,
+            navigation: single ? "" : "<nav aria-label=\"Report groups\"><ul>\(navigation)</ul></nav>",
+            footer: """
+            Timing and memory are separate measurements; grouping does not assert that rows
+            correspond or are comparable, and no cross-document estimates are calculated.
+            Distributions describe batch averages, not individual invocation latency.
+            """
+        )
+    }
+
+    /// Compares two timing or two memory documents and embeds both source files.
+    /// Provide a renderer to add an offline interactive chart for timing ratios.
+    ///
+    /// - Throws: Invalid inputs, identical run IDs, or renderer failures.
+    public static func html(
+        baseline: BenchmarkReportSource,
+        candidate: BenchmarkReportSource,
+        title: String? = nil,
+        renderer: VLConvertRenderer? = nil
+    ) throws -> Data {
+        var builder = ReportBuilder()
+        let summary: String
+        let defaultTitle: String
+        switch try baseline.comparisonDocuments(with: candidate) {
+        case let .timing(a, b):
+            let comparison = try BenchmarkRunComparison(baseline: a, candidate: b)
+            builder.beginComparison(baseline, candidate, a.provenance, b.provenance, notices: comparison.notices)
+            builder.crossRun(comparison, plot: renderer != nil)
+            try builder.endComparison(a.provenance, b.provenance)
+            summary = runComparisonExplanation
+            defaultTitle = "Criterion timing comparison"
+        case let .memory(a, b):
+            let comparison = try MemoryRunComparison(baseline: a, candidate: b)
+            builder.beginComparison(
+                baseline,
+                candidate,
+                a.provenance,
+                b.provenance,
+                notices: comparison.notices,
+                baselineStatus: a.status.rawValue,
+                candidateStatus: b.status.rawValue
+            )
+            builder.crossRunMemory(comparison)
+            try builder.endComparison(a.provenance, b.provenance)
+            summary = memoryComparisonExplanation
+            defaultTitle = "Criterion memory comparison"
+        }
+        let title = title ?? defaultTitle
+        try reportLabel(title)
+        return try render(builder, title: title, summary: summary, renderer: renderer)
+    }
+
+    private static func render(
+        _ builder: ReportBuilder,
+        title: String,
+        summary: String,
+        renderer: VLConvertRenderer?,
+        navigation: String = "",
+        footer: String? = nil
+    ) throws -> Data {
         var runtime = ""
         if !builder.charts.isEmpty {
             guard let renderer else {
@@ -117,26 +205,20 @@ public enum BenchmarkReport {
             }
             runtime = try "<script>\(renderer.browserRuntime())</script>"
         }
-
-        let documents = groups.map(\.sources.count).reduce(0, +)
-        let summary = "\(documents) evidence document\(documents == 1 ? "" : "s")"
-            + (single ? "" : " in \(groups.count) groups")
+        let chartCredit = builder.charts.isEmpty
+            ? ""
+            : " Charts: vl-convert \(VLConvertRenderer.version), Vega-Lite \(VLConvertRenderer.vegaLiteVersion)."
         let payload = try scriptJSON(builder.charts)
         let html = """
         <!doctype html><html lang="en"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>\(escape(title))</title><style>\(reportStyle)</style></head><body>
-        <header class="page"><h1>\(escape(title))</h1><p class="lede">\(summary)</p>\
-        \(single ? "" : "<nav aria-label=\"Report groups\"><ul>\(navigation)</ul></nav>")</header>
+        <header class="page"><h1>\(escape(title))</h1><p class="lede">\(escape(summary))</p>\(navigation)</header>
         <noscript><p class="note">JavaScript renders charts and specification downloads. \
         Tables, provenance and source downloads remain available.</p></noscript>
         <main>\(builder.body)</main>
-        <footer><p>Timing and memory are separate measurements; \
-        grouping does not assert that rows correspond or are comparable,
-        and no cross-document estimates are calculated. \
-        Distributions describe batch averages, not individual invocation latency.</p>
-        <p>Generated by CriterionReporting. \
-        Charts: vl-convert \(VLConvertRenderer.version), Vega-Lite \(VLConvertRenderer.vegaLiteVersion).</p></footer>
+        <footer>\(footer.map { "<p>\(escape($0))</p>" } ?? "")
+        <p>Generated by CriterionReporting.\(chartCredit)</p></footer>
         \(runtime)
         <script type="application/json" id="criterion-charts">\(payload)</script>
         <script>\(reportScript)</script></body></html>
@@ -149,6 +231,116 @@ private struct ReportBuilder {
     var body = ""
     var charts: [[String: Any]] = []
     var documentIndex = 0
+
+    mutating func beginComparison(
+        _ baseline: BenchmarkReportSource,
+        _ candidate: BenchmarkReportSource,
+        _ baselineProvenance: BenchmarkProvenance,
+        _ candidateProvenance: BenchmarkProvenance,
+        notices: [BenchmarkRunComparison.Notice],
+        baselineStatus: String? = nil,
+        candidateStatus: String? = nil
+    ) {
+        body += "<article class=\"document\">"
+        header(
+            "Baseline",
+            status: baselineStatus,
+            source: baseline,
+            provenance: baselineProvenance,
+            prefix: "baseline"
+        )
+        header(
+            "Candidate",
+            status: candidateStatus,
+            source: candidate,
+            provenance: candidateProvenance,
+            prefix: "candidate"
+        )
+        let warnings = notices.filter(\.isWarning)
+        if !warnings.isEmpty {
+            body += "<aside class=\"comparison-warning\"><strong>Provenance warnings</strong>"
+                + noteList(warnings.map(\.text)) + "</aside>"
+        }
+        let changes = notices.filter { !$0.isWarning }
+        if !changes.isEmpty {
+            body += "<details class=\"evidence\"><summary>Source and command changes</summary>"
+                + noteList(changes.map(\.text)) + "</details>"
+        }
+    }
+
+    mutating func endComparison(_ baseline: BenchmarkProvenance, _ candidate: BenchmarkProvenance) throws {
+        body += try encodedDetails("Provenance", [("Baseline", baseline), ("Candidate", candidate)])
+        body += "</article>"
+    }
+
+    mutating func crossRun(_ comparison: BenchmarkRunComparison, plot: Bool) {
+        let rows = comparison.rows.map { row in
+            let notes = row.notices.map(\.text)
+            let warnings = notes.isEmpty ? "" : "<div class=\"comparison-warning\">" + noteList(notes) + "</div>"
+            return "<tr><th scope=\"row\">\(escape(row.name))</th>"
+                + "<td class=\"num\">\(row.baselineText)</td><td class=\"num\">\(row.candidateText)</td>"
+                + "<td class=\"num\">\(row.ratioText)</td><td class=\"num\">\(row.intervalText)</td>"
+                + "<td>\(escape(row.reading))\(warnings)</td></tr>"
+        }
+        if plot {
+            let points: [[String: Any]] = comparison.rows.compactMap { row in
+                guard let ratio = row.ratio else { return nil }
+                var point: [String: Any] = [
+                    "label": row.name,
+                    "ratio": ratio,
+                    "ratioText": row.ratioText,
+                    "intervalText": row.intervalText,
+                    "reading": row.reading,
+                ]
+                if let interval = row.interval {
+                    point["lo"] = interval.lowerBound
+                    point["hi"] = interval.upperBound
+                }
+                return point
+            }
+            if !points.isEmpty {
+                body += chart(
+                    forestSpec(
+                        points,
+                        candidate: "candidate",
+                        logarithmic: true,
+                        labelTitle: "Benchmark",
+                        ratioTitle: "Speedup"
+                    ),
+                    kind: "cross-run-comparison",
+                    label: "Unpaired timing ratios with 95% intervals",
+                    classes: "chart forest"
+                )
+            }
+        }
+        body += table(
+            ["Benchmark", "Baseline time/op", "Candidate time/op", "Speedup", "95% CI", "Notes"],
+            numeric: [1, 2, 3, 4],
+            rows
+        )
+    }
+
+    mutating func crossRunMemory(_ comparison: MemoryRunComparison) {
+        for row in comparison.rows {
+            body += "<section><h4>\(escape(row.name))</h4>"
+            if !row.notes.isEmpty {
+                body += "<div class=\"comparison-warning\">" + noteList(row.notes) + "</div>"
+            }
+            if !row.metrics.isEmpty {
+                let rows = row.metrics.map { metric in
+                    "<tr><th scope=\"row\">\(escape(metric.name))</th>"
+                        + "<td class=\"num\">\(metric.baseline)</td><td class=\"num\">\(metric.candidate)</td>"
+                        + "<td class=\"num\">\(metric.delta)</td></tr>"
+                }
+                body += table(["Metric", "Baseline", "Candidate", "Change"], numeric: [1, 2, 3], rows)
+            }
+            body += "</section>"
+        }
+    }
+
+    private func noteList(_ notes: [String]) -> String {
+        "<ul>" + notes.map { "<li>\(escape($0))</li>" }.joined() + "</ul>"
+    }
 
     /// Registers an embedded specification and returns its chart element.
     mutating func chart(_ spec: Any, kind: String, label: String, classes: String = "chart") -> String {
@@ -556,7 +748,7 @@ private func timeText(
     return (value, duration(lower) + "–" + duration(upper) + " " + duration.unit, relative)
 }
 
-private func grouped(_ value: UInt64) -> String {
+func grouped(_ value: UInt64) -> String {
     let digits = Array(String(value))
     return digits.enumerated().map { index, digit in
         index > 0 && (digits.count - index) % 3 == 0 ? ",\(digit)" : "\(digit)"
@@ -602,12 +794,18 @@ private func chips(_ provenance: BenchmarkProvenance) -> String {
         provenance.operatingSystem,
         "\(provenance.architecture) · \(provenance.logicalProcessorCount) cores",
     ].map { "<span class=\"chip\">\(escape($0))</span>" }
-    for (label, evidence) in [("toolchain", provenance.toolchain), ("build", provenance.buildConfiguration)] {
+    for (label, evidence) in [
+        ("processor model", provenance.processorModel),
+        ("toolchain", provenance.toolchain),
+        ("build", provenance.buildConfiguration),
+    ] {
         switch evidence {
         case let .known(value):
             items.append("<span class=\"chip\" title=\"\(label)\">\(escape(value))</span>")
         case let .unavailable(reason):
             items.append("<span class=\"chip warn\" title=\"\(escape(reason))\">\(label) not recorded</span>")
+        case nil:
+            break
         }
     }
     for source in provenance.sources {
@@ -697,12 +895,24 @@ private func overviewSpec(_ rows: [[String: Any]]) -> [String: Any] {
     ]
 }
 
-private func forestSpec(_ rows: [[String: Any]]) -> [String: Any] {
-    let extent = rows.flatMap {
-        [$0["lo"] as! Double, $0["hi"] as! Double, $0["ratio"] as! Double]
-    }.map { ($0 - 1).magnitude }.max()!
-    let span = max(extent * 1.3, 0.005)
-    let scale: [String: Any] = ["domain": [1 - span, 1 + span], "zero": false]
+private func forestSpec(
+    _ rows: [[String: Any]],
+    candidate: String = "contender",
+    logarithmic: Bool = false,
+    labelTitle: String = "Pair",
+    ratioTitle: String = "Ratio"
+) -> [String: Any] {
+    let values = rows.flatMap { row in
+        ["lo", "hi", "ratio"].compactMap { row[$0] as? Double }
+    }
+    let scale: [String: Any]
+    if logarithmic {
+        let span = max(values.map { log($0).magnitude }.max()! * 1.1, 0.005)
+        scale = ["type": "log", "domain": [exp(-span), exp(span)]]
+    } else {
+        let span = max(values.map { ($0 - 1).magnitude }.max()! * 1.3, 0.005)
+        scale = ["domain": [1 - span, 1 + span], "zero": false]
+    }
     let y: [String: Any] = [
         "field": "label",
         "type": "nominal",
@@ -723,7 +933,8 @@ private func forestSpec(_ rows: [[String: Any]]) -> [String: Any] {
                     "field": "x",
                     "type": "quantitative",
                     "scale": scale,
-                    "title": "Baseline time ÷ contender time   (← contender slower · contender faster →)",
+                    "title": "Baseline time ÷ \(candidate) time\(logarithmic ? " (log scale)" : "")"
+                        + "   (← \(candidate) slower · \(candidate) faster →)",
                 ]],
             ],
             [
@@ -741,11 +952,12 @@ private func forestSpec(_ rows: [[String: Any]]) -> [String: Any] {
                 "encoding": [
                     "y": y,
                     "x": ["field": "ratio", "type": "quantitative", "scale": scale],
+                    // Rows carry preformatted text, so tooltips share the table's precision
+                    // and a ratio without an interval shows no bounds.
                     "tooltip": [
-                        ["field": "label", "title": "Pair"],
-                        ["field": "ratio", "title": "Ratio", "format": ".4f"],
-                        ["field": "lo", "title": "Lower", "format": ".4f"],
-                        ["field": "hi", "title": "Upper", "format": ".4f"],
+                        ["field": "label", "title": labelTitle],
+                        ["field": "ratioText", "title": ratioTitle],
+                        ["field": "intervalText", "title": "95% CI"],
                         ["field": "reading", "title": "Reading"],
                     ],
                 ],
@@ -804,6 +1016,9 @@ article.document { background: var(--card); border: 1px solid var(--line); borde
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 0; }
 .chip { font-size: .78rem; padding: .12rem .55rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--card); }
 .chip.warn, .pill.warn { color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-line); }
+.comparison-warning { color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-line);
+  border-radius: .5rem; margin: .75rem 0; padding: .5rem 1rem; }
+.comparison-warning ul { margin: .25rem 0; padding-left: 1.2rem; }
 .pill { display: inline-block; font-size: .75rem; padding: .08rem .5rem; border-radius: 999px; background: var(--soft); color: var(--accent); }
 .pill.muted { color: var(--muted); } .pill.strong { font-weight: 600; }
 .lede, .description { color: var(--muted); font-size: .9rem; margin: .8rem 0; } .note { color: var(--muted); }

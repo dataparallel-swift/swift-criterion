@@ -17,8 +17,9 @@ fresh executable image for each occurrence. Filters may select multiple
 benchmarks. Selection and listing must not construct fixtures. Duplicate names
 remain separate occurrences, with explicit occurrence selectors available.
 The internal worker invocation must resolve exactly one occurrence before setup.
-Memory comparisons do not retain both contenders in one process. Combined timing
-and memory reports remain deferred.
+Each memory measurement runs in its own worker. Report composition can present
+timing and memory documents together. Saved memory comparison uses two runs as
+described in [result methods](RESULTS.md#comparing-saved-memory-runs).
 
 The parent collects separate worker results; its allocations and RSS are not
 worker measurements. Worker result transport must be separate from benchmark

@@ -13,10 +13,13 @@ if [[ ! -x "${RENDERER}" ]]; then
   exit 1
 fi
 swift build --configuration release --scratch-path "${SCRATCH}" --product criterion-report
+swift build --configuration release --scratch-path "${SCRATCH}" --product criterion-compare
 bin_path="$(swift build --configuration release --scratch-path "${SCRATCH}" --show-bin-path)"
-readonly REPORT_SYMBOLS="$(nm "${bin_path}/criterion-report")"
-if [[ "${REPORT_SYMBOLS}" == *criterion_memory_install* ]]; then
-  echo 'error: report executable links memory instrumentation' >&2
-  exit 1
-fi
-exec swift scripts/check-reports.swift "${bin_path}/criterion-report" "${RENDERER}"
+for product in criterion-report criterion-compare; do
+  symbols="$(nm "${bin_path}/${product}")"
+  if [[ "${symbols}" == *criterion_memory_install* ]]; then
+    echo "error: ${product} links memory instrumentation" >&2
+    exit 1
+  fi
+done
+exec swift scripts/check-reports.swift "${bin_path}/criterion-report" "${RENDERER}" "${bin_path}/criterion-compare"

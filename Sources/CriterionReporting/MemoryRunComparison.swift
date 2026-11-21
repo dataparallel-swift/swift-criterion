@@ -1,0 +1,200 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Criterion
+
+package struct MemoryRunComparison {
+    package struct Row {
+        package let name: String
+        package let notes: [String]
+        package let metrics: [Metric]
+    }
+
+    package struct Metric {
+        package let name: String
+        package let baseline: String
+        package let candidate: String
+        package let delta: String
+    }
+
+    package let rows: [Row]
+    package let notices: [BenchmarkRunComparison.Notice]
+
+    package init(baseline: MemoryDocument, candidate: MemoryDocument) throws {
+        guard baseline.method == candidate.method else {
+            throw BenchmarkPlotError("memory measurement methods differ")
+        }
+        guard baseline.provenance.identity.runID != candidate.provenance.identity.runID else {
+            throw BenchmarkPlotError(
+                "baseline and candidate identify the same memory run; provide two separately collected files"
+            )
+        }
+        let notices = provenanceDifferences(baseline.provenance, candidate.provenance)
+        self.notices = notices
+        let matches = runNameMatches(Self.occurrences(baseline), Self.occurrences(candidate)) { $0.descriptor.name }
+        rows = matches.map {
+            Self.compare($0.name, baseline: $0.baseline, candidate: $0.candidate, parentNotices: notices)
+        }
+    }
+
+    private struct Occurrence {
+        let descriptor: MemoryBenchmarkDescriptor
+        let record: MemoryBenchmarkRecord?
+        let failure: String?
+
+        var unavailable: String? {
+            if record?.result != nil { return nil }
+            if let failure { return "failed (\(failure))" }
+            if let reason = record?.descriptor.unsupportedReason { return "unsupported (\(reason))" }
+            return "not attempted"
+        }
+    }
+
+    private static func occurrences(_ document: MemoryDocument) -> [Occurrence] {
+        document.selected.enumerated().map { index, descriptor in
+            Occurrence(
+                descriptor: descriptor,
+                record: document.records.indices.contains(index) ? document.records[index] : nil,
+                failure: document.failure?.occurrence == descriptor.occurrence ? document.failure?.message : nil
+            )
+        }
+    }
+
+    private static func compare(
+        _ name: String,
+        baseline: [Occurrence],
+        candidate: [Occurrence],
+        parentNotices: [BenchmarkRunComparison.Notice]
+    ) -> Row {
+        if baseline.count > 1 || candidate.count > 1 {
+            return Row(
+                name: name,
+                notes: ["Ambiguous (\(baseline.count) baseline, \(candidate.count) candidate occurrences)"],
+                metrics: []
+            )
+        }
+
+        let before = baseline.first
+        let after = candidate.first
+        let a = before?.record?.result
+        let b = after?.record?.result
+        let sides = [("Baseline", before), ("Candidate", after)]
+        var notes = sides.compactMap { label, occurrence -> String? in
+            let status = occurrence == nil ? "absent" : occurrence?.unavailable
+            return status.map { "\(label): \($0)" }
+        }
+        var differences = Notices()
+        var comparable = false
+        var comparableRSS = false
+        if let a, let b {
+            differences.difference("Operations", a.configuration.operations, b.configuration.operations)
+            differences.difference("Warmup operations", a.configuration.warmup, b.configuration.warmup)
+            differences.difference("Execution mode", a.execution.rawValue, b.execution.rawValue)
+            differences.difference("Allocator backend", a.backend, b.backend)
+            comparable = differences.values.isEmpty
+            differences.difference("RSS source", a.residentSource, b.residentSource)
+            comparableRSS = comparable && a.residentSource == b.residentSource
+            if !comparable {
+                notes.append("Deltas withheld because collection settings differ")
+            } else if !comparableRSS {
+                notes.append("Peak RSS delta withheld because RSS sources differ")
+            }
+            if let x = before?.record?.provenance, let y = after?.record?.provenance {
+                let worker = provenanceDifferences(x, y).filter { !parentNotices.contains($0) }
+                notes += worker.map { "Worker \($0.text)" }
+            }
+        }
+        if let before, let after {
+            differences.difference("Workload description", before.descriptor.description, after.descriptor.description)
+        }
+        notes += differences.values.map(\.text)
+        for (label, result) in [("Baseline", a), ("Candidate", b)] {
+            if case let .unavailable(reason) = result?.heap {
+                notes.append("\(label) tracked heap: unavailable (\(reason))")
+            }
+        }
+
+        let x = trackedHeap(a)
+        let y = trackedHeap(b)
+        let pairs: [(String, UInt64?, UInt64?, Bool)] = [
+            ("Allocation events", a?.allocationEvents, b?.allocationEvents, comparable),
+            ("Requested bytes", a?.requestedBytes, b?.requestedBytes, comparable),
+            ("Peak RSS (bytes)", a?.processPeakResidentBytes, b?.processPeakResidentBytes, comparableRSS),
+            ("Tracked heap at entry (bytes)", x?.baselineBytes, y?.baselineBytes, comparable),
+            ("Peak additional tracked heap (bytes)", x?.peakAdditionalBytes, y?.peakAdditionalBytes, comparable),
+        ]
+        var metrics = pairs.compactMap { label, a, b, comparable in
+            metric(label, a, b, comparable: comparable) { a, b in
+                b >= a ? signedMagnitude(b - a, negative: false) : signedMagnitude(a - b, negative: true)
+            }
+        }
+        if let exit = metric(
+            "Tracked heap exit delta (bytes)",
+            x?.exitDeltaBytes,
+            y?.exitDeltaBytes,
+            comparable: comparable,
+            delta: { a, b in
+                // Subtract the bit patterns in signed order. The distance
+                // between Int64 endpoints fits UInt64, even across zero.
+                let x = UInt64(bitPattern: a)
+                let y = UInt64(bitPattern: b)
+                return b >= a ? signedMagnitude(y &- x, negative: false) : signedMagnitude(x &- y, negative: true)
+            }
+        ) {
+            metrics.append(exit)
+        }
+        return Row(name: name, notes: notes, metrics: metrics)
+    }
+
+    private static func trackedHeap(_ result: MemoryBenchmarkResult?) -> MemoryHeap? {
+        if case let .available(heap) = result?.heap { return heap }
+        return nil
+    }
+
+    private static func metric<T: BinaryInteger>(
+        _ name: String,
+        _ a: T?,
+        _ b: T?,
+        comparable: Bool,
+        delta: (T, T) -> String
+    ) -> Metric? {
+        guard a != nil || b != nil else { return nil }
+        let change = if comparable, let a, let b {
+            delta(a, b)
+        } else {
+            "—"
+        }
+        return Metric(
+            name: name,
+            baseline: a.map { exact($0) } ?? "—",
+            candidate: b.map { exact($0) } ?? "—",
+            delta: change
+        )
+    }
+
+    /// An exact observation with digit grouping.
+    private static func exact(_ value: some BinaryInteger) -> String {
+        (value < 0 ? "-" : "") + grouped(UInt64(value.magnitude))
+    }
+
+    /// An exact change with digit grouping and an explicit sign.
+    private static func signedMagnitude(_ magnitude: UInt64, negative: Bool) -> String {
+        guard magnitude != 0 else { return "0" }
+        return (negative ? "-" : "+") + grouped(magnitude)
+    }
+}
+
+package let memoryComparisonExplanation =
+    "Memory comparison of two saved runs. Change is candidate minus baseline. "
+        + "Each value comes from one worker measurement. Peak RSS covers the whole worker process."

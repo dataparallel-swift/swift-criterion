@@ -1,0 +1,134 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import CriterionReporting
+import Foundation
+#if canImport(Darwin)
+    import Darwin
+#else
+    import Glibc
+#endif
+
+private let usage = """
+Usage: criterion-compare BASELINE.json CANDIDATE.json
+
+Compare two saved timing or memory runs by exact benchmark name.
+Provenance differences are shown with the results.
+
+  -h, --help         Show this help.
+"""
+
+private struct UsageError: Error, CustomStringConvertible {
+    let description: String
+}
+
+private func terminalText(_ text: String) -> String {
+    text.unicodeScalars.map { scalar in
+        CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
+            ? scalar.escaped(asASCII: true)
+            : String(scalar)
+    }.joined()
+}
+
+private func printTable(_ comparison: BenchmarkRunComparison) {
+    let headers = ["Benchmark", "Baseline time/op", "Candidate time/op", "Speedup", "95% CI", "Notes"]
+    let rows = comparison.rows.map { row in
+        [
+            terminalText(row.name),
+            row.baselineText,
+            row.candidateText,
+            row.ratioText,
+            row.intervalText,
+            terminalText(([row.reading] + row.notices.map { "Warning: " + $0.text }).joined(separator: " · ")),
+        ]
+    }
+    printTable(headers, rows, notesColumn: true)
+}
+
+private func printTable(_ headers: [String], _ rows: [[String]], notesColumn: Bool = false) {
+    let padded = notesColumn ? Array(headers.indices.dropLast()) : Array(headers.indices)
+    let widths = padded.map { column in
+        rows.reduce(headers[column].count) { max($0, $1[column].count) }
+    }
+    for cells in [headers] + rows {
+        let columns = widths.enumerated().map { column, width in
+            let text = cells[column]
+            let padding = String(repeating: " ", count: width - text.count)
+            return column == 0 ? text + padding : padding + text
+        }
+        let suffix = notesColumn && cells.last != "" ? [cells[cells.count - 1]] : []
+        print((columns + suffix).joined(separator: "  "))
+    }
+}
+
+private func run(_ arguments: [String]) throws {
+    if arguments.contains("--help") || arguments.contains("-h") {
+        print(usage)
+        return
+    }
+    if let option = arguments.first(where: { $0.hasPrefix("-") }) {
+        throw UsageError(description: "unknown option: \(option)")
+    }
+    guard arguments.count == 2, arguments.allSatisfy({ !$0.isEmpty }) else {
+        throw UsageError(description: "expected two inputs: BASELINE.json CANDIDATE.json")
+    }
+    let baseline = try BenchmarkReportSource.read(from: URL(fileURLWithPath: arguments[0]))
+    let candidate = try BenchmarkReportSource.read(from: URL(fileURLWithPath: arguments[1]))
+    switch try baseline.comparisonDocuments(with: candidate) {
+    case let .timing(a, b):
+        let comparison = try BenchmarkRunComparison(baseline: a, candidate: b)
+        printContext(runComparisonExplanation, arguments: arguments, notices: comparison.notices)
+        printTable(comparison)
+    case let .memory(a, b):
+        let comparison = try MemoryRunComparison(baseline: a, candidate: b)
+        printContext(memoryComparisonExplanation, arguments: arguments, notices: comparison.notices)
+        if a.status == .incomplete || b.status == .incomplete {
+            print("Run status: baseline \(a.status.rawValue) · candidate \(b.status.rawValue)")
+            print()
+        }
+        for row in comparison.rows {
+            print(terminalText(row.name))
+            for note in row.notes {
+                print("  " + terminalText(note))
+            }
+            if !row.metrics.isEmpty {
+                printTable(["Metric", "Baseline", "Candidate", "Change"], row.metrics.map {
+                    [$0.name, $0.baseline, $0.candidate, $0.delta]
+                })
+            }
+            print()
+        }
+    }
+}
+
+private func printContext(_ explanation: String, arguments: [String], notices: [BenchmarkRunComparison.Notice]) {
+    print(explanation)
+    print("Baseline: " + terminalText(arguments[0]))
+    print("Candidate: " + terminalText(arguments[1]))
+    // Warnings belong to the comparison, so they stay in order with it on standard output.
+    for notice in notices {
+        print((notice.isWarning ? "Warning: " : "") + terminalText(notice.text))
+    }
+    print()
+}
+
+do {
+    try run(Array(CommandLine.arguments.dropFirst()))
+} catch {
+    // Messages can quote input files, so they are escaped; the fixed usage text keeps its lines.
+    let message = "criterion-compare: " + terminalText(String(describing: error))
+    let help = error is UsageError ? "\n" + usage : ""
+    FileHandle.standardError.write(Data((message + help + "\n").utf8))
+    exit(1)
+}
