@@ -21,7 +21,7 @@ and memory evidence with interactive plots. Dedicated mutable-input/reset polici
 validators, additional collection modes and native-suite import are deferred
 until a consumer needs them.
 
-The package starts at Swift 6.3, with Linux as its authoritative development
+The package starts at Swift 6.2, with Linux as its authoritative development
 environment and native macOS 14 or newer support. See [development and
 validation](DEVELOPMENT.md).
 
@@ -83,6 +83,14 @@ caller isolation, with no imposed Sendable requirement on fixtures/outputs and
 nonescaping direct-call entry points. See the [async usage
 guide](../Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) and API
 reference for exact contracts.
+
+The inner async repetition/timer helpers use `nonisolated(nonsending)` directly.
+They inherit the runtime caller executor instead of reconstructing it with a
+`#isolation` default inside a stored callback, which Swift 6.2 can evaluate as
+nil. Async runner filters and direct-call teardown use nil defaults instead of
+closure defaults to avoid Swift 6.2 isolation-checker failures. Missing filters
+are resolved before selection; missing teardown performs no work. Neither
+workaround requires `Sendable` benchmark values or callbacks.
 
 Each output is observed and released within its timed repetition rather than
 collected into an output array. Output destruction therefore belongs to the

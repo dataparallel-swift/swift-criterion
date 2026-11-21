@@ -36,7 +36,7 @@ scripts/run-linux.sh env VL_CONVERT_ARCHIVE=.build/vl-convert-linux.zip \
 
 Use the `linux-64` archive instead on an x86_64 container. Native macOS rendering
 can use the host binary with specifications exported by the container; a native
-Swift build requires Swift 6.3 or newer.
+Swift build requires Swift 6.2 or newer.
 
 ## Export and validate
 

@@ -250,8 +250,10 @@ private enum Inspect {
             print("\(condition ? "PASS" : "FAIL"): \(description)")
             failed = failed || !condition
         }
+        // Swift 6.2 inlines the uptime getter, while 6.3 can retain it. The
+        // DispatchTime.now call marks the clock read on both compiler lines.
         func timedLoops(_ root: String) -> [Function] {
-            reachable(root).filter { $0.body.contains("uptimeNanoseconds") && !$0.cyclicText.isEmpty }
+            reachable(root).filter { $0.body.contains("Dispatch0A4TimeV3nowACyFZ") && !$0.cyclicText.isEmpty }
         }
 
         for root in ["core_direct_concrete", "core_registered_concrete", "core_constant"] {
@@ -312,21 +314,21 @@ private enum Inspect {
             let loops = timedLoops(root)
             check(
                 !loops.isEmpty && loops.allSatisfy { loop in
-                    matches("uptimeNanoseconds", in: loop.body).count == 2
-                        && !loop.cyclicText.contains("uptimeNanoseconds")
+                    matches("Dispatch0A4TimeV3nowACyFZ", in: loop.body).count == 2
+                        && !loop.cyclicText.contains("Dispatch0A4TimeV3nowACyFZ")
                 },
                 "\(root): clock reads bracket, rather than repeat within, the operation loop"
             )
         }
         check(
             reachable("core_suite").contains {
-                $0.cyclicText.contains("mul i64") && $0.body.contains("uptimeNanoseconds")
+                $0.cyclicText.contains("mul i64") && $0.body.contains("Dispatch0A4TimeV3nowACyFZ")
             },
             "comparison suite registration retains the concrete timed batch"
         )
         check(
             reachable("core_group").contains {
-                $0.cyclicText.contains("mul i64") && $0.body.contains("uptimeNanoseconds")
+                $0.cyclicText.contains("mul i64") && $0.body.contains("Dispatch0A4TimeV3nowACyFZ")
             },
             "grouped production API retains the concrete timed batch"
         )
@@ -445,8 +447,8 @@ private enum Inspect {
                 "\(root): scalar work and observation survive async registration/dispatch"
             )
             check(
-                matches("uptimeNanoseconds", in: text).count >= 2
-                    && states.allSatisfy { !$0.cyclicText.contains("uptimeNanoseconds") },
+                matches("Dispatch0A4TimeV3nowACyFZ", in: text).count >= 2
+                    && states.allSatisfy { !$0.cyclicText.contains("Dispatch0A4TimeV3nowACyFZ") },
                 "\(root): batch clocks survive outside cyclic operation blocks"
             )
             if root != "native_direct" && root != "native_registered" {

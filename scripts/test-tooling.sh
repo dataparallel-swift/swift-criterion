@@ -41,7 +41,7 @@ echo "tooling: checking release build/test wrappers with an isolated package"
 mkdir -p "${FIXTURE_DIR}/scripts" "${FIXTURE_DIR}/Sources/ToolingFixture" "${FIXTURE_DIR}/Tests/ToolingFixtureTests"
 cp scripts/run-linux.sh scripts/build-linux.sh scripts/test-linux.sh "${FIXTURE_DIR}/scripts/"
 cat >"${FIXTURE_DIR}/Package.swift" <<'SWIFT'
-// swift-tools-version: 6.3
+// swift-tools-version: 6.2
 import PackageDescription
 let package = Package(
     name: "ToolingFixture",

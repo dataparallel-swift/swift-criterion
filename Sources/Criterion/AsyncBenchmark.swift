@@ -169,6 +169,7 @@ public extension BenchmarkRunner {
     ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
     ///   - setup: Creates input once for this call, outside timing.
     ///   - teardown: Releases resources associated with the prepared input.
+    ///     Nil performs no additional cleanup.
     ///   - operation: Performs one complete operation and returns its output.
     ///     Output observation and destruction are included in measurement.
     /// - Returns: The completed run, including raw samples and statistical analysis.
@@ -181,7 +182,7 @@ public extension BenchmarkRunner {
         configuration: BenchmarkConfiguration = .standard,
         isolation: isolated (any Actor)? = #isolation,
         setup: nonisolated(nonsending) () async throws -> Input,
-        teardown: nonisolated(nonsending) (Input) async throws -> Void = { _ in },
+        teardown: (nonisolated(nonsending) (Input) async throws -> Void)? = nil,
         operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
     ) async throws -> BenchmarkResult {
         try validateBenchmarkName(name)
@@ -205,7 +206,7 @@ public extension BenchmarkRunner {
                 warmup: { try await AsyncOperationLoop.repeatOperations(input, iterations: $0, operation: operation) },
                 batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation) }
             ) },
-            teardown: { try await teardown(input) }
+            teardown: { try await teardown?(input) }
         )
     }
 
@@ -226,6 +227,7 @@ public extension BenchmarkRunner {
     ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
     ///   - setup: Creates input once for this call, outside timing.
     ///   - teardown: Releases resources associated with the prepared input.
+    ///     Nil performs no additional cleanup.
     ///   - operation: Performs one complete operation and returns its output.
     ///     Output observation and destruction are included in measurement.
     /// - Returns: The completed run, including raw samples and statistical analysis.
@@ -238,7 +240,7 @@ public extension BenchmarkRunner {
         configuration: BenchmarkConfiguration = .standard,
         isolation: isolated (any Actor)? = #isolation,
         setup: nonisolated(nonsending) () async throws -> Operation.Input,
-        teardown: nonisolated(nonsending) (Operation.Input) async throws -> Void = { _ in },
+        teardown: (nonisolated(nonsending) (Operation.Input) async throws -> Void)? = nil,
         operation: Operation
     ) async throws -> BenchmarkResult {
         try validateBenchmarkName(name)
@@ -264,7 +266,7 @@ public extension BenchmarkRunner {
                 },
                 batch: { try await AsyncOperationLoop.timed(input, iterations: $0, operation: operation.run) }
             ) },
-            teardown: { try await teardown(input) }
+            teardown: { try await teardown?(input) }
         )
     }
 
@@ -284,6 +286,7 @@ public extension BenchmarkRunner {
     ///   - configuration: Calibration, sampling and analysis settings.
     ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
     ///   - matching: Selects names before setup, without constructing input.
+    ///     Nil selects every name.
     /// - Returns: Completed measured results in declaration order.
     /// - Throws: ``BenchmarkError`` for invalid definitions;
     ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
@@ -293,9 +296,9 @@ public extension BenchmarkRunner {
         _ benchmarks: [Benchmark],
         configuration: BenchmarkConfiguration = .standard,
         isolation: isolated (any Actor)? = #isolation,
-        matching: (String) -> Bool = { _ in true }
+        matching: ((String) -> Bool)? = nil
     ) async throws -> [BenchmarkResult] {
-        let selected = try selected(benchmarks, matching: matching)
+        let selected = try selected(benchmarks, matching: matching ?? { _ in true })
         guard !selected.isEmpty else { return [] }
         return try await runAsync(
             BenchmarkSuite(benchmarks: selected),
@@ -323,6 +326,7 @@ public extension BenchmarkRunner {
     ///   - configuration: Calibration, sampling and analysis settings.
     ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
     ///   - matching: Selects names before setup, without constructing input.
+    ///     Nil selects every name.
     /// - Returns: Completed measured results in declaration order.
     /// - Throws: ``BenchmarkError`` for invalid definitions;
     ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
@@ -332,9 +336,14 @@ public extension BenchmarkRunner {
         _ group: BenchmarkGroup,
         configuration: BenchmarkConfiguration = .standard,
         isolation: isolated (any Actor)? = #isolation,
-        matching: (String) -> Bool = { _ in true }
+        matching: ((String) -> Bool)? = nil
     ) async throws -> [BenchmarkResult] {
-        try await runAsync(qualified(group), configuration: configuration, isolation: isolation, matching: matching)
+        try await runAsync(
+            qualified(group),
+            configuration: configuration,
+            isolation: isolation,
+            matching: matching ?? { _ in true }
+        )
     }
 
     /// Runs a fixed number of operations for each selected benchmark.
@@ -352,6 +361,7 @@ public extension BenchmarkRunner {
     ///   - iterations: Operations per selected benchmark, in `1...(2^53 - 1)`.
     ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
     ///   - matching: Selects names before setup, without constructing input.
+    ///     Nil selects every name.
     /// - Throws: ``BenchmarkError`` for invalid definitions;
     ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
     ///   ``BenchmarkCleanupError`` for combined execution and cleanup failures.
@@ -360,10 +370,10 @@ public extension BenchmarkRunner {
         _ benchmarks: [Benchmark],
         iterations: Int = 1,
         isolation: isolated (any Actor)? = #isolation,
-        matching: (String) -> Bool = { _ in true }
+        matching: ((String) -> Bool)? = nil
     ) async throws {
         try validateSmokeIterations(iterations)
-        let selected = try selected(benchmarks, matching: matching)
+        let selected = try selected(benchmarks, matching: matching ?? { _ in true })
         guard !selected.isEmpty else { return }
         try await smokeAsync(
             BenchmarkSuite(benchmarks: selected),

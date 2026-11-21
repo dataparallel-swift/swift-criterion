@@ -32,6 +32,7 @@ public extension BenchmarkRunner {
     ///   - progress: Optional synchronous notifications outside timing. Completion
     ///     follows successful cleanup. See ``BenchmarkProgressEvent``.
     ///   - matching: Selects names before setup, without constructing input.
+    ///     Nil selects every name.
     /// - Returns: Complete evidence for the selected suite.
     /// - Throws: ``BenchmarkError`` for invalid definitions or an empty selection;
     ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
@@ -43,9 +44,9 @@ public extension BenchmarkRunner {
         comparisonSeed: UInt64? = nil,
         isolation: isolated (any Actor)? = #isolation,
         progress: ((BenchmarkProgressEvent) -> Void)? = nil,
-        matching: (String) -> Bool = { _ in true }
+        matching: ((String) -> Bool)? = nil
     ) async throws -> BenchmarkSuiteResult {
-        let selection = try suite.selection(matching: matching)
+        let selection = try suite.selection(matching: matching ?? { _ in true })
         var evidence = SuiteEvidence()
         for unit in selection.units {
             progress?(.started(name: unit.name))
@@ -144,6 +145,7 @@ public extension BenchmarkRunner {
     ///   - iterations: Operations per selected benchmark, in `1...(2^53 - 1)`.
     ///   - isolation: The actor isolation for collection, defaulting to the caller's isolation.
     ///   - matching: Selects names before setup, without constructing input.
+    ///     Nil selects every name.
     /// - Throws: ``BenchmarkError`` for invalid definitions or an empty selection;
     ///   ``BenchmarkExecutionError`` for execution failure or cancellation; or
     ///   ``BenchmarkCleanupError`` for combined execution and cleanup failures.
@@ -152,10 +154,11 @@ public extension BenchmarkRunner {
         _ suite: BenchmarkSuite,
         iterations: Int = 1,
         isolation: isolated (any Actor)? = #isolation,
-        matching: (String) -> Bool = { _ in true }
+        matching: ((String) -> Bool)? = nil
     ) async throws {
         try validateSmokeIterations(iterations)
-        for entry in try suite.selection(matching: matching).entries where entry.benchmark.unsupportedReason == nil {
+        let selection = try suite.selection(matching: matching ?? { _ in true })
+        for entry in selection.entries where entry.benchmark.unsupportedReason == nil {
             let prepared = try await PreparedSuiteBenchmark.prepare(entry.benchmark, isolation: isolation)
             try await BenchmarkLifecycle.runAsync(
                 entry.name,

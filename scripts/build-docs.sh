@@ -10,7 +10,7 @@ usage() {
 Usage: scripts/build-docs.sh [--native] [--serve] [--module Criterion|CriterionTimingCLI|CriterionMemory|CriterionMemoryCLI|CriterionReporting] [artifact-directory]
 
 Build all public DocC archives, including their Xcode navigation indexes.
-  --native   Use the host Swift toolchain on macOS (requires Swift 6.3+).
+  --native   Use the host Swift toolchain on macOS (requires Swift 6.2+).
   --serve    Serve an archive on 127.0.0.1 after building; Ctrl-C stops it.
   --module   Archive to serve (default Criterion); requires --serve.
 

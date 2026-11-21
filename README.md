@@ -2,6 +2,8 @@
 
 Robust, reliable performance measurement and analysis.
 
+Requires Swift 6.2 or newer on Linux or macOS 14 or newer.
+
 This package is under development. `Criterion` provides sync/async calibrated
 timing, statistical analysis and a library runner. Define an operation with
 deferred setup; the harness owns repetition and output observation:

@@ -94,8 +94,18 @@ public struct BenchmarkCommandMetadata: Sendable {
             "Swift 6.3.2"
         #elseif compiler(>=6.3.1)
             "Swift 6.3.1"
-        #else
+        #elseif compiler(>=6.3)
             "Swift 6.3"
+        #elseif compiler(>=6.2.4)
+            "Swift 6.2.4 or later (before 6.3)"
+        #elseif compiler(>=6.2.3)
+            "Swift 6.2.3"
+        #elseif compiler(>=6.2.2)
+            "Swift 6.2.2"
+        #elseif compiler(>=6.2.1)
+            "Swift 6.2.1"
+        #else
+            "Swift 6.2"
         #endif
     }()
 

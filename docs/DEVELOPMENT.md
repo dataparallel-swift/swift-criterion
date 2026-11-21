@@ -1,10 +1,30 @@
 # Development and validation
 
-This guide is for contributors building and checking swift-criterion. Swift 6.3
+This guide is for contributors building and checking swift-criterion. Swift 6.2
 or newer is required for the package. Release builds and tests on Linux are
 authoritative; native macOS development supports macOS 14 or newer with a
 suitable Swift toolchain. Criterion implements sync/native async measurement,
 matched-round suite collection and standalone command-line execution.
+
+## Compiler compatibility
+
+The minimum supported compiler is Swift 6.2, in Swift 6 language mode. Validate
+changes with Linux Swift 6.2.0 and 6.3.3, and native Apple Swift 6.2.1 on macOS.
+The default Linux image remains pinned to 6.3.3. Use explicit patch versions and
+separate build/artifact directories when checking compiler compatibility:
+
+```sh
+scripts/run-linux.sh --swift 6.2.0 --scratch-path .build/linux/swift-6.2.0 -- scripts/test-linux.sh
+scripts/run-linux.sh --swift 6.3.3 --scratch-path .build/linux/swift-6.3.3 -- scripts/test-linux.sh
+scripts/run-linux.sh --swift 6.2.0 -- scripts/check-core-codegen.sh .build/core-codegen-6.2.0
+scripts/run-linux.sh --swift 6.3.3 -- scripts/check-core-codegen.sh .build/core-codegen-6.3.3
+```
+
+These are explicit validation commands, not an automated CI matrix. On native
+Linux, select the corresponding installed compiler before running each command;
+the runner's `--swift` option selects a container only on macOS. Code-generation
+checks matter alongside functional tests because benchmark fidelity depends on
+specialization and optimizer barriers.
 
 ## Linux build and test
 
@@ -59,7 +79,7 @@ Podman. `ASAN_OPTIONS` and `TSAN_OPTIONS` are forwarded when set.
 
 ## Native macOS
 
-With Swift 6.3 or newer selected:
+With Swift 6.2 or newer selected:
 
 ```sh
 swift build --configuration release --scratch-path .build/macos/release
@@ -120,7 +140,7 @@ changes.
 
 On macOS, builds use Linux by default and the preview server runs on the host,
 without container port forwarding. `scripts/build-docs.sh --native` selects the
-host toolchain instead, which must satisfy the package's Swift 6.3 floor.
+host toolchain instead, which must satisfy the package's Swift 6.2 floor.
 Default artifacts are separate per build OS under `.build/docs/`, and an
 optional path selects another directory. Container builds require that
 directory to be within the repository. A suitable toolchain must include `docc`
@@ -226,7 +246,7 @@ are backend checks, not an executable benchmark interface.
 
 Run `scripts/check-memory-integration.sh` for the authoritative Linux release
 consumer and subprocess checks. On macOS `--native` uses the selected host Swift
-6.3+ toolchain. These checks run separately from ordinary timing tests so allocator
+6.2+ toolchain. These checks run separately from ordinary timing tests so allocator
 interposition cannot alter their behavior. The driver uses Swift/Foundation and
 requires no Python installation. Keep the C backend checks as an independent gate.
 

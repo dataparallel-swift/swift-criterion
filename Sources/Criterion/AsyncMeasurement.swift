@@ -18,11 +18,12 @@ import Foundation
 
 @usableFromInline
 enum AsyncOperationLoop {
+    /// Inherit the runtime caller executor directly. Swift 6.2 can evaluate
+    /// #isolation as nil inside the nonsending callbacks that invoke this loop.
     @inlinable
-    static func repeatOperations<Input, Failure: Error>(
+    nonisolated(nonsending) static func repeatOperations<Input, Failure: Error>(
         _ input: Input,
         iterations: Int,
-        isolation _: isolated (any Actor)? = #isolation,
         operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
     ) async throws(Failure) {
         for _ in 0 ..< iterations {
@@ -38,14 +39,13 @@ enum AsyncOperationLoop {
     }
 
     @inlinable
-    static func timed<Input, Failure: Error>(
+    nonisolated(nonsending) static func timed<Input, Failure: Error>(
         _ input: Input,
         iterations: Int,
-        isolation: isolated (any Actor)? = #isolation,
         operation: nonisolated(nonsending) (Input) async throws(Failure) -> some Any
     ) async throws -> BatchObservation {
         let start = DispatchTime.now().uptimeNanoseconds
-        try await repeatOperations(input, iterations: iterations, isolation: isolation, operation: operation)
+        try await repeatOperations(input, iterations: iterations, operation: operation)
         let end = DispatchTime.now().uptimeNanoseconds
         guard end >= start else { throw BenchmarkError.clockWentBackwards }
         return try BatchObservation(iterations: iterations, elapsedNanoseconds: end - start)
