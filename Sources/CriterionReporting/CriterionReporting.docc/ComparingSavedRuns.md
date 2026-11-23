@@ -1,6 +1,6 @@
 # Compare saved runs
 
-Use two saved timing or two saved memory JSON files to compare revisions or compiler versions.
+Use saved timing and memory results to compare revisions or compiler versions.
 
 ## Collect a baseline and candidate
 
@@ -60,3 +60,17 @@ withhold changes when the operation count, warmup, execution mode or allocator
 backend differs. Peak RSS also requires the same RSS source. Heap metrics
 appear where the collector recorded them. Completed cases from an incomplete
 run are available alongside the failed and unattempted cases.
+
+## Compare bundles
+
+Assemble a bundle for each revision as shown in <doc:ComposingReports>, then run:
+
+```sh
+criterion-compare baseline.json candidate.json
+criterion-report --compare baseline.json candidate.json -o comparison.html
+```
+
+The comparison presents timing and memory separately with their own provenance
+warnings. You can also compare a bundle against a standalone file. The tools
+compare the shared measurement kind and tell you which side lacks the other
+kind. Two inputs with no shared kind produce an error.

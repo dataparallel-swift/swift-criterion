@@ -96,6 +96,25 @@ private func reportMemory(
     )
 }
 
+/// Timing evidence under a fresh run identity. It is wholly unsupported, so
+/// reports need no renderer.
+private func unsupportedTiming() throws -> BenchmarkDocument {
+    try BenchmarkDocument.sequential(
+        provenance: workerProvenance(reportTiming().provenance, .init()),
+        benchmarks: [.init(unsupported: "GPU", reason: "unavailable here")]
+    )
+}
+
+/// A result bundle as a JSON object, so tests can replace or remove members.
+private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
+    try [
+        "kind": "criterion-bundle",
+        "schemaVersion": 1,
+        "timing": JSONSerialization.jsonObject(with: timing),
+        "memory": JSONSerialization.jsonObject(with: memory),
+    ]
+}
+
 @Test func reportMemoryNeedsNoRendererAndPreservesExactDownload() throws {
     let data = try reportMemory().json() + Data("\n".utf8)
     let source = try BenchmarkReportSource(name: "memory.json", data: data)
@@ -210,4 +229,74 @@ private func reportMemory(
     let ambiguous = try #require(unmatched.rows.first { $0.name == "same" })
     #expect(ambiguous.notes == ["Ambiguous (1 baseline, 2 candidate occurrences)"])
     #expect(ambiguous.metrics.isEmpty)
+}
+
+@Test func reportBundlesShowBothMembersWithOneDownload() throws {
+    let data = try JSONSerialization.data(
+        withJSONObject: bundle(timing: unsupportedTiming().json(), memory: reportMemory().json())
+    )
+    let source = try BenchmarkReportSource(name: "run.json", data: data)
+    let html = try String(
+        decoding: BenchmarkReport.html(groups: [.init(name: "Bundle", sources: [source])]),
+        as: UTF8.self
+    )
+
+    #expect(html.contains("2 evidence documents"))
+    #expect(html.contains("<h3>Timing</h3>") && html.contains("<h3>Memory "))
+    #expect(html.components(separatedBy: data.base64EncodedString()).count == 2)
+    #expect(html.contains("Download bundle JSON") && !html.contains("Download source JSON"))
+}
+
+@Test func reportBundlesRejectInvalidMembers() throws {
+    let valid = try bundle(timing: unsupportedTiming().json(), memory: reportMemory().json())
+    // A missing member is a missing key, not a null value. Swift 6.3 runtimes describe
+    // it as "Key 'timing' not found", while earlier runtimes print the case and its
+    // key, so the expectation uses text common to both.
+    let cases: [(key: String, value: Any?, expected: [String])] = [
+        ("schemaVersion", 2, ["unsupported result bundle schema version: 2"]),
+        ("timing", nil, ["invalid timing document in result bundle", "keyNotFound", #"stringValue: "timing""#]),
+        ("timing", valid["memory"], ["expected a standalone timing document"]),
+        ("memory", valid["timing"], ["invalid memory document in result bundle"]),
+    ]
+    for invalid in cases {
+        var object = valid
+        object[invalid.key] = invalid.value
+        let data = try JSONSerialization.data(withJSONObject: object)
+        let error = #expect(throws: BenchmarkPlotError.self) {
+            try BenchmarkReportSource(name: "run.json", data: data)
+        }
+        for text in invalid.expected {
+            #expect(error?.description.contains(text) == true, "\(invalid.key): \(text)")
+        }
+    }
+}
+
+@Test func bundleComparisonsCompareSharedKindsAndNameMissingOnes() throws {
+    let timing = try (baseline: unsupportedTiming().json(), candidate: unsupportedTiming().json())
+    let memory = try (baseline: reportMemory().json(), candidate: reportMemory(identity: .init()).json())
+    let a = try JSONSerialization.data(withJSONObject: bundle(timing: timing.baseline, memory: memory.baseline))
+    let b = try JSONSerialization.data(withJSONObject: bundle(timing: timing.candidate, memory: memory.candidate))
+    let baseline = try BenchmarkReportSource(name: "baseline.json", data: a)
+    let candidate = try BenchmarkReportSource(name: "candidate.json", data: b)
+
+    let both = try SavedRunComparison(baseline: baseline, candidate: candidate)
+    #expect(both.sections.count == 2 && both.missingEvidence == nil)
+    let html = try String(decoding: BenchmarkReport.html(baseline: baseline, candidate: candidate), as: UTF8.self)
+    #expect(html.contains("<h2>Timing comparison</h2>") && html.contains("<h2>Memory comparison</h2>"))
+    #expect(html.components(separatedBy: a.base64EncodedString()).count == 2)
+    #expect(html.components(separatedBy: b.base64EncodedString()).count == 2)
+
+    let timingOnly = try BenchmarkReportSource(name: "timing.json", data: timing.candidate)
+    let skipped = "Skipped memory comparison because the candidate has no memory evidence."
+    #expect(try SavedRunComparison(baseline: baseline, candidate: timingOnly).missingEvidence == skipped)
+    let mixed = try String(decoding: BenchmarkReport.html(baseline: baseline, candidate: timingOnly), as: UTF8.self)
+    #expect(mixed.contains(skipped) && !mixed.contains("<h2>Memory comparison</h2>"))
+
+    let memoryOnly = try BenchmarkReportSource(name: "memory.json", data: memory.baseline)
+    let reversed = try SavedRunComparison(baseline: memoryOnly, candidate: candidate)
+    #expect(reversed.missingEvidence == "Skipped timing comparison because the baseline has no timing evidence.")
+    let unrelated = #expect(throws: BenchmarkPlotError.self) {
+        try SavedRunComparison(baseline: memoryOnly, candidate: timingOnly)
+    }
+    #expect(unrelated?.description.contains("share no measurement kind") == true)
 }

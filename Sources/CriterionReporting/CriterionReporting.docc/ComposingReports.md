@@ -32,6 +32,22 @@ The converter is needed during generation when timing charts are available.
 Memory-only and wholly unsupported timing reports need no converter. Rendering
 uses the same enlarged hover targets and specifications as <doc:PlottingResults>.
 
+## Save timing and memory in one JSON file
+
+Collect timing and memory separately, then assemble the saved results with jq:
+
+```sh
+jq -n --slurpfile timing timing.json --slurpfile memory memory.json \
+  '{kind: "criterion-bundle", schemaVersion: 1, timing: $timing[0], memory: $memory[0]}' \
+  > run.json
+criterion-report run.json -o report.html --renderer /path/to/vl-convert
+```
+
+The bundle contains both result documents in full. Each keeps its own run ID,
+provenance and collection settings. The report shows each in a separate
+section and offers the original bundle as one download. To extract standalone
+files again, use `jq '.timing' run.json` or `jq '.memory' run.json`.
+
 ## Organize multiple programs or experiments
 
 Positional input files form one group. To define several groups, create a
@@ -52,10 +68,11 @@ criterion-report --manifest groups.json --output report.html \
   --renderer /path/to/vl-convert
 ```
 
-Input paths resolve relative to the manifest. Group and input order are preserved;
-repeated labels, documents and benchmark names remain separate. Each document has
-its own tables, details and provenance. Group membership is a presentation choice,
-not an assertion that benchmarks correspond or that results are comparable.
+Input paths resolve relative to the manifest and may point to standalone files
+or bundles. Group and input order are preserved; repeated labels, documents and
+benchmark names remain separate. Each document has its own tables, details and
+provenance. Group membership is a presentation choice, not an assertion that
+benchmarks correspond or that results are comparable.
 
 Each document starts with its provenance: date, OS, architecture, processor count,
 toolchain, build configuration and any stamped source revisions, with unrecorded
@@ -74,7 +91,7 @@ values on hover. Metrics unavailable for a whole document are noted once, with
 their reason.
 Incomplete runs distinguish completed, failed and unattempted occurrences.
 No timing/memory row association, cross-run pooling or new ratios are inferred.
-Use <doc:ComparingSavedRuns> to request an explicit timing or memory comparison.
+Use <doc:ComparingSavedRuns> to request an explicit comparison.
 
 ## Compose reports from Swift
 

@@ -58,7 +58,7 @@ private func checkComparison(
     directory: URL,
     original: Data,
     memory: URL
-) throws {
+) throws -> (baseline: URL, candidate: URL) {
     let baseline = directory.appendingPathComponent("baseline.json")
     let candidate = directory.appendingPathComponent("candidate.json")
     try original.write(to: baseline)
@@ -107,7 +107,7 @@ private func checkComparison(
         compare,
         [baseline.path, memory.path],
         succeeds: false,
-        contains: ["requires two timing documents or two memory documents"]
+        contains: ["share no measurement kind"]
     )
     let output = directory.appendingPathComponent("comparison.html")
     let flags = ["-o", output.path, "--renderer", renderer]
@@ -138,6 +138,7 @@ private func checkComparison(
         svg.path,
     ])
     try require(String(contentsOf: svg, encoding: .utf8).contains("Baseline time"), "ratio chart axis missing")
+    return (baseline, candidate)
 }
 
 private func checkMemoryComparison(
@@ -146,7 +147,7 @@ private func checkMemoryComparison(
     directory: URL,
     baseline: URL,
     incomplete: Data
-) throws {
+) throws -> (baseline: URL, candidate: URL) {
     var document = try JSONSerialization.jsonObject(with: incomplete) as! [String: Any]
     var parent = document["provenance"] as! [String: Any]
     parent["identity"] = freshIdentity(parent["identity"] as! [String: Any])
@@ -206,11 +207,137 @@ private func checkMemoryComparison(
     result["configuration"] = settings
     records[0]["result"] = result
     document["records"] = records
-    try JSONSerialization.data(withJSONObject: document).write(to: candidate)
-    try run(compare, [baseline.path, candidate.path], contains: [
+    let changed = directory.appendingPathComponent("memory-changed-settings.json")
+    try JSONSerialization.data(withJSONObject: document).write(to: changed)
+    try run(compare, [baseline.path, changed.path], contains: [
         "Deltas withheld because collection settings differ",
         "Operations: 1 → 2",
         "Warmup operations: 0 → 1",
+    ])
+    return (baseline, candidate)
+}
+
+private func checkBundles(
+    report: URL,
+    compare: URL,
+    plot: URL,
+    renderer: String,
+    directory: URL,
+    timing: (baseline: URL, candidate: URL),
+    memory: (baseline: URL, candidate: URL)
+) throws {
+    func bundle(_ timing: URL, _ memory: URL) throws -> [String: Any] {
+        try [
+            "kind": "criterion-bundle",
+            "schemaVersion": 1,
+            "timing": JSONSerialization.jsonObject(with: Data(contentsOf: timing)),
+            "memory": JSONSerialization.jsonObject(with: Data(contentsOf: memory)),
+        ]
+    }
+
+    let before = directory.appendingPathComponent("baseline-bundle.json")
+    let after = directory.appendingPathComponent("candidate-bundle.json")
+    let original = try bundle(timing.baseline, memory.baseline)
+    let beforeData = try JSONSerialization.data(withJSONObject: original) + Data("\n".utf8)
+    let afterData = try JSONSerialization.data(withJSONObject: bundle(timing.candidate, memory.candidate))
+    try beforeData.write(to: before)
+    try afterData.write(to: after)
+
+    let output = directory.appendingPathComponent("bundle.html")
+    let flags = ["-o", output.path, "--renderer", renderer]
+    try run(report, [before.path] + flags)
+    let composed = try String(contentsOf: output, encoding: .utf8)
+    try require(
+        try composed.contains("2 evidence documents") && composed.contains("<h3>Timing</h3>")
+            && composed.contains("<h3>Memory ") && composed.contains("18446744073709551615")
+            && composed.components(separatedBy: beforeData.base64EncodedString()).count == 2
+            && chartPayload(composed).contains { $0["kind"] as? String == "overview" },
+        "bundle composition omitted evidence, charts or the exact bundle download"
+    )
+    let manifest = directory.appendingPathComponent("bundle-groups.json")
+    let groups: [String: Any] = ["schemaVersion": 1, "groups": [
+        ["name": "Bundle", "inputs": [before.lastPathComponent, memory.baseline.lastPathComponent]],
+    ]]
+    try JSONSerialization.data(withJSONObject: groups).write(to: manifest)
+    try run(report, ["--manifest", manifest.path, "-f"] + flags)
+    try require(
+        String(contentsOf: output, encoding: .utf8).contains("3 evidence documents"),
+        "manifest omitted standalone or bundled evidence"
+    )
+
+    try run(compare, [before.path, after.path], contains: [
+        "Baseline time/op",
+        "Memory comparison",
+        "synthetic Swift 6.3 → candidate Swift",
+        "synthetic Swift 6.3 → memory candidate Swift",
+        "-18,446,744,073,709,551,615",
+    ])
+    try run(report, ["--compare", before.path, after.path, "-f"] + flags)
+    let combined = try String(contentsOf: output, encoding: .utf8)
+    try require(
+        try combined.contains("<h2>Timing comparison</h2>") && combined.contains("<h2>Memory comparison</h2>")
+            && combined.contains("synthetic Swift 6.3 → candidate Swift")
+            && combined.contains("synthetic Swift 6.3 → memory candidate Swift")
+            && combined.contains("-18,446,744,073,709,551,615")
+            && combined.components(separatedBy: beforeData.base64EncodedString()).count == 2
+            && combined.components(separatedBy: afterData.base64EncodedString()).count == 2
+            && chartPayload(combined).count == 1,
+        "bundle comparison lost analysis, provenance or exact downloads"
+    )
+
+    try run(compare, [before.path, timing.candidate.path], contains: [
+        "Skipped memory comparison because the candidate has no memory evidence.",
+        "Baseline time/op",
+    ])
+    try run(report, [
+        "--compare",
+        memory.baseline.path,
+        after.path,
+        "-f",
+        "-o",
+        output.path,
+        "--renderer",
+        "/nonexistent/renderer",
+    ])
+    let mixed = try String(contentsOf: output, encoding: .utf8)
+    try require(
+        try mixed.contains("Skipped timing comparison because the baseline has no timing evidence.")
+            && mixed.contains("-18,446,744,073,709,551,615") && chartPayload(mixed).isEmpty,
+        "mixed comparison failed to explain its missing kind or retain shared evidence"
+    )
+
+    let plots = directory.appendingPathComponent("bundle-plots")
+    try run(plot, [before.path, plots.path, "--kind", "ecdf", "--format", "spec"], contains: ["[ecdf]: spec"])
+    let sources = try FileManager.default.contentsOfDirectory(at: plots, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.hasSuffix("-source.json") }
+    try require(sources.count == 1, "expected one standalone source file from bundle plots")
+    let exported = sources[0]
+    let evidence = try JSONSerialization.jsonObject(with: Data(contentsOf: exported)) as! [String: Any]
+    try require(
+        evidence["kind"] == nil && evidence["benchmarks"] != nil,
+        "plot source must be standalone timing evidence"
+    )
+    try run(compare, [exported.path, timing.candidate.path], contains: ["Baseline time/op"])
+    try run(plot, [memory.baseline.path, plots.path], succeeds: false, contains: ["plotting requires timing evidence"])
+
+    let invalid = directory.appendingPathComponent("invalid-bundle.json")
+    let badOutput = directory.appendingPathComponent("invalid-bundle.html")
+    let malformed: [(String, Any?, String)] = [
+        ("schemaVersion", 2, "unsupported result bundle schema version: 2"),
+        ("timing", ["schemaVersion": 2], "invalid timing document in result bundle"),
+        ("timing", original["memory"], "expected a standalone timing document"),
+        ("memory", nil, "invalid memory document in result bundle"),
+        ("memory", ["kind": "criterion-memory"], "invalid memory document in result bundle"),
+    ]
+    for (key, value, error) in malformed {
+        var bad = original
+        bad[key] = value
+        try JSONSerialization.data(withJSONObject: bad).write(to: invalid)
+        try run(report, [invalid.path, "-o", badOutput.path], succeeds: false, contains: [error])
+        try require(!FileManager.default.fileExists(atPath: badOutput.path), "invalid bundle published a report")
+    }
+    try run(plot, [invalid.path, plots.path, "--format", "spec"], succeeds: false, contains: [
+        "invalid memory document in result bundle",
     ])
 }
 
@@ -225,6 +352,7 @@ private func check() throws {
     let executable = URL(fileURLWithPath: CommandLine.arguments[1])
     let renderer = CommandLine.arguments[2]
     let compare = URL(fileURLWithPath: CommandLine.arguments[3])
+    let plot = URL(fileURLWithPath: CommandLine.arguments[4])
     let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let directory = root.appendingPathComponent(".build/report-check-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -409,7 +537,7 @@ private func check() throws {
         "dangling output link changed"
     )
 
-    try checkComparison(
+    let timings = try checkComparison(
         report: executable,
         compare: compare,
         renderer: renderer,
@@ -418,7 +546,7 @@ private func check() throws {
         memory: memoryPath
     )
 
-    try checkMemoryComparison(
+    let memories = try checkMemoryComparison(
         report: executable,
         compare: compare,
         directory: directory,
@@ -426,9 +554,19 @@ private func check() throws {
         incomplete: incompleteMemory
     )
 
+    try checkBundles(
+        report: executable,
+        compare: compare,
+        plot: plot,
+        renderer: renderer,
+        directory: directory,
+        timing: timings,
+        memory: memories
+    )
+
     print(
         "Report integration passed: combined evidence, offline runtime, exact downloads, safe labels, "
-            + "manifest groups, saved timing and memory comparisons, help and atomic publication"
+            + "manifest groups, saved comparisons, bundle comparison and plotting, help and atomic publication"
     )
 }
 

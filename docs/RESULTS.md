@@ -133,6 +133,22 @@ the configured bootstrap seed and count. It is not a ratio of OLS slopes. Any
 zero elapsed batch makes this comparison unavailable; invalid rounds are not
 silently dropped.
 
+## Result bundles
+
+A result bundle is a JSON object with `kind` set to `"criterion-bundle"`
+and a numeric `schemaVersion` of `1`. Both `timing` and `memory` are
+required and contain full standalone documents. Each passes its own decoder
+and retains its own run identity, provenance, method and collection evidence.
+The bundle adds no run identity or measurement settings. Unknown wrapper
+fields are ignored.
+
+Reporting and comparison retain the original bytes of each input file for
+downloads. Bundle members are decoded directly from their JSON objects, so
+they pass through the same validation and numeric decoding as standalone
+evidence. Comparison applies the saved-run rules independently to each shared
+kind. See [Compose an HTML report](../Sources/CriterionReporting/CriterionReporting.docc/ComposingReports.md)
+for the jq assembly command.
+
 ## Comparing saved timing runs
 
 `CriterionReporting` derives an unpaired comparison from two validated timing

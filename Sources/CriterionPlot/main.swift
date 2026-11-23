@@ -25,8 +25,9 @@ private let usage = """
 Usage: criterion-plot INPUT.json OUTPUT_DIRECTORY [options]
 
 Generate single-run timing diagnostics into any writable directory, including .
-and /tmp. A missing directory is created if its parent exists. Each export uses
-a fresh UUID for its specs, source evidence, manifest and rendered artifacts.
+and /tmp. The input may be a timing result or a timing/memory bundle. A missing
+directory is created if its parent exists. Each export uses a fresh UUID for
+its specs, source evidence, manifest and rendered artifacts.
 
   --kind KIND        Repeat for kde, ecdf, fit, residuals, residuals-fitted, order;
                      defaults to all. Distributions are batch averages, not latency.
@@ -149,7 +150,10 @@ private func run(_ arguments: [String]) throws {
     }
 
     let options = try Options(arguments)
-    let document = try BenchmarkDocument.read(from: options.input)
+    let source = try BenchmarkReportSource.read(from: options.input)
+    guard let document = source.timing else {
+        throw BenchmarkPlotError("\(options.input.path): plotting requires timing evidence")
+    }
     let exportID = UUID().uuidString.lowercased()
     let prefix = "criterion-" + exportID
     let sourceName = prefix + "-source.json"

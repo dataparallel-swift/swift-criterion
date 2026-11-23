@@ -12,14 +12,16 @@ if [[ ! -x "${RENDERER}" ]]; then
   echo 'error: install the Linux renderer with scripts/install-vl-convert.sh first' >&2
   exit 1
 fi
-swift build --configuration release --scratch-path "${SCRATCH}" --product criterion-report
-swift build --configuration release --scratch-path "${SCRATCH}" --product criterion-compare
+for product in criterion-report criterion-compare criterion-plot; do
+  swift build --configuration release --scratch-path "${SCRATCH}" --product "${product}"
+done
 bin_path="$(swift build --configuration release --scratch-path "${SCRATCH}" --show-bin-path)"
-for product in criterion-report criterion-compare; do
+for product in criterion-report criterion-compare criterion-plot; do
   symbols="$(nm "${bin_path}/${product}")"
   if [[ "${symbols}" == *criterion_memory_install* ]]; then
     echo "error: ${product} links memory instrumentation" >&2
     exit 1
   fi
 done
-exec swift scripts/check-reports.swift "${bin_path}/criterion-report" "${RENDERER}" "${bin_path}/criterion-compare"
+exec swift scripts/check-reports.swift \
+  "${bin_path}/criterion-report" "${RENDERER}" "${bin_path}/criterion-compare" "${bin_path}/criterion-plot"

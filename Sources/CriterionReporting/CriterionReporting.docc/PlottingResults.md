@@ -5,8 +5,9 @@ Export diagnostic charts without rerunning benchmarks.
 ## Generate plots from the command line
 
 Build `criterion-plot` from this package. Supply a current-schema timing result
-and a destination directory (including `.` or `/tmp`). Existing directories are
-accepted; missing directories are created if their parent exists:
+or a timing/memory bundle and a destination directory (including `.` or `/tmp`).
+Existing directories are accepted. Missing directories are created if their
+parent exists:
 
 ```sh
 criterion-plot timing.json plots --renderer /path/to/vl-convert
@@ -16,7 +17,8 @@ criterion-plot timing.json browser-plots --occurrence 1 --format html \
 ```
 
 The default format is SVG. Every export also saves editable `.vl.json`
-specifications, validated source evidence, and a manifest. Rendering failure
+specifications, a standalone timing source document, and a manifest. For
+bundles, plots and source exports use the timing member. Rendering failure
 leaves specifications and completed outputs available; the manifest distinguishes
 prepared, rendered and unavailable plots. The command prints its manifest path.
 

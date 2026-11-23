@@ -78,7 +78,8 @@ See [HTML report composition](Sources/CriterionReporting/CriterionReporting.docc
 for named groups, downloadable evidence and interpretation. Report generation uses
 the [pinned plotting renderer](docs/PLOTTING.md); recipients only need a browser.
 
-Use `criterion-compare baseline.json candidate.json` to compare two saved timing
-or memory runs across branches, compiler versions or releases. Use
-`criterion-report --compare` to share the same comparison as HTML. See the
+Use `criterion-compare baseline.json candidate.json` to compare saved timing and
+memory runs across branches, compiler versions or releases. Inputs may be
+standalone results or timing/memory bundles. Use `criterion-report --compare` to
+share the same comparison as HTML. See the
 [saved run comparison guide](Sources/CriterionReporting/CriterionReporting.docc/ComparingSavedRuns.md).

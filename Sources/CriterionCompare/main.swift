@@ -23,8 +23,9 @@ import Foundation
 private let usage = """
 Usage: criterion-compare BASELINE.json CANDIDATE.json
 
-Compare two saved timing or memory runs by exact benchmark name.
-Provenance differences are shown with the results.
+Compare saved timing and memory runs by exact benchmark name.
+Inputs may be standalone results or timing/memory bundles. Each shared
+measurement kind is compared with its own provenance warnings.
 
   -h, --help         Show this help.
 """
@@ -85,37 +86,45 @@ private func run(_ arguments: [String]) throws {
     }
     let baseline = try BenchmarkReportSource.read(from: URL(fileURLWithPath: arguments[0]))
     let candidate = try BenchmarkReportSource.read(from: URL(fileURLWithPath: arguments[1]))
-    switch try baseline.comparisonDocuments(with: candidate) {
-    case let .timing(a, b):
-        let comparison = try BenchmarkRunComparison(baseline: a, candidate: b)
-        printContext(runComparisonExplanation, arguments: arguments, notices: comparison.notices)
-        printTable(comparison)
-    case let .memory(a, b):
-        let comparison = try MemoryRunComparison(baseline: a, candidate: b)
-        printContext(memoryComparisonExplanation, arguments: arguments, notices: comparison.notices)
-        if a.status == .incomplete || b.status == .incomplete {
-            print("Run status: baseline \(a.status.rawValue) · candidate \(b.status.rawValue)")
-            print()
+    let comparison = try SavedRunComparison(baseline: baseline, candidate: candidate)
+    if let missing = comparison.missingEvidence {
+        print("Warning: " + missing)
+        print()
+    }
+    for (index, section) in comparison.sections.enumerated() {
+        if index > 0 { print() }
+        print(section.explanation)
+        if index == 0 {
+            print("Baseline: " + terminalText(arguments[0]))
+            print("Candidate: " + terminalText(arguments[1]))
         }
-        for row in comparison.rows {
-            print(terminalText(row.name))
-            for note in row.notes {
-                print("  " + terminalText(note))
+        switch section {
+        case let .timing(_, _, timing):
+            printNotices(timing.notices)
+            printTable(timing)
+        case let .memory(a, b, memory):
+            printNotices(memory.notices)
+            if a.status == .incomplete || b.status == .incomplete {
+                print("Run status: baseline \(a.status.rawValue) · candidate \(b.status.rawValue)")
+                print()
             }
-            if !row.metrics.isEmpty {
-                printTable(["Metric", "Baseline", "Candidate", "Change"], row.metrics.map {
-                    [$0.name, $0.baseline, $0.candidate, $0.delta]
-                })
+            for row in memory.rows {
+                print(terminalText(row.name))
+                for note in row.notes {
+                    print("  " + terminalText(note))
+                }
+                if !row.metrics.isEmpty {
+                    printTable(["Metric", "Baseline", "Candidate", "Change"], row.metrics.map {
+                        [$0.name, $0.baseline, $0.candidate, $0.delta]
+                    })
+                }
+                print()
             }
-            print()
         }
     }
 }
 
-private func printContext(_ explanation: String, arguments: [String], notices: [BenchmarkRunComparison.Notice]) {
-    print(explanation)
-    print("Baseline: " + terminalText(arguments[0]))
-    print("Candidate: " + terminalText(arguments[1]))
+private func printNotices(_ notices: [BenchmarkRunComparison.Notice]) {
     // Warnings belong to the comparison, so they stay in order with it on standard output.
     for notice in notices {
         print((notice.isWarning ? "Warning: " : "") + terminalText(notice.text))

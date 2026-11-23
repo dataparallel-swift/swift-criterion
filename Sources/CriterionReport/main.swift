@@ -27,14 +27,14 @@ Usage: criterion-report INPUT.json [INPUT.json ...] --output REPORT.html [option
        criterion-report --manifest GROUPS.json --output REPORT.html [options]
        criterion-report --compare BASELINE.json CANDIDATE.json --output REPORT.html [options]
 
-Compose validated timing and memory evidence into one offline HTML report.
+Compose timing and memory results or bundles into one offline HTML report.
 Positional inputs form one group. A manifest defines multiple named groups;
 its input paths resolve relative to the manifest, never the working directory.
 
   -o, --output PATH  Output HTML file; parent directory must exist.
   -f, --force        Atomically replace an existing regular output file.
   --title TEXT       Report title (default: Criterion report).
-  --compare          Compare two saved timing or memory runs, baseline first.
+  --compare          Compare each shared measurement kind, baseline first.
   --manifest PATH    Schema-1 JSON: {"schemaVersion":1,"groups":[
                        {"name":"Program","inputs":["timing.json","memory.json"]}]}
   --renderer PATH    vl-convert 1.9.0; otherwise search PATH. Needed for charts;

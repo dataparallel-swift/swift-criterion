@@ -15,72 +15,14 @@
 import Criterion
 import Foundation
 
-/// One validated evidence document and its original bytes for download.
-public struct BenchmarkReportSource: Sendable {
-    /// Display label only; never interpreted as a URL or HTML.
-    public let name: String
-    fileprivate let data: Data
-    fileprivate let evidence: Evidence
-
-    fileprivate enum Evidence: Sendable {
-        case timing(BenchmarkDocument)
-        case memory(MemoryDocument)
-    }
-
-    /// Validates a timing or memory schema-1 document, retaining exact input.
-    /// Unknown kinds, unsupported versions and inconsistent evidence throw.
-    public init(name: String, data: Data) throws {
-        try reportLabel(name)
-        let header = try JSONDecoder().decode(Header.self, from: data)
-        if let kind = header.kind {
-            guard kind == "criterion-memory" else { throw BenchmarkPlotError("unknown report document kind: \(kind)") }
-            evidence = try .memory(MemoryDocument.decode(data))
-        } else {
-            evidence = try .timing(JSONDecoder().decode(BenchmarkDocument.self, from: data))
-        }
-        self.name = name
-        self.data = data
-    }
-
-    package static func read(from path: URL) throws -> Self {
-        do {
-            return try Self(name: path.lastPathComponent, data: Data(contentsOf: path))
-        } catch {
-            throw BenchmarkPlotError("\(path.path): \(error)")
-        }
-    }
-
-    package enum ComparisonDocuments {
-        case timing(BenchmarkDocument, BenchmarkDocument)
-        case memory(MemoryDocument, MemoryDocument)
-    }
-
-    package func comparisonDocuments(with candidate: Self) throws -> ComparisonDocuments {
-        switch (evidence, candidate.evidence) {
-        case let (.timing(a), .timing(b)): .timing(a, b)
-        case let (.memory(a), .memory(b)): .memory(a, b)
-        default: throw BenchmarkPlotError("comparison requires two timing documents or two memory documents")
-        }
-    }
-
-    package var needsRenderer: Bool {
-        if case let .timing(document) = evidence {
-            return document.benchmarks.contains { $0.result != nil }
-        }
-        return false
-    }
-
-    private struct Header: Decodable { let kind: String? }
-}
-
 /// An explicit presentation group; membership does not associate benchmark rows.
 public struct BenchmarkReportGroup: Sendable {
     /// A caller-supplied program or experiment label; repeated labels are allowed.
     public let name: String
-    /// Documents in display order, including repeated inputs if requested.
+    /// Sources in display order, including repeated inputs if requested.
     public let sources: [BenchmarkReportSource]
 
-    /// Requires a nonblank label and at least one validated document.
+    /// Requires a nonblank label and at least one validated source.
     public init(name: String, sources: [BenchmarkReportSource]) throws {
         try reportLabel(name)
         guard !sources.isEmpty else { throw BenchmarkPlotError("report group has no inputs: \(name)") }
@@ -131,7 +73,7 @@ public enum BenchmarkReport {
             builder.body += "</section>"
         }
 
-        let documents = groups.map(\.sources.count).reduce(0, +)
+        let documents = builder.documentIndex
         let summary = "\(documents) evidence document\(documents == 1 ? "" : "s")"
             + (single ? "" : " in \(groups.count) groups")
         return try render(
@@ -148,10 +90,12 @@ public enum BenchmarkReport {
         )
     }
 
-    /// Compares two timing or two memory documents and embeds both source files.
+    /// Compares each measurement kind shared by the two sources and embeds both
+    /// original inputs. When a kind exists on only one side, the report names it.
     /// Provide a renderer to add an offline interactive chart for timing ratios.
     ///
-    /// - Throws: Invalid inputs, identical run IDs, or renderer failures.
+    /// - Throws: No common kind, invalid comparisons such as identical run IDs,
+    ///   or renderer failures.
     public static func html(
         baseline: BenchmarkReportSource,
         candidate: BenchmarkReportSource,
@@ -159,33 +103,46 @@ public enum BenchmarkReport {
         renderer: VLConvertRenderer? = nil
     ) throws -> Data {
         var builder = ReportBuilder()
-        let summary: String
-        let defaultTitle: String
-        switch try baseline.comparisonDocuments(with: candidate) {
-        case let .timing(a, b):
-            let comparison = try BenchmarkRunComparison(baseline: a, candidate: b)
-            builder.beginComparison(baseline, candidate, a.provenance, b.provenance, notices: comparison.notices)
-            builder.crossRun(comparison, plot: renderer != nil)
-            try builder.endComparison(a.provenance, b.provenance)
-            summary = runComparisonExplanation
-            defaultTitle = "Criterion timing comparison"
-        case let .memory(a, b):
-            let comparison = try MemoryRunComparison(baseline: a, candidate: b)
-            builder.beginComparison(
-                baseline,
-                candidate,
-                a.provenance,
-                b.provenance,
-                notices: comparison.notices,
-                baselineStatus: a.status.rawValue,
-                candidateStatus: b.status.rawValue
-            )
-            builder.crossRunMemory(comparison)
-            try builder.endComparison(a.provenance, b.provenance)
-            summary = memoryComparisonExplanation
-            defaultTitle = "Criterion memory comparison"
+        let comparison = try SavedRunComparison(baseline: baseline, candidate: candidate)
+        let combined = comparison.sections.count == 2
+        if let missing = comparison.missingEvidence {
+            builder.body += "<aside class=\"comparison-warning\">\(escape(missing))</aside>"
         }
-        let title = title ?? defaultTitle
+        for (index, section) in comparison.sections.enumerated() {
+            if combined {
+                builder.body += "<h2>\(section.kind.capitalized) comparison</h2>"
+                builder.body += "<p class=\"lede\">\(escape(section.explanation))</p>"
+            }
+            switch section {
+            case let .timing(a, b, timing):
+                builder.beginComparison(
+                    baseline,
+                    candidate,
+                    a.provenance,
+                    b.provenance,
+                    notices: timing.notices,
+                    includeDownloads: index == 0
+                )
+                builder.crossRun(timing, plot: renderer != nil)
+                try builder.endComparison(a.provenance, b.provenance)
+            case let .memory(a, b, memory):
+                builder.beginComparison(
+                    baseline,
+                    candidate,
+                    a.provenance,
+                    b.provenance,
+                    notices: memory.notices,
+                    baselineStatus: a.status.rawValue,
+                    candidateStatus: b.status.rawValue,
+                    includeDownloads: index == 0
+                )
+                builder.crossRunMemory(memory)
+                try builder.endComparison(a.provenance, b.provenance)
+            }
+        }
+        let first = comparison.sections[0]
+        let summary = combined ? "Saved timing and memory comparisons" : first.explanation
+        let title = title ?? (combined ? "Criterion comparison" : "Criterion \(first.kind) comparison")
         try reportLabel(title)
         return try render(builder, title: title, summary: summary, renderer: renderer)
     }
@@ -239,7 +196,8 @@ private struct ReportBuilder {
         _ candidateProvenance: BenchmarkProvenance,
         notices: [BenchmarkRunComparison.Notice],
         baselineStatus: String? = nil,
-        candidateStatus: String? = nil
+        candidateStatus: String? = nil,
+        includeDownloads: Bool
     ) {
         body += "<article class=\"document\">"
         header(
@@ -247,14 +205,14 @@ private struct ReportBuilder {
             status: baselineStatus,
             source: baseline,
             provenance: baselineProvenance,
-            prefix: "baseline"
+            downloadAs: includeDownloads ? "baseline-source.json" : nil
         )
         header(
             "Candidate",
             status: candidateStatus,
             source: candidate,
             provenance: candidateProvenance,
-            prefix: "candidate"
+            downloadAs: includeDownloads ? "candidate-source.json" : nil
         )
         let warnings = notices.filter(\.isWarning)
         if !warnings.isEmpty {
@@ -350,14 +308,23 @@ private struct ReportBuilder {
     }
 
     mutating func append(_ source: BenchmarkReportSource) throws {
+        if let document = source.timing {
+            let prefix = beginDocument()
+            try timing(document, source: source, prefix: prefix)
+            body += "</article>"
+        }
+        if let document = source.memory {
+            let prefix = beginDocument()
+            try memory(document, source: source, downloadAs: source.isBundle ? nil : "\(prefix)-source.json")
+            body += "</article>"
+        }
+    }
+
+    private mutating func beginDocument() -> String {
         documentIndex += 1
         let prefix = "document-\(documentIndex)"
         body += "<article class=\"document\" id=\"\(prefix)\">"
-        switch source.evidence {
-        case let .timing(document): try timing(document, source: source, prefix: prefix)
-        case let .memory(document): try memory(document, source: source, prefix: prefix)
-        }
-        body += "</article>"
+        return prefix
     }
 
     mutating func header(
@@ -365,16 +332,20 @@ private struct ReportBuilder {
         status: String? = nil,
         source: BenchmarkReportSource,
         provenance: BenchmarkProvenance,
-        prefix: String
+        downloadAs filename: String?
     ) {
         let pill = status.map { " <span class=\"pill\($0 == "complete" ? "" : " warn")\">\(escape($0))</span>" } ?? ""
-        body += "<header class=\"document-header\"><h3>\(kind)\(pill)</h3><p class=\"source\">\(escape(source.name)) · "
-        body += download(source.data, filename: "\(prefix)-source.json", label: "Download source JSON") + "</p>"
-        body += "<div class=\"chips\">\(chips(provenance))</div></header>"
+        body += "<header class=\"document-header\"><h3>\(kind)\(pill)</h3><p class=\"source\">\(escape(source.name))"
+        if let filename {
+            let label = source.isBundle ? "Download bundle JSON" : "Download source JSON"
+            body += " · " + download(source.data, filename: filename, label: label)
+        }
+        body += "</p><div class=\"chips\">\(chips(provenance))</div></header>"
     }
 
     mutating func timing(_ document: BenchmarkDocument, source: BenchmarkReportSource, prefix: String) throws {
-        header("Timing", source: source, provenance: document.provenance, prefix: prefix)
+        let filename = "\(prefix)-source.json"
+        header("Timing", source: source, provenance: document.provenance, downloadAs: filename)
         body += "<p class=\"lede\">Time per operation is the OLS slope of total batch time against operations per batch, "
         body += "with a 95% pairs-bootstrap interval. Run <code>\(document.provenance.identity.runID)</code>.</p>"
 
@@ -436,7 +407,7 @@ private struct ReportBuilder {
         body += table(["#", "Benchmark", "Time/op", "95% CI", "±", "R²"], numeric: [0, 2, 3, 4, 5], rows)
         try comparisons(document, prefix: prefix)
 
-        let plots = try BenchmarkPlots.make(document: document, source: "\(prefix)-source.json")
+        let plots = try BenchmarkPlots.make(document: document, source: filename)
         for (index, record) in document.benchmarks.enumerated() {
             benchmark(record, index: index, plots: plots.filter { $0.occurrence == index + 1 }, prefix: prefix)
         }
@@ -621,13 +592,13 @@ private struct ReportBuilder {
         body += "</div>"
     }
 
-    mutating func memory(_ document: MemoryDocument, source: BenchmarkReportSource, prefix: String) throws {
+    mutating func memory(_ document: MemoryDocument, source: BenchmarkReportSource, downloadAs: String?) throws {
         header(
             "Memory",
             status: document.status.rawValue,
             source: source,
             provenance: document.provenance,
-            prefix: prefix
+            downloadAs: downloadAs
         )
         let results = document.records.compactMap(\.result)
         let heapAvailable = results.contains {
@@ -716,7 +687,7 @@ private struct ReportBuilder {
     }
 }
 
-private func reportLabel(_ label: String) throws {
+func reportLabel(_ label: String) throws {
     guard !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         throw BenchmarkPlotError("report labels must not be blank")
     }
