@@ -40,7 +40,7 @@ or try the minimal example:
 ```sh
 scripts/run-example.sh --list
 scripts/run-example.sh --smoke
-scripts/run-example.sh --samples 10 --target-ms 10 --resamples 200 --output results.json
+scripts/run-example.sh --samples=10 --target-ms=10 --resamples 200 -o results.json
 ```
 
 For shared definitions, concrete operations and matched comparisons, see
@@ -83,3 +83,30 @@ memory runs across branches, compiler versions or releases. Inputs may be
 standalone results or timing/memory bundles. Use `criterion-report --compare` to
 share the same comparison as HTML. See the
 [saved run comparison guide](Sources/CriterionReporting/CriterionReporting.docc/ComparingSavedRuns.md).
+
+## Command-line conventions
+
+The command-line targets use Swift Argument Parser. Run any command with `-h`
+or `--help` for its options. Value options accept `--option=value`, the last
+value wins for a repeated single-value option, and repeatable options such as
+`--filter` accumulate. For commands with positional paths, put `--` before
+paths that begin with a dash. Usage errors exit with status 64. Execution and
+publication failures exit with status 1.
+
+## Shell completion
+
+Generate a completion script for the command name you use in your shell.
+With `criterion-plot` on `PATH` and Zsh completion initialized, this loads
+completion for the current session.
+
+```sh
+source <(criterion-plot --generate-completion-script zsh)
+```
+
+Use Tab after `criterion-plot` to find JSON input files, then after the input
+to find directories. `criterion-report` and `criterion-compare` also complete
+JSON inputs. Use `bash` or `fish` in place of `zsh` when generating for those
+shells. Generate a script for each timing or memory executable you use. Its
+installed name determines which command the shell completes. Names that
+cannot be embedded in the generated shell code use the fallback
+`timing-benchmarks` or `memory-benchmarks`.

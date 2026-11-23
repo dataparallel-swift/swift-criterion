@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArgumentParser
 import Criterion
 import CriterionReporting
 import Foundation
@@ -21,82 +22,77 @@ import Foundation
     import Glibc
 #endif
 
-private let usage = """
-Usage: criterion-plot INPUT.json OUTPUT_DIRECTORY [options]
+private struct PlotCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "criterion-plot",
+        abstract: "Generate single-run timing diagnostics.",
+        discussion: """
+        The input can be a timing result or a timing/memory bundle. Use any writable
+        output directory, including . and /tmp. A missing directory is created if
+        its parent exists. Every export uses a fresh UUID for its specs, source
+        evidence, manifest and rendered artifacts.
 
-Generate single-run timing diagnostics into any writable directory, including .
-and /tmp. The input may be a timing result or a timing/memory bundle. A missing
-directory is created if its parent exists. Each export uses a fresh UUID for
-its specs, source evidence, manifest and rendered artifacts.
+        Unavailable plots appear in the manifest with a reason. Repeated names
+        remain separate. This command uses saved results from one run.
+        """
+    )
 
-  --kind KIND        Repeat for kde, ecdf, fit, residuals, residuals-fitted, order;
-                     defaults to all. Distributions are batch averages, not latency.
-  --filter TEXT      Repeat for literal name substrings (OR).
-  --occurrence N     Select a one-based document occurrence (before filtering).
-  --format FORMAT    svg (default), html (bundled per plot), or spec (no renderer).
-  --renderer PATH    vl-convert 1.9.0 executable; defaults to searching PATH.
-  -h, --help         Show this help.
+    enum Format: String, CaseIterable, ExpressibleByArgument {
+        case svg
+        case html
+        case spec
+    }
 
-Unavailable plots appear in the manifest with a reason, never an invented curve.
-Repeated names remain separate. No benchmarks run and no cross-run ratios are made.
-"""
+    @Argument(help: .init("Saved result JSON.", valueName: "input.json"), completion: .file(extensions: ["json"]))
+    var input: String
 
-private struct Options {
-    var input: URL
-    var output: URL
+    @Argument(help: "Directory for the exported artifacts.", completion: .directory)
+    var outputDirectory: String
+
+    @Option(
+        name: .customLong("kind"),
+        help: """
+        Repeat for kde, ecdf, fit, residuals, residuals-fitted or order (default: all). \
+        Distributions describe batch averages.
+        """,
+        completion: .list(BenchmarkPlotKind.allCases.map(\.rawValue)),
+        transform: parseKind
+    )
     var kinds: [BenchmarkPlotKind] = []
+
+    @Option(name: .customLong("filter"), help: "Select literal name substrings (repeat for OR).")
     var filters: [String] = []
+
+    @Option(help: "Select a one-based document occurrence, before filtering.")
     var occurrence: Int?
-    var format = "svg"
+
+    @Option(help: "Artifact format. HTML bundles each plot. Spec exports use no renderer.")
+    var format: Format = .svg
+
+    @Option(help: "Path to vl-convert 1.9.0. By default, search PATH.")
     var renderer: String?
 
-    init(_ arguments: [String]) throws {
-        guard arguments.count >= 2 else {
-            throw BenchmarkPlotError(usage)
+    func validate() throws {
+        guard Set(kinds).count == kinds.count else { throw ValidationError("Plot kinds must be unique.") }
+        guard !filters.contains("") else { throw ValidationError("--filter must not be empty.") }
+        if let occurrence, occurrence < 1 {
+            throw ValidationError("--occurrence must be a positive integer.")
         }
-        input = URL(fileURLWithPath: arguments[0])
-        output = URL(fileURLWithPath: arguments[1])
+    }
 
-        var index = 2
-        var singles: Set<String> = []
-        while index < arguments.count {
-            let flag = arguments[index]
-            guard index + 1 < arguments.count else {
-                throw BenchmarkPlotError("missing value for \(flag)")
-            }
-            let value = arguments[index + 1]
-            if !["--kind", "--filter"].contains(flag), !singles.insert(flag).inserted {
-                throw BenchmarkPlotError("duplicate option \(flag)")
-            }
-            switch flag {
-            case "--kind":
-                guard let kind = BenchmarkPlotKind(rawValue: value), !kinds.contains(kind) else {
-                    throw BenchmarkPlotError("invalid or duplicate plot kind: \(value)")
-                }
-                kinds.append(kind)
-            case "--filter":
-                guard !value.isEmpty else {
-                    throw BenchmarkPlotError("filter must not be empty")
-                }
-                filters.append(value)
-            case "--occurrence":
-                guard let n = Int(value), n > 0 else {
-                    throw BenchmarkPlotError("occurrence must be a positive integer")
-                }
-                occurrence = n
-            case "--format":
-                guard ["svg", "html", "spec"].contains(value) else {
-                    throw BenchmarkPlotError("format must be svg, html or spec")
-                }
-                format = value
-            case "--renderer": renderer = value
-            default: throw BenchmarkPlotError("unknown option: \(flag)")
-            }
-            index += 2
+    private static func parseKind(_ value: String) throws -> BenchmarkPlotKind {
+        guard let kind = BenchmarkPlotKind(rawValue: value) else {
+            throw ValidationError("Unknown plot kind '\(value)'.")
         }
+        return kind
+    }
 
-        if kinds.isEmpty {
-            kinds = BenchmarkPlotKind.allCases
+    func run() throws {
+        do {
+            try generatePlots(self)
+        } catch {
+            FileHandle.standardError.write(Data("criterion-plot: \(error)\n".utf8))
+            throw ExitCode.failure
         }
     }
 }
@@ -143,27 +139,24 @@ private func prepareDirectory(_ directory: URL, filenames: [String], probe: Stri
     try FileManager.default.removeItem(at: temporary)
 }
 
-private func run(_ arguments: [String]) throws {
-    if arguments.contains("--help") || arguments.contains("-h") {
-        print(usage)
-        return
-    }
-
-    let options = try Options(arguments)
-    let source = try BenchmarkReportSource.read(from: options.input)
+private func generatePlots(_ options: PlotCommand) throws {
+    let input = URL(fileURLWithPath: options.input)
+    let output = URL(fileURLWithPath: options.outputDirectory)
+    let source = try BenchmarkReportSource.read(from: input)
     guard let document = source.timing else {
-        throw BenchmarkPlotError("\(options.input.path): plotting requires timing evidence")
+        throw BenchmarkPlotError("\(input.path): plotting requires timing evidence")
     }
     let exportID = UUID().uuidString.lowercased()
     let prefix = "criterion-" + exportID
     let sourceName = prefix + "-source.json"
     let manifestName = prefix + "-manifest.json"
-    let plots = try BenchmarkPlots.make(document: document, kinds: options.kinds, source: sourceName).filter { plot in
+    let kinds = options.kinds.isEmpty ? BenchmarkPlotKind.allCases : options.kinds
+    let plots = try BenchmarkPlots.make(document: document, kinds: kinds, source: sourceName).filter { plot in
         (options.occurrence == nil || plot.occurrence == options.occurrence)
             && (options.filters.isEmpty || options.filters.contains { plot.name.contains($0) })
     }
     guard !plots.isEmpty else { throw BenchmarkPlotError("no matching benchmark occurrences") }
-    let needsRenderer = options.format != "spec" && plots.contains { $0.specification != nil }
+    let needsRenderer = options.format != .spec && plots.contains { $0.specification != nil }
     let renderer = needsRenderer ? try VLConvertRenderer(executable: rendererURL(options.renderer)) : nil
     func stem(_ plot: BenchmarkPlot) -> String {
         "\(prefix)-\(plot.occurrence)-\(plot.kind.rawValue)"
@@ -173,14 +166,14 @@ private func run(_ arguments: [String]) throws {
     for plot in plots where plot.specification != nil {
         planned.append(stem(plot) + ".vl.json")
         if needsRenderer {
-            planned.append(stem(plot) + "." + options.format)
+            planned.append(stem(plot) + "." + options.format.rawValue)
         }
     }
-    try prepareDirectory(options.output, filenames: planned, probe: prefix + "-write-probe")
+    try prepareDirectory(output, filenames: planned, probe: prefix + "-write-probe")
 
     // Publish specifications and evidence before invoking the converter. A renderer
     // failure leaves a recoverable export, with its manifest still marked prepared.
-    try document.json().write(to: options.output.appendingPathComponent(sourceName), options: .withoutOverwriting)
+    try document.json().write(to: output.appendingPathComponent(sourceName), options: .withoutOverwriting)
     var entries: [[String: Any]] = []
     for plot in plots {
         var entry: [String: Any] = [
@@ -191,7 +184,7 @@ private func run(_ arguments: [String]) throws {
         ]
         if let spec = plot.specification {
             let filename = stem(plot) + ".vl.json"
-            try spec.write(to: options.output.appendingPathComponent(filename), options: .withoutOverwriting)
+            try spec.write(to: output.appendingPathComponent(filename), options: .withoutOverwriting)
             entry["status"] = "prepared"
             entry["specification"] = filename
         } else {
@@ -207,14 +200,14 @@ private func run(_ arguments: [String]) throws {
             "schemaVersion": 1,
             "exportID": exportID,
             "source": sourceName,
-            "format": options.format,
+            "format": options.format.rawValue,
             "renderer": renderer == nil ? "not invoked" : "vl-convert " + VLConvertRenderer.version,
             "vegaLiteVersion": VLConvertRenderer.vegaLiteVersion,
             "plots": entries,
         ]
         try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
             .write(
-                to: options.output.appendingPathComponent(manifestName),
+                to: output.appendingPathComponent(manifestName),
                 options: manifestCreated ? .atomic : .withoutOverwriting
             )
         manifestCreated = true
@@ -223,23 +216,19 @@ private func run(_ arguments: [String]) throws {
     for (index, plot) in plots.enumerated() {
         if let spec = plot.specification,
            let renderer,
-           let format = VLConvertRenderer.Format(rawValue: options.format)
+           let format = VLConvertRenderer.Format(rawValue: options.format.rawValue)
         {
-            let filename = stem(plot) + "." + options.format
+            let filename = stem(plot) + "." + options.format.rawValue
             let bytes = try renderer.render(specification: spec, format: format)
-            try bytes.write(to: options.output.appendingPathComponent(filename), options: .withoutOverwriting)
+            try bytes.write(to: output.appendingPathComponent(filename), options: .withoutOverwriting)
             entries[index]["status"] = "rendered"
             entries[index]["artifact"] = filename
             try writeManifest()
         }
-        print("\(plot.occurrence) \(plot.name) [\(plot.kind.rawValue)]: \(plot.unavailableReason ?? options.format)")
+        let status = plot.unavailableReason ?? options.format.rawValue
+        print("\(plot.occurrence) \(plot.name) [\(plot.kind.rawValue)]: \(status)")
     }
-    print("Manifest: " + options.output.appendingPathComponent(manifestName).path)
+    print("Manifest: " + output.appendingPathComponent(manifestName).path)
 }
 
-do {
-    try run(Array(CommandLine.arguments.dropFirst()))
-} catch {
-    FileHandle.standardError.write(Data("criterion-plot: \(error)\n".utf8))
-    exit(1)
-}
+PlotCommand.main()

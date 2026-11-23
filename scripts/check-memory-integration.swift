@@ -117,14 +117,20 @@ func runChecks() throws {
     let invalid = try invoke(["--invalid-backend"], environment: ["CRITERION_MEMORY_TEST_LEDGER_LIMIT": "65536"])
     try require(invalid.output.contains("INVALID BACKEND CHECK PASSED"), "invalid backend evidence escaped")
 
-    _ = try invoke(["--help"], environment: environment)
+    let help = try invoke(["--operations=5", "-h", "--help"], environment: environment)
+    try require(
+        help.output.contains("USAGE: MemoryConsumer") && !help.output.contains("--criterion-memory-worker"),
+        "public help"
+    )
+    let completion = try invoke(["--generate-completion-script", "zsh"], environment: environment)
+    try require(completion.output.hasPrefix("#compdef MemoryConsumer\n"), "completion uses the executable name")
     let listing = try invoke(["--list"], environment: environment)
     try require(
         listing.output.contains("comparison/allocate [occurrence 10]")
             && listing.output.contains("comparison/allocate [occurrence 11]"),
         "duplicate selectors"
     )
-    try require(setupLog() == "", "help/list ran setup")
+    try require(setupLog() == "", "help, completion or list ran setup")
 
     for args in [
         ["--operations", "0"],
@@ -134,14 +140,10 @@ func runChecks() throws {
         ["--occurrence", "999"],
         ["--unknown"],
         ["--force"],
-        ["-f", "--force", "-o", "a.json"],
-        ["--operations", "2", "--operations", "3"],
         ["--timeout", "0"],
-        ["--output", "a.json", "--output", "b.json"],
-        ["-h", "--help"],
         ["--list", "--force", "--output", "a.json"],
     ] {
-        _ = try invoke(args, environment: environment, status: 1)
+        _ = try invoke(args, environment: environment, status: 64)
     }
     try require(setupLog() == "", "invalid arguments ran setup")
 
@@ -155,13 +157,21 @@ func runChecks() throws {
             "--filter",
             "gpu",
             "--operations",
-            "5",
+            "3",
+            "--operations=5",
             "--warmup",
             "2",
             "--output",
+            root.appendingPathComponent("superseded.json").path,
+            "--force",
+            "-fo",
             output.path,
         ],
         environment: environment
+    )
+    try require(
+        !FileManager.default.fileExists(atPath: root.appendingPathComponent("superseded.json").path),
+        "last output wins"
     )
     let document = try object(output)
     try require(

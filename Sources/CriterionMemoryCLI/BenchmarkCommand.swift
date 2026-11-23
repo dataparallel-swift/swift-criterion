@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArgumentParser
 import Criterion
 import CriterionCommandSupport
 import CriterionMemory
@@ -72,14 +73,26 @@ public enum BenchmarkCommand {
         errorOutput: ((String) -> Void)? = nil,
         isolation _: isolated (any Actor)? = #isolation
     ) async throws -> BenchmarkCommandResult {
-        let options = try Arguments(arguments)
-        if options.help {
-            return .init(text: usage, document: nil, outputURL: nil, overwrite: false)
+        let input: CommandInput<Arguments>
+        do {
+            input = try CommandInput(arguments, executablePath: executableURL.path)
+        } catch {
+            throw BenchmarkCommandError(error)
+        }
+        let options: Arguments
+        switch input {
+        case let .information(text): return .init(text: text, document: nil, outputURL: nil, overwrite: false)
+        case let .options(parsed): options = parsed
         }
 
         let manifest = MemoryBenchmarkDescriptor.manifest(suite)
         let selected = manifest.filter(options.matches)
-        guard !selected.isEmpty else { throw BenchmarkCommandError("no benchmark cases selected") }
+        guard !selected.isEmpty else {
+            let diagnostic = EmbeddedCommandName.withExecutable(executableURL.path) {
+                CommandArgumentDiagnostic(ValidationError("no benchmark cases selected"), for: Arguments.self)
+            }
+            throw BenchmarkCommandError(diagnostic)
+        }
         let commandLine = [executableURL.path] + arguments
         let provenance = try metadata.provenance(.init(), commandLine: commandLine)
         if options.list {
@@ -94,8 +107,9 @@ public enum BenchmarkCommand {
             )
         }
 
-        if let url = options.output {
-            try MemoryDocument.preflightWrite(to: url, overwrite: options.overwrite)
+        let outputURL = options.output.map { URL(fileURLWithPath: $0) }
+        if let outputURL {
+            try MemoryDocument.preflightWrite(to: outputURL, overwrite: options.overwrite)
         }
         if BenchmarkRunner.isDebugBuild {
             errorOutput?(
@@ -123,7 +137,7 @@ public enum BenchmarkCommand {
                     protocolVersion: 1,
                     manifest: manifest,
                     occurrence: descriptor.occurrence,
-                    configuration: options.configuration,
+                    configuration: options.memoryConfiguration,
                     resultURL: directory.appendingPathComponent("\(descriptor.occurrence).result.json"),
                     commandLine: commandLine
                 )
@@ -155,7 +169,7 @@ public enum BenchmarkCommand {
         }
 
         let document = try MemoryDocument(
-            configuration: options.configuration,
+            configuration: options.memoryConfiguration,
             selected: selected,
             records: records,
             failure: failure,
@@ -164,7 +178,7 @@ public enum BenchmarkCommand {
         return .init(
             text: records.map(render).joined(separator: "\n"),
             document: document,
-            outputURL: options.output,
+            outputURL: outputURL,
             overwrite: options.overwrite
         )
     }
@@ -191,8 +205,8 @@ public enum BenchmarkCommand {
     }
 
     /// Executable entry point. Automatically dispatches parent/worker modes,
-    /// streams completed rows and publishes/recover results. Worker or publication
-    /// failure exits nonzero. Internal worker flags are not a public protocol.
+    /// streams completed rows and publishes or recovers results. Usage errors exit
+    /// 64. Worker and publication failures exit 1. Worker flags are private.
     public static func main(
         _ suite: BenchmarkSuite,
         metadata: BenchmarkCommandMetadata = .init(),
@@ -251,6 +265,10 @@ public enum BenchmarkCommand {
                 exit(1)
             }
         } catch {
+            if let diagnostic = (error as? BenchmarkCommandError)?.diagnostic {
+                writeError(diagnostic.text)
+                exit(diagnostic.status)
+            }
             writeError("error: \(error)")
             exit(1)
         }
@@ -335,24 +353,7 @@ public enum BenchmarkCommand {
         return false
     }
 
-    /// Supported public arguments. One fresh worker executes each selected occurrence.
-    public static let usage = """
-    Usage: memory-benchmarks [options]
-      -h, --help          Show help
-      --list              List selected occurrences without setup
-      --filter TEXT       Select literal name substrings (repeat for OR)
-      --occurrence N      Select a one-based suite occurrence, independent of filters
-      --operations N      Complete operations per worker (default 1)
-      --warmup N          Operations before collection (default 1; 0 disables)
-      --timeout SECONDS   Terminate a worker that runs longer (default: no limit)
-      -f, --force         Atomically replace complete JSON (requires --output)
-      -o, --output PATH   Publish memory JSON; preflight, new destination by default
-
-    Workers run sequentially, each in a fresh process. Failure, including a worker
-    exceeding --timeout, stops scheduling, exits nonzero and preserves completed
-    evidence as an incomplete document.
-    Allocation totals include output destruction and all observed process threads.
-    Process peak RSS includes startup/setup/warmup/instrumentation; it is not an
-    operation-only peak. Tracked usable heap is unavailable on macOS.
-    """
+    /// Supported public arguments, generated for the default `memory-benchmarks`
+    /// name at 80 columns. One fresh worker executes each selected occurrence.
+    public static let usage = Arguments.helpMessage(columns: 80)
 }

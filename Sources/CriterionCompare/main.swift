@@ -12,26 +12,39 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArgumentParser
 import CriterionReporting
 import Foundation
-#if canImport(Darwin)
-    import Darwin
-#else
-    import Glibc
-#endif
 
-private let usage = """
-Usage: criterion-compare BASELINE.json CANDIDATE.json
+private struct CompareCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "criterion-compare",
+        abstract: "Compare saved timing and memory runs by exact benchmark name.",
+        discussion: """
+        Inputs can be standalone results or timing/memory bundles. Each shared
+        measurement kind is compared with its own provenance warnings.
+        """
+    )
 
-Compare saved timing and memory runs by exact benchmark name.
-Inputs may be standalone results or timing/memory bundles. Each shared
-measurement kind is compared with its own provenance warnings.
+    @Argument(help: .init("Baseline results.", valueName: "baseline.json"), completion: .file(extensions: ["json"]))
+    var baseline: String
 
-  -h, --help         Show this help.
-"""
+    @Argument(help: .init("Candidate results.", valueName: "candidate.json"), completion: .file(extensions: ["json"]))
+    var candidate: String
 
-private struct UsageError: Error, CustomStringConvertible {
-    let description: String
+    func validate() throws {
+        guard !baseline.isEmpty, !candidate.isEmpty else { throw ValidationError("Provide two nonempty input paths.") }
+    }
+
+    func run() throws {
+        do {
+            try compareRuns(baseline: baseline, candidate: candidate)
+        } catch {
+            let message = "criterion-compare: " + terminalText(String(describing: error))
+            FileHandle.standardError.write(Data((message + "\n").utf8))
+            throw ExitCode.failure
+        }
+    }
 }
 
 private func terminalText(_ text: String) -> String {
@@ -73,19 +86,9 @@ private func printTable(_ headers: [String], _ rows: [[String]], notesColumn: Bo
     }
 }
 
-private func run(_ arguments: [String]) throws {
-    if arguments.contains("--help") || arguments.contains("-h") {
-        print(usage)
-        return
-    }
-    if let option = arguments.first(where: { $0.hasPrefix("-") }) {
-        throw UsageError(description: "unknown option: \(option)")
-    }
-    guard arguments.count == 2, arguments.allSatisfy({ !$0.isEmpty }) else {
-        throw UsageError(description: "expected two inputs: BASELINE.json CANDIDATE.json")
-    }
-    let baseline = try BenchmarkReportSource.read(from: URL(fileURLWithPath: arguments[0]))
-    let candidate = try BenchmarkReportSource.read(from: URL(fileURLWithPath: arguments[1]))
+private func compareRuns(baseline baselinePath: String, candidate candidatePath: String) throws {
+    let baseline = try BenchmarkReportSource.read(from: URL(fileURLWithPath: baselinePath))
+    let candidate = try BenchmarkReportSource.read(from: URL(fileURLWithPath: candidatePath))
     let comparison = try SavedRunComparison(baseline: baseline, candidate: candidate)
     if let missing = comparison.missingEvidence {
         print("Warning: " + missing)
@@ -95,8 +98,8 @@ private func run(_ arguments: [String]) throws {
         if index > 0 { print() }
         print(section.explanation)
         if index == 0 {
-            print("Baseline: " + terminalText(arguments[0]))
-            print("Candidate: " + terminalText(arguments[1]))
+            print("Baseline: " + terminalText(baselinePath))
+            print("Candidate: " + terminalText(candidatePath))
         }
         switch section {
         case let .timing(_, _, timing):
@@ -132,12 +135,4 @@ private func printNotices(_ notices: [BenchmarkRunComparison.Notice]) {
     print()
 }
 
-do {
-    try run(Array(CommandLine.arguments.dropFirst()))
-} catch {
-    // Messages can quote input files, so they are escaped; the fixed usage text keeps its lines.
-    let message = "criterion-compare: " + terminalText(String(describing: error))
-    let help = error is UsageError ? "\n" + usage : ""
-    FileHandle.standardError.write(Data((message + help + "\n").utf8))
-    exit(1)
-}
+CompareCommand.main()

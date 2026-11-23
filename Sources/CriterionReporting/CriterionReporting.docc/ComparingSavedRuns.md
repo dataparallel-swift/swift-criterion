@@ -26,9 +26,10 @@ swift run -c release criterion-report --compare baseline.json candidate.json \
   --output comparison.html
 ```
 
-The terminal command needs only the two files. The HTML report includes
-download links to both and renders a ratio chart if the pinned
-`vl-convert` is available on `PATH` or supplied with `--renderer`.
+The terminal command needs only the two files. Run `criterion-compare --help`
+to see its usage. Put `--` before the two paths if either starts with a dash.
+The HTML report includes download links to both and renders a ratio chart if
+the pinned `vl-convert` is available on `PATH` or supplied with `--renderer`.
 
 A speedup of `1.25×` means the baseline took 1.25 times as long per operation
 as the candidate. The interval reflects batch uncertainty in these two runs.

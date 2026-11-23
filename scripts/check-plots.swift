@@ -22,7 +22,7 @@ func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
 }
 
 @discardableResult
-func run(_ executable: URL, _ arguments: [String], succeeds: Bool = true, directory: URL? = nil) throws -> String {
+func run(_ executable: URL, _ arguments: [String], status: Int32 = 0, directory: URL? = nil) throws -> String {
     let process = Process()
     process.executableURL = executable
     process.arguments = arguments
@@ -32,7 +32,7 @@ func run(_ executable: URL, _ arguments: [String], succeeds: Bool = true, direct
     try process.run()
     let output = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
-    try require((process.terminationStatus == 0) == succeeds, "unexpected exit for \(arguments)")
+    try require(process.terminationStatus == status, "unexpected exit \(process.terminationStatus) for \(arguments)")
     return String(decoding: output, as: UTF8.self)
 }
 
@@ -130,7 +130,17 @@ func main() throws {
     let specs = scratch.appendingPathComponent("specs")
     try run(
         executable,
-        [input, specs.path, "--format", "spec", "--filter", "baseline", "--filter", "contender", "--kind", "ecdf"]
+        [
+            "--format",
+            "svg",
+            "--format=spec",
+            "--filter",
+            "baseline",
+            "--filter=contender",
+            "--kind=ecdf",
+            input,
+            specs.path,
+        ]
     )
     let specManifest = try json(manifest(specs))
     try require((specManifest["plots"] as! [[String: Any]]).count == 2, "OR filtering failed")
@@ -163,27 +173,27 @@ func main() throws {
 
     let notDirectory = scratch.appendingPathComponent("file.txt")
     try Data("keep me".utf8).write(to: notDirectory)
-    try run(executable, [input, notDirectory.path, "--format", "spec"], succeeds: false)
-    try run(executable, [input, "/proc", "--format", "spec"], succeeds: false)
+    try run(executable, [input, notDirectory.path, "--format", "spec"], status: 1)
+    try run(executable, [input, "/proc", "--format", "spec"], status: 1)
 
     let missing = scratch.appendingPathComponent("missing")
-    for flags in [
-        ["--kind", "bad"],
-        ["--format", "bad"],
-        ["--occurrence", "0"],
-        ["--occurrence", "999"],
-        ["--filter", "nomatch"],
-        ["--kind", "ecdf", "--kind", "ecdf"],
-        ["--format", "spec", "--format", "svg"],
-        ["--unknown", "x"],
-    ] {
-        try run(executable, [input, missing.path] + flags, succeeds: false)
+    let invalidInvocations: [([String], Int32)] = [
+        (["--kind", "bad"], 64),
+        (["--format", "bad"], 64),
+        (["--occurrence", "0"], 64),
+        (["--occurrence", "999"], 1),
+        (["--filter", "nomatch"], 1),
+        (["--kind", "ecdf", "--kind", "ecdf"], 64),
+        (["--unknown", "x"], 64),
+    ]
+    for (flags, status) in invalidInvocations {
+        try run(executable, [input, missing.path] + flags, status: status)
         try require(!FileManager.default.fileExists(atPath: missing.path), "invalid selection created output")
     }
 
     let malformed = scratch.appendingPathComponent("malformed.json")
     try Data("{}".utf8).write(to: malformed)
-    try run(executable, [malformed.path, missing.path, "--format", "spec"], succeeds: false)
+    try run(executable, [malformed.path, missing.path, "--format", "spec"], status: 1)
     try require(!FileManager.default.fileExists(atPath: missing.path), "invalid evidence created output")
 
     let failingRenderer = scratch.appendingPathComponent("failing-renderer")
@@ -192,7 +202,7 @@ func main() throws {
     ).write(to: failingRenderer)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: failingRenderer.path)
     let recovery = scratch.appendingPathComponent("recovery")
-    try run(executable, [input, recovery.path, "--renderer", failingRenderer.path], succeeds: false)
+    try run(executable, [input, recovery.path, "--renderer", failingRenderer.path], status: 1)
     let recoveryManifest = try json(manifest(recovery))
     let recoveryPlots = recoveryManifest["plots"] as! [[String: Any]]
     try require(recoveryPlots.count == 18, "renderer failure lost specifications")
@@ -231,15 +241,20 @@ func main() throws {
     try Data(collisionScript.utf8).write(to: collisionRenderer)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: collisionRenderer.path)
     let collision = scratch.appendingPathComponent("collision")
-    try run(executable, [input, collision.path, "--renderer", collisionRenderer.path], succeeds: false)
+    try run(executable, [input, collision.path, "--renderer", collisionRenderer.path], status: 1)
     let collisionFiles = try FileManager.default.contentsOfDirectory(at: collision, includingPropertiesForKeys: nil)
     let conflicting = collisionFiles.filter { $0.pathExtension == "svg" }
     try require(conflicting.count == 1, "missing competing artifact")
     let sentinel = try String(contentsOf: conflicting[0], encoding: .utf8)
     try require(sentinel == "sentinel", "overwrote a file created after preflight")
 
-    try run(executable, ["--help"])
-    try run(executable, [input, collision.path, "-h"])
+    let help = try run(executable, [input, collision.path, "-h"])
+    try require(help.contains("USAGE:") && help.contains("--kind"), "generated plot help")
+    let completion = try run(executable, ["--generate-completion-script", "zsh"])
+    try require(
+        completion.contains("*.json") && completion.contains("_files -/") && completion.contains("'residuals-fitted'"),
+        "JSON, directory and plot-kind completions"
+    )
     print(
         "Plot integration passed: \(conversions) SVGs, bundled HTML, selection, existing directories, "
             + "conflict protection and renderer-failure recovery"

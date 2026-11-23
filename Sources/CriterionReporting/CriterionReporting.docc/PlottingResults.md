@@ -11,7 +11,7 @@ parent exists:
 
 ```sh
 criterion-plot timing.json plots --renderer /path/to/vl-convert
-criterion-plot timing.json ecdf-plots --kind ecdf --filter sum --format spec
+criterion-plot timing.json ecdf-plots --kind=ecdf --filter sum --format=spec
 criterion-plot timing.json browser-plots --occurrence 1 --format html \
   --renderer /path/to/vl-convert
 ```
@@ -30,10 +30,12 @@ specification metadata. Repeated exports can share a directory safely. All plann
 filenames are checked for conflicts and final files are created exclusively;
 existing unrelated files remain untouched.
 
-Repeat `--kind` to choose views. Repeat `--filter` for literal name substrings,
-combined with OR. `--occurrence` uses the one-based position in the original
-result document, including unsupported records, before filtering. Repeated names
-remain separate occurrences; CLI plot filenames use export UUID, position and plot kind.
+Use `--help` for the generated option list. The last value wins for a repeated
+single-value option, such as `--format`. Repeat `--kind` with distinct kinds to
+choose views. Repeat `--filter` for literal name substrings, combined with OR.
+`--occurrence` uses the one-based position in the original result document,
+including unsupported records, before filtering. Repeated names remain separate
+occurrences; CLI plot filenames use export UUID, position and plot kind.
 
 `--format spec` needs no renderer. `--format html` exports one bundled HTML chart
 per plot, using the same specifications as SVG; it does not assemble a report.

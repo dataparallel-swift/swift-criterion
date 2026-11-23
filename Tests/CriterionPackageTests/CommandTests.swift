@@ -56,13 +56,10 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
     for arguments in [
         ["--unknown"],
         ["--force"],
-        ["-f", "--force", "-o", "a.json"],
         ["--list", "--force", "--output", "a.json"],
         ["--smoke", "--force", "--output", "a.json"],
         ["--compact", "--detailed"],
         ["--detailed", "--compact"],
-        ["--compact", "--compact"],
-        ["--detailed", "--detailed"],
         ["--samples"],
         ["--samples", "abc"],
         ["--samples", "-1"],
@@ -70,7 +67,6 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
         ["--target-ms", "1e100"],
         ["--target-ms", "0"],
         ["--seed", "-1"],
-        ["--samples", "5", "--samples", "6"],
         ["--list", "--smoke"],
         ["--smoke", "--output", "a.json"],
         ["--smoke-iterations", "3"],
@@ -78,23 +74,26 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
         ["--filter", ""],
         ["--output", " "],
     ] {
-        #expect(throws: (any Error).self) { try BenchmarkArguments(arguments) }
+        #expect(throws: (any Error).self) { try BenchmarkArguments.parse(arguments) }
     }
 
-    #expect(try BenchmarkArguments([]).view == .compact)
-    #expect(try BenchmarkArguments(["--compact"]).view == .compact)
-    #expect(try BenchmarkArguments(["--detailed"]).view == .detailed)
+    #expect(try BenchmarkArguments.parse([]).view == .compact)
+    #expect(try BenchmarkArguments.parse(["--compact", "--compact"]).view == .compact)
+    #expect(try BenchmarkArguments.parse(["--detailed", "--detailed"]).view == .detailed)
 
-    let parsed = try BenchmarkArguments(
-        quickArguments + ["--seed", "17", "--bootstrap-seed", "19", "--round-seed", "23"]
+    let parsed = try BenchmarkArguments.parse(
+        quickArguments + ["--samples=6", "--seed", "17", "--bootstrap-seed=0x13", "--round-seed", "0X17"]
     )
-    #expect(parsed.configuration.samples == 5 && parsed.configuration.targetSampleNanoseconds == 1000)
+    #expect(parsed.benchmarkConfiguration.samples == 6 && parsed.benchmarkConfiguration.targetSampleNanoseconds == 1000)
     #expect(
-        parsed.configuration.scheduleSeed == 17
-            && parsed.configuration.statistics.seed == 19
-            && parsed.comparisonSeed == 23
+        parsed.benchmarkConfiguration.scheduleSeed == 17
+            && parsed.benchmarkConfiguration.statistics.seed == 19
+            && parsed.roundSeed == 23
     )
-    #expect(try BenchmarkArguments(["--filter", "a", "--filter", "b"]).matches("b/c"))
+    let shortOptions = try BenchmarkArguments.parse(["--force", "-fo", "a.json", "--output=-h"])
+    #expect(shortOptions.overwrite && shortOptions.output == "-h")
+    let filters = try BenchmarkArguments.parse(["--filter", "a", "--filter=b"])
+    #expect(filters.matches("a/c") && filters.matches("b/c") && !filters.matches("c"))
 }
 
 @Test @MainActor func commandListingAndFilteringNeverSetUpUnselectedCases() async throws {
@@ -107,12 +106,42 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
             && listing.text.contains("unsupported: device unavailable")
     )
     #expect(listing.document == nil)
-    let help = try await BenchmarkCommand.run(suite, arguments: ["--help"])
-    #expect(help.text.contains("--round-seed"))
+    let help = try await BenchmarkCommand.run(
+        suite,
+        arguments: ["--samples=40", "--help"],
+        executableName: "/opt/benchmarks/CustomTiming"
+    )
+    #expect(help.text.contains("USAGE: CustomTiming") && help.text.contains("--round-seed"))
+    #expect(BenchmarkCommand.usage.contains("USAGE: timing-benchmarks"))
+    // Help keeps a discussion line intact only if it is shorter than 80 columns.
+    #expect(BenchmarkCommand.usage.contains(BenchmarkArguments.configuration.discussion))
+    await #expect(throws: BenchmarkCommandError.self) {
+        try await BenchmarkCommand.run(suite, arguments: ["--samples", "x"])
+    }
     let skipped = try await BenchmarkCommand.run(suite, arguments: ["--filter", "gpu", "--smoke"])
     #expect(skipped.text.contains("0 cases, 1 unsupported") && skipped.document == nil)
     await #expect(throws: (any Error).self) {
         try await BenchmarkCommand.run(suite, arguments: ["--filter", "absent", "--list"])
+    }
+}
+
+@Test @MainActor func commandCompletionEmbedsOnlyShellSafeExecutableNames() async throws {
+    enum Unexpected: Error { case setup }
+    let suite = try commandSuite { throw Unexpected.setup }
+
+    for (path, name) in [
+        ("/opt/benchmarks/Timing.2-x", "Timing.2-x"),
+        ("/tmp/my bench", "timing-benchmarks"),
+        ("/tmp/-bench", "timing-benchmarks"),
+        ("/tmp/a$(id)", "timing-benchmarks"),
+        ("/tmp/ünïcode", "timing-benchmarks"),
+    ] {
+        let script = try await BenchmarkCommand.run(
+            suite,
+            arguments: ["--generate-completion-script", "zsh"],
+            executableName: path
+        )
+        #expect(script.text.hasPrefix("#compdef \(name)\n"), "\(path)")
     }
 }
 

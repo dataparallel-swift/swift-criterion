@@ -120,15 +120,20 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
 
     let listed = try invoke([executable, "--list"], environment: ["CRITERION_FORBID_SETUP": "1"])
     #expect(listed.status == 0 && listed.output.contains("gpu [unsupported:"))
-    let help = try invoke([executable, "--help"], environment: ["CRITERION_FORBID_SETUP": "1"])
-    #expect(help.status == 0 && help.output.contains("Usage:"))
+    let help = try invoke([executable, "--samples=40", "-h"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    #expect(help.status == 0 && help.output.contains("USAGE: CommandConsumer") && help.output.contains("--target-ms"))
+    let completion = try invoke(
+        [executable, "--generate-completion-script=zsh"],
+        environment: ["CRITERION_FORBID_SETUP": "1"]
+    )
+    #expect(completion.status == 0 && completion.output.hasPrefix("#compdef CommandConsumer\n"))
     let filtered = try invoke([executable, "--filter", "gpu", "--smoke"], environment: ["CRITERION_FORBID_SETUP": "1"])
     #expect(filtered.status == 0 && filtered.output.contains("0 cases, 1 unsupported"))
     let invalid = try invoke([executable, "--invalid"])
-    #expect(invalid.status != 0 && invalid.output.contains("unknown option"))
+    #expect(invalid.status == 64 && invalid.output.contains("Unknown option") && invalid.output.contains("Usage:"))
     let invalidSamples = try invoke([executable, "--samples", "3"], environment: ["CRITERION_FORBID_SETUP": "1"])
-    #expect(invalidSamples.status == 1)
-    #expect(invalidSamples.output.contains("error: --samples (3) must be at least the number of batch multipliers (5)"))
+    #expect(invalidSamples.status == 64)
+    #expect(invalidSamples.output.contains("Error: --samples (3) must be at least the number of batch multipliers (5)"))
     #expect(
         !invalidSamples.output.contains("invalidConfiguration(")
             && !invalidSamples.output.contains("setup must not run")

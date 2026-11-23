@@ -178,10 +178,11 @@ func decodingSemanticErrorsRemainDistinctFromMalformedJSON() throws {
 }
 
 @Test
-func commandConfigurationErrorsUseFlagNames() throws {
+func commandConfigurationErrorsUseFlagNames() async throws {
+    let suite = try BenchmarkSuite(benchmarks: [Benchmark("example") { 1 }])
     for (arguments, fragment) in [
         (["--samples", "3"], "--samples (3) must be at least the number of batch multipliers (5)"),
-        (["--warmup", "-1"], "--warmup (-1) must be nonnegative"),
+        (["--warmup=-1"], "--warmup (-1) must be nonnegative"),
         (["--max-calibration-batches", "0"], "--max-calibration-batches (0) must be in 1...(2^53 - 1)"),
         (["--max-iterations", "1"], "--max-iterations (1) must be at least"),
         (["--resamples", "0"], "--resamples (0) must be in 1...(2^53 - 1)"),
@@ -191,7 +192,7 @@ func commandConfigurationErrorsUseFlagNames() throws {
         ),
     ] {
         do {
-            _ = try BenchmarkArguments(arguments)
+            _ = try await BenchmarkCommand.run(suite, arguments: arguments)
             Issue.record("invalid command succeeded")
         } catch let error as BenchmarkCommandError {
             #expect(error.description.contains(fragment))

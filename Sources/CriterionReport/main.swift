@@ -12,39 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArgumentParser
 import Criterion
-import CriterionCommandSupport
 import CriterionReporting
 import Foundation
-#if canImport(Darwin)
-    import Darwin
-#else
-    import Glibc
-#endif
-
-private let usage = """
-Usage: criterion-report INPUT.json [INPUT.json ...] --output REPORT.html [options]
-       criterion-report --manifest GROUPS.json --output REPORT.html [options]
-       criterion-report --compare BASELINE.json CANDIDATE.json --output REPORT.html [options]
-
-Compose timing and memory results or bundles into one offline HTML report.
-Positional inputs form one group. A manifest defines multiple named groups;
-its input paths resolve relative to the manifest, never the working directory.
-
-  -o, --output PATH  Output HTML file; parent directory must exist.
-  -f, --force        Atomically replace an existing regular output file.
-  --title TEXT       Report title (default: Criterion report).
-  --compare          Compare each shared measurement kind, baseline first.
-  --manifest PATH    Schema-1 JSON: {"schemaVersion":1,"groups":[
-                       {"name":"Program","inputs":["timing.json","memory.json"]}]}
-  --renderer PATH    vl-convert 1.9.0; otherwise search PATH. Needed for charts;
-                       comparisons render tables without it.
-  -h, --help         Show this help.
-
-In composition mode, timing and memory stay separate and inputs are presented
-independently. Sources and editable plot specifications are embedded for
-download.
-"""
 
 private struct Manifest: Decodable {
     let schemaVersion: Int
@@ -56,68 +27,84 @@ private struct Manifest: Decodable {
     }
 }
 
-private struct Options {
+private struct ReportCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "criterion-report",
+        abstract: "Compose saved results into an offline HTML report.",
+        discussion: """
+        Common invocations
+          criterion-report timing.json memory.json -o report.html
+          criterion-report --manifest groups.json -o report.html
+          criterion-report --compare baseline.json candidate.json -o comparison.html
+
+        Inputs may be standalone timing or memory results or timing/memory bundles.
+        Positional inputs form one group. A manifest defines multiple named groups
+        and its inputs resolve relative to the manifest. In composition mode, each
+        timing and memory input is presented independently. Source evidence and
+        editable plot specifications are embedded for download.
+        """
+    )
+
+    @Argument(help: .init("Saved result JSON files.", valueName: "input.json"), completion: .file(extensions: ["json"]))
     var inputs: [String] = []
-    var output: URL
-    var title: String?
-    var manifest: URL?
-    var renderer: String?
-    var compare = false
+
+    @Option(name: .shortAndLong, help: "Output HTML path. Parent directory must exist.")
+    var output: String
+
+    @Flag(name: "-f --force", help: "Atomically replace an existing regular output file.")
     var overwrite = false
 
-    init(_ arguments: [String]) throws {
-        var destination: URL?
-        var requestedTitle: String?
-        var singles: Set<String> = []
-        var index = 0
-        while index < arguments.count {
-            let argument = CommandOption.canonical(arguments[index])
-            if argument.hasPrefix("--") {
-                let known = ["--output", "--title", "--manifest", "--renderer", "--compare", "--force"]
-                guard known.contains(argument) else {
-                    throw BenchmarkPlotError("unknown option: \(argument)")
-                }
-                guard singles.insert(argument).inserted else {
-                    throw BenchmarkPlotError("duplicate option: \(argument)")
-                }
-                if argument == "--compare" || argument == "--force" {
-                    if argument == "--compare" { compare = true } else { overwrite = true }
-                    index += 1
-                    continue
-                }
-                guard index + 1 < arguments.count, !CommandOption.isOption(arguments[index + 1]) else {
-                    throw BenchmarkPlotError("missing value for \(argument)")
-                }
-                let value = arguments[index + 1]
-                guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw BenchmarkPlotError("blank value for \(argument)")
-                }
-                switch argument {
-                case "--output": destination = URL(fileURLWithPath: value)
-                case "--title": requestedTitle = value
-                case "--manifest": manifest = URL(fileURLWithPath: value)
-                default: renderer = value
-                }
-                index += 2
-            } else {
-                guard !argument.hasPrefix("-") else { throw BenchmarkPlotError("unknown option: \(argument)") }
-                inputs.append(argument)
-                index += 1
+    @Option(help: "Report title (default for composition: Criterion report).")
+    var title: String?
+
+    @Flag(help: "Compare each shared measurement kind, baseline first.")
+    var compare = false
+
+    @Option(
+        help: """
+        Schema-1 group manifest, for example \
+        {"schemaVersion": 1, "groups": [{"name": "Program", "inputs": ["timing.json", "memory.json"]}]}.
+        """,
+        completion: .file(extensions: ["json"])
+    )
+    var manifest: String?
+
+    @Option(help: """
+    Path to vl-convert 1.9.0 for charts. By default, search PATH. Comparison tables can render without it.
+    """)
+    var renderer: String?
+
+    func validate() throws {
+        for (flag, value) in [
+            ("--output", output),
+            ("--title", title),
+            ("--manifest", manifest),
+            ("--renderer", renderer),
+        ] {
+            if let value, value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw ValidationError("\(flag) requires a nonblank value.")
             }
         }
-
-        guard let destination else { throw BenchmarkPlotError("provide --output\n" + usage) }
         if compare {
             guard manifest == nil, inputs.count == 2 else {
-                throw BenchmarkPlotError("--compare requires exactly two inputs: BASELINE.json CANDIDATE.json")
+                throw ValidationError("--compare requires exactly two inputs: BASELINE.json CANDIDATE.json")
             }
         } else {
-            guard (manifest == nil && !inputs.isEmpty) || (manifest != nil && inputs.isEmpty) else {
-                throw BenchmarkPlotError("provide input files OR --manifest, and --output\n" + usage)
+            let hasManifest = manifest != nil
+            let hasInputs = !inputs.isEmpty
+            guard hasManifest != hasInputs else {
+                throw ValidationError("Provide input files or --manifest.")
             }
         }
-        output = destination
-        title = requestedTitle
+    }
+
+    func run() throws {
+        do {
+            try generateReport(self)
+        } catch {
+            FileHandle.standardError.write(Data("criterion-report: \(error)\n".utf8))
+            throw ExitCode.failure
+        }
     }
 
     func positionalSources() throws -> [BenchmarkReportSource] {
@@ -125,7 +112,7 @@ private struct Options {
     }
 
     func groups() throws -> [BenchmarkReportGroup] {
-        guard let manifest else {
+        guard let manifest = manifest.map({ URL(fileURLWithPath: $0) }) else {
             return try [BenchmarkReportGroup(name: title ?? "Criterion report", sources: positionalSources())]
         }
         let decoded = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifest))
@@ -162,14 +149,9 @@ private func rendererURL(_ explicit: String?) -> URL? {
     return nil
 }
 
-private func run(_ arguments: [String]) throws {
-    if arguments.contains("--help") || arguments.contains("-h") {
-        print(usage)
-        return
-    }
-
-    let options = try Options(arguments)
-    try BenchmarkFilePublication.preflight(to: options.output, overwrite: options.overwrite)
+private func generateReport(_ options: ReportCommand) throws {
+    let output = URL(fileURLWithPath: options.output)
+    try BenchmarkFilePublication.preflight(to: output, overwrite: options.overwrite)
     let html: Data
     if options.compare {
         let sources = try options.positionalSources()
@@ -190,13 +172,8 @@ private func run(_ arguments: [String]) throws {
             : nil
         html = try BenchmarkReport.html(groups: groups, title: options.title ?? "Criterion report", renderer: renderer)
     }
-    try BenchmarkFilePublication.write(html, to: options.output, overwrite: options.overwrite)
-    print("Report: " + options.output.path)
+    try BenchmarkFilePublication.write(html, to: output, overwrite: options.overwrite)
+    print("Report: " + output.path)
 }
 
-do {
-    try run(Array(CommandLine.arguments.dropFirst()))
-} catch {
-    FileHandle.standardError.write(Data("criterion-report: \(error)\n".utf8))
-    exit(1)
-}
+ReportCommand.main()

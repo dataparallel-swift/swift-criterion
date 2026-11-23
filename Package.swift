@@ -29,6 +29,9 @@ let package = Package(
         .executable(name: "criterion-report", targets: ["CriterionReport"]),
         .executable(name: "criterion-compare", targets: ["CriterionCompare"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
+    ],
     targets: [
         .target(
             name: "Criterion",
@@ -41,6 +44,7 @@ let package = Package(
             dependencies: [
                 "Criterion",
                 "CriterionCommandSupport",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
         .target(
@@ -49,6 +53,7 @@ let package = Package(
                 "Criterion",
                 "CriterionMemory",
                 "CriterionCommandSupport",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
         .target(
@@ -68,6 +73,7 @@ let package = Package(
             name: "CriterionCommandSupport",
             dependencies: [
                 "Criterion",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
         .target(
@@ -85,15 +91,23 @@ let package = Package(
             dependencies: [
                 "Criterion",
                 "CriterionReporting",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
         .executableTarget(
             name: "CriterionReport",
-            dependencies: ["Criterion", "CriterionCommandSupport", "CriterionReporting"]
+            dependencies: [
+                "Criterion",
+                "CriterionReporting",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ]
         ),
         .executableTarget(
             name: "CriterionCompare",
-            dependencies: ["CriterionReporting"]
+            dependencies: [
+                "CriterionReporting",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ]
         ),
         .testTarget(
             name: "CriterionPackageTests",

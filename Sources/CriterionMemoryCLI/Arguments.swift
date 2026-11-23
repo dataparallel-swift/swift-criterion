@@ -12,85 +12,93 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArgumentParser
 import CriterionCommandSupport
 import CriterionMemory
-import Foundation
 
 /// Invalid command arguments or failed worker protocol.
 public struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
     public let description: String
 
+    let diagnostic: CommandArgumentDiagnostic?
+
     init(_ description: String) {
         self.description = description
+        diagnostic = nil
+    }
+
+    init(_ diagnostic: CommandArgumentDiagnostic) {
+        description = diagnostic.message
+        self.diagnostic = diagnostic
     }
 }
 
-struct Arguments {
-    var help = false
+struct Arguments: ParsableCommand {
+    static var configuration: CommandConfiguration {
+        CommandConfiguration(
+            commandName: EmbeddedCommandName.current ?? "memory-benchmarks",
+            abstract: "Measure allocations in fresh processes.",
+            discussion: """
+            Workers run sequentially, each in a fresh process. Failure, including a worker
+            exceeding --timeout, stops scheduling, exits nonzero and preserves completed
+            evidence as an incomplete document.
+            Allocation totals include output destruction and all observed process threads.
+            Process peak RSS covers the entire worker lifetime, including startup, setup,
+            warmup and instrumentation.
+            Tracked usable heap is unavailable on macOS.
+            """
+        )
+    }
+
+    @Flag(help: "List selected occurrences without setup.")
     var list = false
+
+    @Option(name: .customLong("filter"), help: "Select literal name substrings (repeat for OR).")
     var filters: [String] = []
+
+    @Option(help: "Select a one-based suite occurrence, independent of filters.", transform: parseCount)
     var occurrence: Int?
-    var configuration: MemoryConfiguration
-    var output: URL?
-    var overwrite = false
+
+    @Option(help: "Complete operations per worker (default: 1).", transform: parseCount)
+    var operations: Int?
+
+    @Option(help: "Operations before collection (default: 1, 0 disables).", transform: parseCount)
+    var warmup: Int?
+
+    @Option(help: "Terminate a worker after this many seconds (default: no limit).", transform: parseCount)
     var timeout: Int?
 
-    init(_ arguments: [String]) throws {
-        var operations = 1
-        var warmup = 1
-        var index = 0
+    @Flag(name: "-f --force", help: "Atomically replace complete JSON (requires --output).")
+    var overwrite = false
 
-        func positive(_ value: String, flag: String, zero: Bool = false) throws -> Int {
-            guard !value.isEmpty,
-                  value.utf8.allSatisfy({ (48 ... 57).contains($0) }),
-                  let n = Int(value),
-                  (zero ? 0 : 1) <= n,
-                  n <= 9_007_199_254_740_991
-            else {
-                throw BenchmarkCommandError(
-                    "\(flag) requires a \(zero ? "nonnegative" : "positive") decimal integer in the JSON-safe range"
-                )
-            }
-            return n
-        }
+    @Option(name: .shortAndLong, help: "Publish memory JSON. Preflight checks for a new destination by default.")
+    var output: String?
 
-        var seen: Set<String> = []
-        while index < arguments.count {
-            let flag = CommandOption.canonical(arguments[index])
-            index += 1
-            guard flag == "--filter" || seen.insert(flag).inserted else {
-                throw BenchmarkCommandError("duplicate option: \(flag)")
-            }
-            switch flag {
-            case "--help": help = true
-            case "--list": list = true
-            case "--force": overwrite = true
-            case "--filter", "--occurrence", "--operations", "--warmup", "--timeout", "--output":
-                guard index < arguments.count, !CommandOption.isOption(arguments[index]) else {
-                    throw BenchmarkCommandError("\(flag) requires a value")
-                }
-                let value = arguments[index]
-                index += 1
-                switch flag {
-                case "--filter":
-                    guard !value.isEmpty else { throw BenchmarkCommandError("--filter requires nonempty text") }
-                    filters.append(value)
-                case "--occurrence": occurrence = try positive(value, flag: flag)
-                case "--operations": operations = try positive(value, flag: flag)
-                case "--warmup": warmup = try positive(value, flag: flag, zero: true)
-                case "--timeout": timeout = try positive(value, flag: flag)
-                default:
-                    guard !value.isEmpty else { throw BenchmarkCommandError("--output requires a path") }
-                    output = URL(fileURLWithPath: value)
-                }
-            default: throw BenchmarkCommandError("unknown option: \(flag)")
-            }
-        }
+    private(set) var memoryConfiguration = MemoryConfiguration.standard
 
+    mutating func validate() throws {
+        guard !filters.contains("") else { throw ValidationError("--filter requires nonempty text.") }
+        guard occurrence != 0 else { throw ValidationError("--occurrence must be positive.") }
+        guard operations != 0 else { throw ValidationError("--operations must be positive.") }
+        guard timeout != 0 else { throw ValidationError("--timeout must be positive.") }
+        guard output != "" else { throw ValidationError("--output requires a path.") }
         if overwrite, output == nil || list {
-            throw BenchmarkCommandError("--force requires --output and a full run")
+            throw ValidationError("--force requires --output and a full run.")
         }
-        configuration = try MemoryConfiguration(operations: operations, warmup: warmup)
+        let defaults = MemoryConfiguration.standard
+        memoryConfiguration = try MemoryConfiguration(
+            operations: operations ?? defaults.operations,
+            warmup: warmup ?? defaults.warmup
+        )
+    }
+
+    private static func parseCount(_ value: String) throws -> Int {
+        guard value.utf8.allSatisfy({ (48 ... 57).contains($0) }),
+              let count = Int(value), count <= 9_007_199_254_740_991
+        else {
+            throw ValidationError("Expected a decimal count in 0...(2^53 - 1).")
+        }
+        return count
     }
 
     func matches(_ descriptor: MemoryBenchmarkDescriptor) -> Bool {

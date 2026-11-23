@@ -34,8 +34,13 @@ The repository's Standalone and Comparisons examples include both executables.
 ```sh
 swift build -c release --product MemoryBenchmarks
 .build/release/MemoryBenchmarks --list
-.build/release/MemoryBenchmarks --filter sum --operations 100 --output memory.json
+.build/release/MemoryBenchmarks --filter sum --operations=100 -o memory.json
 ```
+
+Run with `--help` for the generated option list. The last value wins for
+repeated single-value options such as `--operations`. Repeat `--filter` to
+select names matching any requested substring. Usage errors exit with status
+64 before any worker starts. Worker and publication failures exit with status 1.
 
 Filters can select several occurrences. For one specific declaration use
 `--occurrence N`, taking its number from `--list`. Numbers refer to the whole

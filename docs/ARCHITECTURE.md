@@ -44,17 +44,18 @@ The following layers separate workload definitions from execution and process po
   Reporting depends on
   Criterion, without allocator instrumentation or a renderer linked into collectors.
   See [plotting setup and design](PLOTTING.md).
-- `CriterionCommandSupport` shares command provenance internally; it has no
-  standalone product. Package-only Criterion interfaces reuse prepared operation
-  loops, fixture cleanup, file publication, and the duration and ratio precision
-  shared by the command line and HTML report, without exposing another user API.
+- `CriterionCommandSupport` shares command provenance and adapts ArgumentParser
+  diagnostics for the embedded timing and memory commands. Package-only Criterion
+  interfaces reuse prepared operation loops, fixture cleanup, file publication,
+  and the duration and ratio precision shared by the command line and HTML report.
 - A consumer owns its kernels and fixtures in a shared benchmark-definition
   target. Thin timing and memory executable targets invoke the relevant
   runner. Only the memory executable links allocator instrumentation. SPM builds
   these ordinary targets; a benchmark plugin is not the execution interface.
 
 The internal CCriterionSupport target supplies inline Clang/C optimizer
-controls. No application package dependency is needed for the measurement core.
+controls. SwiftPM resolves Swift Argument Parser at package level. Its product
+is a dependency of the command-line targets and their shared support target.
 
 ## Operation and fixture model
 

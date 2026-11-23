@@ -9,15 +9,17 @@ explained in the [contributor setup guide](../../../../docs/PLOTTING.md).
 Then run:
 
 ```sh
-criterion-report timing.json memory.json --output report.html \
+criterion-report timing.json memory.json -o report.html \
   --renderer /path/to/vl-convert --title "Array benchmarks"
 ```
 
 Use `-o` as shorthand for `--output`. The output's parent directory must exist.
 Publication creates a new file by default. Pass `-f` (`--force`) to atomically
-replace an existing regular file after the report is ready. Invalid JSON,
-unsupported schemas, inconsistent evidence or rendering failures return nonzero
-without publishing a partial report. No benchmarks execute during generation.
+replace an existing regular file after the report is ready. Use `--help` for
+options and examples for each report mode. The last value wins for a repeated
+single-value option, such as `--output`. Invalid JSON, unsupported schemas,
+inconsistent evidence or rendering failures return nonzero without publishing a
+partial report. No benchmarks execute during generation.
 
 Open `report.html` directly in a browser. It includes its data and JavaScript;
 viewing requires neither network access nor `vl-convert`. Charts render as they

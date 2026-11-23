@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArgumentParser
 import Criterion
 import CriterionCommandSupport
 import Foundation
@@ -72,7 +73,7 @@ public enum BenchmarkCommand {
     /// - Parameters:
     ///   - suite: Independent benchmarks and explicit comparisons to select from.
     ///   - arguments: Options excluding the executable name (`argv[0]`).
-    ///   - executableName: The name recorded in command provenance.
+    ///   - executableName: The invocation name for generated help and command provenance.
     ///   - metadata: Caller-stamped build, source and selected environment evidence.
     ///   - output: Optional completed result blocks, delivered outside timing.
     ///   - errorOutput: Optional running status and DEBUG-build warnings.
@@ -84,22 +85,35 @@ public enum BenchmarkCommand {
     public static func run(
         _ suite: BenchmarkSuite,
         arguments: [String],
-        executableName: String = "benchmarks",
+        executableName: String = "timing-benchmarks",
         metadata: BenchmarkCommandMetadata = .init(),
         output: ((String) -> Void)? = nil,
         errorOutput: ((String) -> Void)? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> BenchmarkCommandResult {
-        let options = try BenchmarkArguments(arguments)
-        if options.action == .help {
-            return .init(text: usage, document: nil)
+        let input: CommandInput<BenchmarkArguments>
+        do {
+            input = try CommandInput(arguments, executablePath: executableName)
+        } catch {
+            throw BenchmarkCommandError(error)
         }
+        let options: BenchmarkArguments
+        switch input {
+        case let .information(text): return .init(text: text, document: nil)
+        case let .options(parsed): options = parsed
+        }
+
         let selected = suite.definitions.filter { options.matches($0.name) }
-        guard !selected.isEmpty else { throw BenchmarkCommandError("no benchmark cases selected") }
+        guard !selected.isEmpty else {
+            let diagnostic = EmbeddedCommandName.withExecutable(executableName) {
+                CommandArgumentDiagnostic(ValidationError("no benchmark cases selected"), for: BenchmarkArguments.self)
+            }
+            throw BenchmarkCommandError(diagnostic)
+        }
         // Validate metadata before expensive work, without running discovery commands.
         _ = try metadata.provenance(.init(), commandLine: [executableName] + arguments)
 
-        if options.action == .list {
+        if options.list {
             return .init(text: selected.enumerated().map { index, entry in
                 let label = selected.filter { $0.name == entry.name }.count > 1
                     ? "\(entry.name) [occurrence \(index + 1)]"
@@ -110,20 +124,21 @@ public enum BenchmarkCommand {
                 return "\(label) [\(entry.execution!.rawValue)]"
             }.joined(separator: "\n"), document: nil)
         }
-        if options.action == .smoke {
+        if options.smoke {
+            let iterations = options.smokeIterations ?? 1
             if let warning = debugWarning(isDebugBuild: BenchmarkRunner.isDebugBuild) {
                 errorOutput?(warning)
             }
             try await BenchmarkRunner.smokeAsync(
                 suite,
-                iterations: options.smokeIterations,
+                iterations: iterations,
                 isolation: isolation,
                 matching: options.matches
             )
             let supported = selected.filter { $0.unsupportedReason == nil }.count
             return .init(
                 text: "Smoke passed: \(supported) cases, \(selected.count - supported) unsupported; "
-                    + "\(options.smokeIterations) operations per case.",
+                    + "\(iterations) operations per case.",
                 document: nil
             )
         }
@@ -141,8 +156,8 @@ public enum BenchmarkCommand {
         var completed = 0
         let result = try await BenchmarkRunner.runAsync(
             suite,
-            configuration: options.configuration,
-            comparisonSeed: options.comparisonSeed,
+            configuration: options.benchmarkConfiguration,
+            comparisonSeed: options.roundSeed,
             isolation: isolation,
             progress: { event in
                 switch event {
@@ -183,7 +198,7 @@ public enum BenchmarkCommand {
     /// Runs the executable interface using process arguments and terminal output.
     ///
     /// Streams completed results once to stdout and running status/warnings to stderr.
-    /// Argument, execution and publication failures exit nonzero. Publication failure
+    /// Usage errors exit 64. Execution and publication failures exit 1. Publication failure
     /// attempts complete JSON recovery in temporary storage, then on stderr if needed.
     /// Use `run` when the caller needs to handle errors. See <doc:UsingCommand>.
     ///
@@ -212,6 +227,9 @@ public enum BenchmarkCommand {
             if !publish(result, output: writeOutput, errorOutput: writeError) {
                 exit(1)
             }
+        } catch let error as BenchmarkCommandError {
+            writeError(error.diagnostic.text)
+            exit(error.diagnostic.status)
         } catch {
             writeError("error: \(error)")
             exit(1)
@@ -226,7 +244,7 @@ public enum BenchmarkCommand {
     /// - Parameters:
     ///   - benchmarks: Independent definitions to select from.
     ///   - arguments: Options excluding the executable name (`argv[0]`).
-    ///   - executableName: The name recorded in command provenance.
+    ///   - executableName: The invocation name for generated help and command provenance.
     ///   - metadata: Caller-stamped build, source and selected environment evidence.
     ///   - output: Optional completed result blocks, delivered outside timing.
     ///   - errorOutput: Optional running status and DEBUG-build warnings.
@@ -237,7 +255,7 @@ public enum BenchmarkCommand {
     public static func run(
         _ benchmarks: [Benchmark],
         arguments: [String],
-        executableName: String = "benchmarks",
+        executableName: String = "timing-benchmarks",
         metadata: BenchmarkCommandMetadata = .init(),
         output: ((String) -> Void)? = nil,
         errorOutput: ((String) -> Void)? = nil,
@@ -284,38 +302,7 @@ public enum BenchmarkCommand {
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 
-    /// The supported command options and their usage.
-    public static let usage = """
-    Usage: benchmarks [options]
-      -h, --help                Show help
-      --list                    List selected names without setup
-      --filter TEXT             Select literal name substrings (repeat for OR)
-      --compact                 Aligned timing rows (default)
-      --detailed                Timing, fit, batch distribution and collection details
-      --smoke                   Execute without timing or statistical analysis
-      --smoke-iterations N      Operations per smoke case (default 1)
-      --samples N               Statistical batches per case (default 40, minimum 5)
-      --target-ms MS            Calibration threshold for largest batch (default 100)
-      --warmup N                Unmeasured warmup operations (default 1)
-      --resamples N             Bootstrap draws (default 2000)
-      --bootstrap-attempts N    Maximum slope-bootstrap attempts
-      --seed N                  Multiplier schedule seed (decimal or 0x hexadecimal UInt64)
-      --bootstrap-seed N        Bootstrap seed (decimal or 0x hexadecimal UInt64)
-      --round-seed N            Member-order seed (decimal or 0x hex UInt64)
-      --max-iterations N        Hard operation count per batch
-      --max-calibration-batches N  Calibration batch budget
-      -f, --force               Atomically replace result JSON (requires --output)
-      -o, --output PATH         Publish JSON on success; preflight, new destination by default
-
-    Calibration can overshoot the threshold or stop below it at a configured limit.
-    Sample durations and total run time are not bounded by --target-ms.
-
-    Completed results stream once to stdout; running status and DEBUG warnings use stderr.
-    Comparison results arrive together after the group completes.
-    Choose one of --compact and --detailed; these affect only human-readable timing output.
-    Detailed percentiles describe batch averages, not individual invocation latencies.
-
-    Publication failure exits nonzero. Complete JSON is saved to a recovery file
-    in the system temporary directory, or printed to stderr if recovery fails.
-    """
+    /// The supported command options and their usage, generated for the default
+    /// `timing-benchmarks` name at 80 columns.
+    public static let usage = BenchmarkArguments.helpMessage(columns: 80)
 }

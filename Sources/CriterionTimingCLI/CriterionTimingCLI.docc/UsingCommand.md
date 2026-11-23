@@ -56,6 +56,12 @@ how to match the context and whether to include executor hops in the measurement
 
 ## Choose output and progress
 
+`--help` prints the generated option list. Use either `--samples 10` or
+`--samples=10`. If a single-value option appears more than once, the last value
+wins. Repeat `--filter` to select names matching any requested substring.
+The executable exits with status 64 for usage errors and 1 for execution or
+publication failure. `run` returns help as text and throws argument errors.
+
 `main` reads argv, writes “Running …” status to stderr, and streams each completed
 benchmark's result to stdout once. A comparison delivers its member timings and
 ratios together after the whole group finishes teardown. These rows use the same

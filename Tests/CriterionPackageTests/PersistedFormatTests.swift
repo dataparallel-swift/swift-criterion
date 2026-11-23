@@ -239,13 +239,19 @@ func regenerateGoldenDocuments() throws {
 }
 
 @Test func seedFlagsAcceptDecimalAndPrefixedHexadecimal() throws {
-    for spelling in ["18446744073709551615", "0xffffffffffffffff", "0XFFFFFFFFFFFFFFFF"] {
-        let arguments = try BenchmarkArguments(
+    let valid: [(String, UInt64)] = [
+        ("0x0", 0),
+        ("18446744073709551615", .max),
+        ("0xffffffffffffffff", .max),
+        ("0XFFFFFFFFFFFFFFFF", .max),
+    ]
+    for (spelling, expected) in valid {
+        let arguments = try BenchmarkArguments.parse(
             ["--seed", spelling, "--bootstrap-seed", spelling, "--round-seed", spelling]
         )
-        #expect(arguments.configuration.scheduleSeed == .max)
-        #expect(arguments.configuration.statistics.seed == .max)
-        #expect(arguments.comparisonSeed == .max)
+        #expect(arguments.benchmarkConfiguration.scheduleSeed == expected)
+        #expect(arguments.benchmarkConfiguration.statistics.seed == expected)
+        #expect(arguments.roundSeed == expected)
     }
 
     for flag in ["--seed", "--bootstrap-seed", "--round-seed"] {
@@ -261,9 +267,8 @@ func regenerateGoldenDocuments() throws {
             "1_000",
             " 1",
         ] {
-            #expect(throws: BenchmarkCommandError.self) { try BenchmarkArguments([flag, spelling]) }
+            #expect(throws: (any Error).self) { try BenchmarkArguments.parse([flag, spelling]) }
         }
-        #expect(try BenchmarkArguments([flag, "0x0"]).action == .measure)
     }
 }
 

@@ -10,4 +10,6 @@ DerivedData/
 # Independent example and consumer-package build state.
 /Examples/**/.build/
 /Examples/**/.swiftpm/
+/Examples/**/Package.resolved
 /Tests/Fixtures/**/.build/
+/Tests/Fixtures/**/Package.resolved

@@ -24,7 +24,7 @@ private func require(_ condition: @autoclosure () throws -> Bool, _ message: Str
 private func run(
     _ executable: URL,
     _ arguments: [String],
-    succeeds: Bool = true,
+    status: Int32 = 0,
     directory: URL? = nil,
     contains expected: [String] = []
 ) throws -> String {
@@ -38,7 +38,10 @@ private func run(
     try process.run()
     let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
-    try require((process.terminationStatus == 0) == succeeds, "unexpected exit for \(arguments)\n\(output)")
+    try require(
+        process.terminationStatus == status,
+        "unexpected exit \(process.terminationStatus) for \(arguments)\n\(output)"
+    )
     for text in expected {
         try require(output.contains(text), "missing \(text) in output:\n\(output)")
     }
@@ -89,29 +92,32 @@ private func checkComparison(
         contains: ["Warning: Toolchain:", "Baseline time/op", "Interval includes 1×"]
     )
     try require(text.hasPrefix("Unpaired comparison"), "comparison output did not start with its explanation")
-    try run(compare, [baseline.path, baseline.path], succeeds: false, contains: ["same timing run"])
-    try run(compare, [baseline.path, candidate.path, "--help"], contains: ["Usage:"])
+    try run(compare, [baseline.path, baseline.path], status: 1, contains: ["same timing run"])
+    try run(compare, [baseline.path, candidate.path, "--help"], contains: ["USAGE:"])
     try run(
         compare,
         [baseline.path],
-        succeeds: false,
-        contains: ["expected two inputs", "Usage: criterion-compare BASELINE.json CANDIDATE.json\n\nCompare"]
+        status: 64,
+        contains: ["Missing expected argument '<candidate.json>'", "Usage: criterion-compare"]
     )
     try run(
         compare,
         ["--verbose", baseline.path, candidate.path],
-        succeeds: false,
-        contains: ["unknown option: --verbose"]
+        status: 64,
+        contains: ["Unknown option '--verbose'"]
     )
+    let dashedBaseline = directory.appendingPathComponent("--help")
+    try original.write(to: dashedBaseline)
+    try run(compare, ["--", "--help", candidate.path], directory: directory, contains: ["Baseline: --help"])
     try run(
         compare,
         [baseline.path, memory.path],
-        succeeds: false,
+        status: 1,
         contains: ["share no measurement kind"]
     )
     let output = directory.appendingPathComponent("comparison.html")
     let flags = ["-o", output.path, "--renderer", renderer]
-    try run(report, ["--compare", baseline.path, memory.path] + flags, succeeds: false)
+    try run(report, ["--compare", baseline.path, memory.path] + flags, status: 1)
     try require(!FileManager.default.fileExists(atPath: output.path), "invalid comparison published HTML")
     try run(report, ["--compare", baseline.path, candidate.path] + flags)
     let html = try String(contentsOf: output, encoding: .utf8)
@@ -179,7 +185,7 @@ private func checkMemoryComparison(
         "Candidate: not attempted",
         "tracked heap: unavailable",
     ])
-    try run(compare, [baseline.path, baseline.path], succeeds: false, contains: ["same memory run"])
+    try run(compare, [baseline.path, baseline.path], status: 1, contains: ["same memory run"])
 
     let output = directory.appendingPathComponent("memory-comparison.html")
     try run(report, [
@@ -318,7 +324,12 @@ private func checkBundles(
         "plot source must be standalone timing evidence"
     )
     try run(compare, [exported.path, timing.candidate.path], contains: ["Baseline time/op"])
-    try run(plot, [memory.baseline.path, plots.path], succeeds: false, contains: ["plotting requires timing evidence"])
+    try run(
+        plot,
+        [memory.baseline.path, plots.path],
+        status: 1,
+        contains: ["criterion-plot: \(memory.baseline.path): plotting requires timing evidence"]
+    )
 
     let invalid = directory.appendingPathComponent("invalid-bundle.json")
     let badOutput = directory.appendingPathComponent("invalid-bundle.html")
@@ -333,10 +344,15 @@ private func checkBundles(
         var bad = original
         bad[key] = value
         try JSONSerialization.data(withJSONObject: bad).write(to: invalid)
-        try run(report, [invalid.path, "-o", badOutput.path], succeeds: false, contains: [error])
+        try run(
+            report,
+            [invalid.path, "-o", badOutput.path],
+            status: 1,
+            contains: ["criterion-report: \(invalid.path): ", error]
+        )
         try require(!FileManager.default.fileExists(atPath: badOutput.path), "invalid bundle published a report")
     }
-    try run(plot, [invalid.path, plots.path, "--format", "spec"], succeeds: false, contains: [
+    try run(plot, [invalid.path, plots.path, "--format", "spec"], status: 1, contains: [
         "invalid memory document in result bundle",
     ])
 }
@@ -456,18 +472,23 @@ private func check() throws {
     )
 
     let before = try Data(contentsOf: output)
-    try run(executable, [timing.path, "--output", output.path, "--renderer", renderer], succeeds: false)
+    try run(executable, [timing.path, "--output", output.path, "--renderer", renderer], status: 1)
     try require(Data(contentsOf: output) == before, "existing report changed")
+    try run(executable, [timing.path, "-o", output.path, "--force", "--help"], contains: ["USAGE:", "--force"])
+    try run(executable, ["--compare", "-h"], contains: ["USAGE:", "--manifest"])
+    try require(Data(contentsOf: output) == before, "help changed the existing report")
     try run(
         executable,
-        [timing.path, "-o", output.path, "--output", output.path],
-        succeeds: false,
-        contains: ["duplicate option: --output"]
+        ["--compare", timing.path, "-o", output.path],
+        status: 64,
+        contains: ["--compare requires exactly two inputs", "Usage:"]
     )
-    try run(executable, [timing.path, "-o", output.path, "--force", "--help"], contains: ["Usage:", "--force"])
-    try run(executable, ["--compare", "-h"], contains: ["Usage:"])
-    try require(Data(contentsOf: output) == before, "help changed the existing report")
-    try run(executable, [memoryPath.path, "-o", output.path, "-f", "--title", "Replacement"])
+    let superseded = directory.appendingPathComponent("superseded.html")
+    try run(
+        executable,
+        [memoryPath.path, "-o", superseded.path, "-fo", output.path, "--title=Replacement"]
+    )
+    try require(!FileManager.default.fileExists(atPath: superseded.path), "did not use the last output path")
     let replacement = try Data(contentsOf: output)
     try require(
         replacement != before && String(decoding: replacement, as: UTF8.self).contains("<title>Replacement</title>"),
@@ -509,29 +530,29 @@ private func check() throws {
         ["--manifest", manifestPath.path, timing.path],
         ["--title", " "],
         ["--unknown", "x"],
-        ["--manifest", timing.path],
     ] {
-        try run(executable, arguments + ["--output", missing.path], succeeds: false)
+        try run(executable, arguments + ["--output", missing.path], status: 64)
     }
+    try run(executable, ["--manifest", timing.path, "--output", missing.path], status: 1)
 
     let invalid = directory.appendingPathComponent("invalid.json")
     try Data(#"{"schemaVersion":99}"#.utf8).write(to: invalid)
-    try run(executable, [invalid.path, "--output", missing.path], succeeds: false)
+    try run(executable, [invalid.path, "--output", missing.path], status: 1)
 
     let fake = directory.appendingPathComponent("bad-renderer")
     try Data(
         "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'vl-convert 1.9.0'; exit 0; fi\nexit 7\n".utf8
     ).write(to: fake)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-    try run(executable, [timing.path, "--output", missing.path, "--renderer", fake.path], succeeds: false)
+    try run(executable, [timing.path, "--output", missing.path, "--renderer", fake.path], status: 1)
     try require(!FileManager.default.fileExists(atPath: missing.path), "failure published partial HTML")
-    try run(executable, [timing.path, "-o", output.path, "--force", "--renderer", fake.path], succeeds: false)
+    try run(executable, [timing.path, "-o", output.path, "--force", "--renderer", fake.path], status: 1)
     try require(Data(contentsOf: output) == replacement, "failed replacement changed the existing report")
 
     let link = directory.appendingPathComponent("dangling.html")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: missing)
-    try run(executable, [memoryPath.path, "--output", link.path], succeeds: false)
-    try run(executable, [memoryPath.path, "-o", link.path, "--force"], succeeds: false)
+    try run(executable, [memoryPath.path, "--output", link.path], status: 1)
+    try run(executable, [memoryPath.path, "-o", link.path, "--force"], status: 1)
     try require(
         FileManager.default.destinationOfSymbolicLink(atPath: link.path) == missing.path,
         "dangling output link changed"

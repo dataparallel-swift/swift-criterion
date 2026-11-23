@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArgumentParser
 import Criterion
 import CriterionCommandSupport
 import Foundation
@@ -20,22 +21,37 @@ import Foundation
 /// retain the library's benchmark/phase context instead.
 public struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
     /// A readable diagnostic describing the argument error.
-    public let description: String
+    public var description: String {
+        diagnostic.message
+    }
 
-    /// Creates an argument error from a readable diagnostic.
-    ///
-    /// - Parameter description: The problem to report to the command user.
-    init(_ description: String) {
-        self.description = description
+    let diagnostic: CommandArgumentDiagnostic
+
+    init(_ diagnostic: CommandArgumentDiagnostic) {
+        self.diagnostic = diagnostic
     }
 }
 
-struct BenchmarkArguments {
-    enum Action {
-        case measure
-        case help
-        case list
-        case smoke
+struct BenchmarkArguments: ParsableCommand {
+    static var configuration: CommandConfiguration {
+        CommandConfiguration(
+            commandName: EmbeddedCommandName.current ?? "timing-benchmarks",
+            abstract: "Run a suite of timing benchmarks.",
+            discussion: """
+            Calibration can overshoot the threshold or stop below it at a configured limit.
+            Sample durations and total run time are not bounded by --target-ms.
+
+            Completed results stream once to stdout. Running status and DEBUG warnings
+            use stderr. Comparison results arrive together after the group completes.
+
+            Choose one of --compact and --detailed. These affect only human-readable
+            timing output. Detailed percentiles describe batch averages, not individual
+            invocation latencies.
+
+            Publication failure exits nonzero. Complete JSON is saved to a recovery file
+            in the system temporary directory, or printed to stderr if recovery fails.
+            """
+        )
     }
 
     enum View {
@@ -43,156 +59,150 @@ struct BenchmarkArguments {
         case detailed
     }
 
-    var view: View = .compact
-    var action: Action = .measure
+    @Flag(help: "List selected names without setup.")
+    var list = false
+
+    @Option(name: .customLong("filter"), help: "Select literal name substrings (repeat for OR).")
     var filters: [String] = []
-    var smokeIterations = 1
-    var configuration = BenchmarkConfiguration.standard
-    var comparisonSeed: UInt64?
-    var output: String?
+
+    @Flag(help: "Show aligned timing rows (default).")
+    var compact = false
+
+    @Flag(help: "Show timing, fit, batch distribution and collection details.")
+    var detailed = false
+
+    @Flag(help: "Execute without timing or statistical analysis.")
+    var smoke = false
+
+    @Option(help: "Operations per smoke case (default: 1).")
+    var smokeIterations: Int?
+
+    @Option(help: "Statistical batches per case (default: 40, minimum: 5).")
+    var samples: Int?
+
+    @Option(help: "Calibration threshold in milliseconds for the largest batch (default: 100).")
+    var targetMs: Double?
+
+    @Option(help: "Unmeasured warmup operations (default: 1).")
+    var warmup: Int?
+
+    @Option(help: "Bootstrap draws (default: 2000).")
+    var resamples: Int?
+
+    @Option(help: "Maximum slope-bootstrap attempts.")
+    var bootstrapAttempts: Int?
+
+    @Option(help: "Multiplier schedule seed (decimal or 0x hexadecimal UInt64).", transform: parseSeed)
+    var seed: UInt64?
+
+    @Option(help: "Bootstrap seed (decimal or 0x hexadecimal UInt64).", transform: parseSeed)
+    var bootstrapSeed: UInt64?
+
+    @Option(help: "Member-order seed (decimal or 0x hexadecimal UInt64).", transform: parseSeed)
+    var roundSeed: UInt64?
+
+    @Option(help: "Hard operation count per batch.")
+    var maxIterations: Int?
+
+    @Option(help: "Calibration batch budget.")
+    var maxCalibrationBatches: Int?
+
+    @Flag(name: "-f --force", help: "Atomically replace result JSON (requires --output).")
     var overwrite = false
 
-    init(_ arguments: [String]) throws {
-        var values: [String: String] = [:]
-        var seen = Set<String>()
-        var actions = 0
-        var index = 0
-        let valueOptions: Set = [
-            "--filter",
-            "--smoke-iterations",
-            "--samples",
-            "--target-ms",
-            "--warmup",
-            "--resamples",
-            "--bootstrap-attempts",
-            "--seed",
-            "--bootstrap-seed",
-            "--round-seed",
-            "--max-iterations",
-            "--max-calibration-batches",
-            "--output",
-        ]
+    @Option(name: .shortAndLong, help: "Publish JSON on success. Preflight checks for a new destination by default.")
+    var output: String?
 
-        while index < arguments.count {
-            let option = CommandOption.canonical(arguments[index])
-            guard option == "--filter" || seen.insert(option).inserted else {
-                throw BenchmarkCommandError("duplicate option: \(option)")
+    var view: View {
+        detailed ? .detailed : .compact
+    }
+
+    private(set) var benchmarkConfiguration = BenchmarkConfiguration.standard
+
+    mutating func validate() throws {
+        guard !list || !smoke else { throw ValidationError("Choose one of --list and --smoke.") }
+        guard !compact || !detailed else { throw ValidationError("Choose one of --compact and --detailed.") }
+        guard !filters.contains("") else { throw ValidationError("--filter must not be empty.") }
+        if let smokeIterations {
+            guard smoke else { throw ValidationError("--smoke-iterations requires --smoke.") }
+            guard (1 ... ((1 << 53) - 1)).contains(smokeIterations) else {
+                throw ValidationError("--smoke-iterations (\(smokeIterations)) must be in 1...(2^53 - 1).")
             }
-            switch option {
-            case "--force":
-                overwrite = true
-            case "--compact", "--detailed":
-                guard !seen.contains(option == "--compact" ? "--detailed" : "--compact") else {
-                    throw BenchmarkCommandError("choose one of --compact and --detailed")
-                }
-                view = option == "--compact" ? .compact : .detailed
-            case "--help":
-                action = .help
-                actions += 1
-            case "--list":
-                action = .list
-                actions += 1
-            case "--smoke":
-                action = .smoke
-                actions += 1
-            default:
-                guard valueOptions.contains(option) else { throw BenchmarkCommandError("unknown option: \(option)") }
-                index += 1
-                guard index < arguments.count, !CommandOption.isOption(arguments[index]) else {
-                    throw BenchmarkCommandError("missing value for \(option)")
-                }
-                let value = arguments[index]
-                if option == "--filter" {
-                    guard !value.isEmpty else { throw BenchmarkCommandError("filter must not be empty") }
-                    filters.append(value)
-                } else {
-                    values[option] = value
-                }
-            }
-            index += 1
         }
-
-        guard actions <= 1 else { throw BenchmarkCommandError("choose one of --help, --list and --smoke") }
-        if action == .help {
-            return
+        if overwrite, list || smoke || output == nil {
+            throw ValidationError("--force requires --output and a full run.")
         }
-        if action != .smoke, values["--smoke-iterations"] != nil {
-            throw BenchmarkCommandError("--smoke-iterations requires --smoke")
+        if let output, output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ValidationError("--output requires a nonblank path.")
         }
-        if action != .measure, values.keys.contains(where: { $0 != "--smoke-iterations" }) {
-            throw BenchmarkCommandError("measurement/output options require a full run")
-        }
-
-        func integer(_ name: String, _ fallback: Int) throws -> Int {
-            guard let value = values[name] else { return fallback }
-            guard let parsed = Int(value) else { throw BenchmarkCommandError("invalid integer for \(name): \(value)") }
-            return parsed
-        }
-        func seed(_ name: String, _ fallback: UInt64) throws -> UInt64 {
-            guard let value = values[name] else { return fallback }
-            let hexadecimal = value.hasPrefix("0x") || value.hasPrefix("0X")
-            let digits = hexadecimal ? String(value.dropFirst(2)) : value
-            let alphabet = hexadecimal ? "0123456789abcdefABCDEF" : "0123456789"
-            guard digits.utf8.allSatisfy({ alphabet.utf8.contains($0) }),
-                  let parsed = UInt64(digits, radix: hexadecimal ? 16 : 10)
+        if list || smoke {
+            guard samples == nil,
+                  targetMs == nil,
+                  warmup == nil,
+                  resamples == nil,
+                  bootstrapAttempts == nil,
+                  seed == nil,
+                  bootstrapSeed == nil,
+                  roundSeed == nil,
+                  maxIterations == nil,
+                  maxCalibrationBatches == nil,
+                  output == nil
             else {
-                throw BenchmarkCommandError("invalid unsigned seed for \(name): \(value)")
+                throw ValidationError("Measurement and output options require a full run.")
             }
-            return parsed
+        } else {
+            benchmarkConfiguration = try makeConfiguration()
         }
+    }
 
-        smokeIterations = try integer("--smoke-iterations", 1)
-        guard smokeIterations > 0, smokeIterations <= (1 << 53) - 1 else {
-            throw BenchmarkCommandError("--smoke-iterations (\(smokeIterations)) must be in 1...(2^53 - 1)")
-        }
-
+    private func makeConfiguration() throws -> BenchmarkConfiguration {
         let defaults = BenchmarkConfiguration.standard
         var target = defaults.targetSampleNanoseconds
-        if let value = values["--target-ms"] {
-            guard let milliseconds = Double(value),
-                  milliseconds.isFinite,
-                  milliseconds * 1_000_000 >= 1,
-                  milliseconds * 1_000_000 < Double(UInt64.max)
-            else {
-                throw BenchmarkCommandError("invalid --target-ms: \(value)")
+        if let targetMs {
+            let nanoseconds = targetMs * 1_000_000
+            guard nanoseconds >= 1, nanoseconds < Double(UInt64.max) else {
+                throw ValidationError(
+                    "--target-ms (\(targetMs)) must represent at least one nanosecond and fit in UInt64."
+                )
             }
-            target = UInt64(milliseconds * 1_000_000)
+            target = UInt64(nanoseconds)
         }
-        let resamples = try integer("--resamples", defaults.statistics.resamples)
+        let resamples = resamples ?? defaults.statistics.resamples
         let (attempts, overflow) = resamples.multipliedReportingOverflow(by: 10)
         guard !overflow else {
-            throw BenchmarkCommandError("--resamples (\(resamples)) overflows the default bootstrap attempt budget")
+            throw ValidationError("--resamples (\(resamples)) overflows the default bootstrap attempt budget.")
         }
         do {
             let statistics = try StatisticsConfiguration(
                 resamples: resamples,
-                maximumAttempts: integer("--bootstrap-attempts", max(defaults.statistics.maximumAttempts, attempts)),
-                seed: seed("--bootstrap-seed", defaults.statistics.seed)
+                maximumAttempts: bootstrapAttempts ?? max(defaults.statistics.maximumAttempts, attempts),
+                seed: bootstrapSeed ?? defaults.statistics.seed
             )
-            configuration = try .init(
-                samples: integer("--samples", defaults.samples),
+            return try .init(
+                samples: samples ?? defaults.samples,
                 targetSampleNanoseconds: target,
                 batchMultipliers: defaults.batchMultipliers,
-                warmupIterations: integer("--warmup", defaults.warmupIterations),
-                maximumCalibrationBatches: integer("--max-calibration-batches", defaults.maximumCalibrationBatches),
-                maximumIterationsPerBatch: integer("--max-iterations", defaults.maximumIterationsPerBatch),
-                scheduleSeed: seed("--seed", defaults.scheduleSeed),
+                warmupIterations: warmup ?? defaults.warmupIterations,
+                maximumCalibrationBatches: maxCalibrationBatches ?? defaults.maximumCalibrationBatches,
+                maximumIterationsPerBatch: maxIterations ?? defaults.maximumIterationsPerBatch,
+                scheduleSeed: seed ?? defaults.scheduleSeed,
                 statistics: statistics
             )
         } catch let BenchmarkError.invalidConfiguration(field, value, requirement) {
-            throw BenchmarkCommandError("\(Self.option(for: field)) (\(value)) \(requirement)")
+            throw ValidationError("\(Self.option(for: field)) (\(value)) \(requirement)")
         }
+    }
 
-        if values["--round-seed"] != nil {
-            comparisonSeed = try seed("--round-seed", 0)
+    private static func parseSeed(_ value: String) throws -> UInt64 {
+        let hexadecimal = value.hasPrefix("0x") || value.hasPrefix("0X")
+        let digits = hexadecimal ? String(value.dropFirst(2)) : value
+        let alphabet = hexadecimal ? "0123456789abcdefABCDEF" : "0123456789"
+        guard digits.utf8.allSatisfy({ alphabet.utf8.contains($0) }),
+              let seed = UInt64(digits, radix: hexadecimal ? 16 : 10)
+        else {
+            throw ValidationError("Expected a decimal or 0x hexadecimal UInt64.")
         }
-        output = values["--output"]
-        if overwrite, action != .measure || output == nil {
-            throw BenchmarkCommandError("--force requires --output and a full run")
-        }
-        if let output, output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw BenchmarkCommandError("output path must not be empty")
-        }
+        return seed
     }
 
     private static func option(for field: BenchmarkError.ConfigurationField) -> String {
