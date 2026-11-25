@@ -123,22 +123,24 @@ sync/async cost equivalence.
 
 ## Standalone timing workers
 
-The timing command plans independent occurrences and complete comparisons as
+The timing command plans independent occurrences and whole comparisons as
 collection units. Each worker re-enters the executable, reconstructs its
 definitions and checks their ordered manifest against the parent's before setup.
-The request identifies the unit by position, since names can repeat. The usual
-suite runner executes that unit on the worker's caller isolation. A comparison
-runs all of its calibration and matched rounds in one worker.
+The request identifies the unit and, when needed, a member by position, since
+names can repeat. The usual suite runner collects on the worker's caller
+isolation. A fully supported comparison runs calibration and matched rounds in
+one worker. If any member is unsupported, the parent collects each supported
+member in its own worker and assembles the comparison with no rounds.
 
 Launch, transport and validation sit outside the timing boundary, but not
 outside the heap history a case starts from: a worker decodes its request where
 an in-process run parses arguments. Workers run sequentially and return
 evidence through private files. The parent launches its own executable's
 resolved path rather than resolving argv[0]; replacing that file during a run
-changes later workers, and only their definitions are checked. Units with only
-unsupported members are recorded in the parent without a worker. The parent
-validates each unit before displaying it and assembles the final batch timeline
-in launch order. An execution or worker failure aborts collection. See the
+changes later workers, and only their definitions are checked. The parent
+records unsupported members itself, validates each complete unit before
+displaying it, and assembles the final batch timeline in launch order. An
+execution or worker failure aborts collection. See the
 [command guide](../Sources/CriterionTimingCLI/CriterionTimingCLI.docc/UsingCommand.md)
 for filtering, `--in-process` and publication behavior.
 

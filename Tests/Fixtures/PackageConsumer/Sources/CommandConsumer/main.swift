@@ -78,11 +78,22 @@ let later = Benchmark("later", setup: {
     return value + 1
 }
 
-let suite = try BenchmarkSuite(benchmarks: [
-    first,
-    later,
-    .unsupported("gpu", reason: "fixture has no backend"),
-])
+let gpu = Benchmark.unsupported("gpu", reason: "fixture has no backend")
+let suspending = Benchmark("first", description: "suspending contender") {
+    await Task.yield()
+    return 8
+}
+
+let comparisons: [BenchmarkComparison] = if ProcessInfo.processInfo.environment["CRITERION_COMPARISONS"] == "1" {
+    [
+        .init("mixed", description: "fixture comparison", baseline: first, contenders: [gpu, later, suspending]),
+        .init("unavailable", baseline: gpu, contenders: [gpu]),
+    ]
+} else {
+    []
+}
+
+let suite = try BenchmarkSuite(benchmarks: [first, later, gpu], comparisons: comparisons)
 
 func contextSuite(isolation: isolated (any Actor)?) throws -> BenchmarkSuite {
     func checkContext() {

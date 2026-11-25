@@ -64,10 +64,11 @@ model, like the toolchain, is either known or has an explicit unavailable reason
 A collection identity comprises a generated run UUID, a logical process UUID
 for the loaded library instance, and a Unix wall-clock start time. With
 `inProcess` policy, every measurement has the document's identity. With
-`freshWorkers` policy, the document identifies the parent invocation and each
-measured collection unit has a distinct worker identity. All measured members
-of a comparison share that identity. `firstBatchThread` records whether a case
-entered its first statistical batch on the `main` or a `secondary` OS thread, and
+`freshWorkers` policy, the document identifies the parent invocation. Each
+independent measurement and each comparison with matched rounds has a distinct
+worker identity. Members share a worker identity only in comparisons with
+matched rounds. `firstBatchThread` records whether a case entered its first
+statistical batch on the `main` or a `secondary` OS thread, and
 `firstBatchProcessThreadCount` records the process's OS thread count at that
 point where the platform reports it. Monotonic elapsed timing is independent of
 the wall clock.

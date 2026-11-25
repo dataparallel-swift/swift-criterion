@@ -51,9 +51,8 @@ struct TimingUnitDescriptor: Codable, Equatable, Sendable {
         }
     }
 
-    /// No member has setup or measurement, so collection needs no worker.
-    var isUnsupported: Bool {
-        members.allSatisfy { $0.unsupportedReason != nil }
+    var hasUnsupportedMember: Bool {
+        members.contains { $0.unsupportedReason != nil }
     }
 }
 
@@ -61,6 +60,7 @@ private struct WorkerRequest: Codable {
     let version: Int
     let manifest: [TimingUnitDescriptor]
     let unit: Int
+    let member: Int?
     let configuration: BenchmarkConfiguration
     let comparisonSeed: UInt64?
     let resultURL: URL
@@ -81,37 +81,25 @@ private struct WorkerResult: Codable {
 
     func validate(against request: WorkerRequest) throws {
         let unit = request.manifest[request.unit]
-        guard benchmarks.count == unit.members.count else {
+        let members = request.member.map { [unit.members[$0]] } ?? unit.members
+        guard benchmarks.count == members.count else {
             throw TimingWorkerError("worker result has an unexpected member count")
         }
-        for (record, expected) in zip(benchmarks, unit.members) {
-            let actual: TimingUnitDescriptor.Member
-            switch record.outcome {
-            case let .measured(result):
-                guard result.configuration == request.configuration,
-                      result.identity == identity
-                else {
-                    throw TimingWorkerError("worker measurement does not match its request or identity")
-                }
-                actual = .init(
-                    name: record.name,
-                    description: record.description,
-                    execution: result.execution,
-                    unsupportedReason: nil
-                )
-            case let .unsupported(reason):
-                actual = .init(
-                    name: record.name,
-                    description: record.description,
-                    execution: nil,
-                    unsupportedReason: reason
-                )
+        for (record, expected) in zip(benchmarks, members) {
+            guard let result = record.result,
+                  result.configuration == request.configuration,
+                  result.identity == identity
+            else {
+                throw TimingWorkerError("worker measurement does not match its request or identity")
             }
-            guard actual == expected else {
+            guard record.name == expected.name,
+                  record.description == expected.description,
+                  result.execution == expected.execution
+            else {
                 throw TimingWorkerError("worker result does not match requested member \(expected.name)")
             }
         }
-        if let expected = unit.comparison {
+        if request.member == nil, let expected = unit.comparison {
             guard comparisons.count == 1,
                   let comparison = comparisons.first,
                   comparison.name == unit.name,
@@ -155,8 +143,26 @@ extension BenchmarkCommand {
             else {
                 throw TimingWorkerError("parent/worker timing manifest mismatch; definitions must be deterministic")
             }
+            let unit = request.manifest[request.unit]
+            let selection: BenchmarkSuite
+            if let member = request.member {
+                let definitions = units[request.unit].definitions
+                guard unit.comparison != nil,
+                      unit.hasUnsupportedMember,
+                      definitions.indices.contains(member),
+                      definitions[member].unsupportedReason == nil
+                else {
+                    throw TimingWorkerError("invalid timing worker member selection")
+                }
+                selection = try BenchmarkSuite(benchmarks: [definitions[member]])
+            } else {
+                guard !unit.hasUnsupportedMember else {
+                    throw TimingWorkerError("invalid timing worker unit selection")
+                }
+                selection = try BenchmarkSuite(units: [units[request.unit]])
+            }
             let result = try await BenchmarkRunner.runAsync(
-                BenchmarkSuite(units: [units[request.unit]]),
+                selection,
                 configuration: request.configuration,
                 comparisonSeed: request.comparisonSeed,
                 isolation: isolation
@@ -172,14 +178,13 @@ extension BenchmarkCommand {
 
     static func collectInWorkers(
         executable: URL,
-        units: [BenchmarkCollectionUnit],
         manifest: [TimingUnitDescriptor],
         selection: [Int],
         configuration: BenchmarkConfiguration,
         comparisonSeed: UInt64?,
         provenance: BenchmarkProvenance,
         progress: (BenchmarkProgressEvent) -> Void,
-        isolation: isolated (any Actor)?
+        isolation _: isolated (any Actor)?
     ) async throws -> BenchmarkDocument {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "criterion-timing-\(UUID().uuidString)",
@@ -197,43 +202,78 @@ extension BenchmarkCommand {
         var comparisons: [BenchmarkComparisonRecord] = []
         for unit in selection {
             try Task.checkCancellation()
-            let name = manifest[unit].name
-            progress(.started(name: name))
-            let request = WorkerRequest(
-                version: 1,
-                manifest: manifest,
-                unit: unit,
-                configuration: configuration,
-                comparisonSeed: comparisonSeed,
-                resultURL: directory.appendingPathComponent("\(unit).result.json")
-            )
-            do {
-                let result: WorkerResult = if manifest[unit].isUnsupported {
-                    try await WorkerResult(BenchmarkRunner.runAsync(
-                        BenchmarkSuite(units: [units[unit]]),
-                        configuration: configuration,
-                        comparisonSeed: comparisonSeed,
-                        isolation: isolation
-                    ))
-                } else {
-                    try await WorkerProcess.exchange(
-                        request,
-                        as: WorkerResult.self,
-                        executable: executable,
-                        flag: workerFlag,
-                        requestURL: directory.appendingPathComponent("\(unit).request.json"),
-                        resultURL: request.resultURL
-                    )
-                }
+            let descriptor = manifest[unit]
+            progress(.started(name: descriptor.name))
+
+            func launch(member: Int? = nil) async throws -> WorkerResult {
+                let stem = member.map { "\(unit).\($0)" } ?? "\(unit)"
+                let request = WorkerRequest(
+                    version: 1,
+                    manifest: manifest,
+                    unit: unit,
+                    member: member,
+                    configuration: configuration,
+                    comparisonSeed: comparisonSeed,
+                    resultURL: directory.appendingPathComponent("\(stem).result.json")
+                )
+                let result = try await WorkerProcess.exchange(
+                    request,
+                    as: WorkerResult.self,
+                    executable: executable,
+                    flag: workerFlag,
+                    requestURL: directory.appendingPathComponent("\(stem).request.json"),
+                    resultURL: request.resultURL
+                )
                 try result.validate(against: request)
+                return result
+            }
+
+            // Names the member whose worker failed when a unit launches several.
+            var launching: Int?
+            do {
+                var records: [BenchmarkRecord] = []
+                var timeline: [BenchmarkExecutionReference] = []
+                var groups: [BenchmarkComparisonRecord] = []
+                if descriptor.hasUnsupportedMember {
+                    for (index, member) in descriptor.members.enumerated() {
+                        if let reason = member.unsupportedReason {
+                            try records.append(.init(
+                                unsupported: member.name,
+                                description: member.description,
+                                reason: reason
+                            ))
+                        } else {
+                            launching = index
+                            let result = try await launch(member: index)
+                            launching = nil
+                            records += result.benchmarks
+                            timeline += result.executionOrder
+                        }
+                    }
+                    if let comparison = descriptor.comparison {
+                        groups.append(.init(
+                            name: descriptor.name,
+                            description: comparison.description,
+                            baselineID: records[0].id,
+                            contenderIDs: records.dropFirst().map(\.id),
+                            rounds: [],
+                            ordering: .shuffledRoundsV1(seed: comparisonSeed ?? comparison.seed)
+                        ))
+                    }
+                } else {
+                    let result = try await launch()
+                    records = result.benchmarks
+                    timeline = result.executionOrder
+                    groups = result.comparisons
+                }
 
                 // Validate each unit before display; the final document checks identities across units.
                 let document = try BenchmarkDocument(
                     provenance: provenance,
                     processPolicy: .freshWorkers,
-                    benchmarks: result.benchmarks,
-                    executionOrder: result.executionOrder,
-                    comparisons: result.comparisons
+                    benchmarks: records,
+                    executionOrder: timeline,
+                    comparisons: groups
                 )
                 try Task.checkCancellation()
                 benchmarks += document.benchmarks
@@ -247,7 +287,8 @@ extension BenchmarkCommand {
             } catch is CancellationError, WorkerProcess.Error.interrupted {
                 throw CancellationError()
             } catch {
-                throw TimingWorkerError("\(name) [collection unit \(unit + 1)]: \(error)")
+                let member = launching.map { ", member \($0 + 1)" } ?? ""
+                throw TimingWorkerError("\(descriptor.name) [collection unit \(unit + 1)\(member)]: \(error)")
             }
         }
         let document = try BenchmarkDocument(

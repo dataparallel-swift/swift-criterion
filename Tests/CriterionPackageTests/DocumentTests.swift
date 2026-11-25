@@ -163,9 +163,10 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
         )
     }
 
+    let freshWorker = "each independent measurement or matched comparison requires a fresh worker identity"
     for (row, identity, message) in [
-        (0, parent, "each collection unit requires a fresh worker identity"),
-        (0, worker, "each collection unit requires a fresh worker identity"),
+        (0, parent, freshWorker),
+        (0, worker, freshWorker),
         (2, individual, "comparison members must share a worker identity"),
     ] {
         #expect(throws: BenchmarkDocumentError.invalid(message)) {
@@ -181,6 +182,23 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
             benchmarks: records,
             executionOrder: interleaved,
             comparisons: [comparison]
+        )
+    }
+
+    let unsupported = try BenchmarkRecord(unsupported: "unsupported", reason: "missing backend")
+    let unmatched = BenchmarkComparisonRecord(
+        name: "unmatched",
+        baselineID: a.id,
+        contenderIDs: [unsupported.id, b.id],
+        rounds: []
+    )
+    #expect(throws: BenchmarkDocumentError.invalid(freshWorker)) {
+        try BenchmarkDocument(
+            provenance: suite.provenance,
+            processPolicy: .freshWorkers,
+            benchmarks: [records[1], unsupported, records[2]],
+            executionOrder: references(a) + references(b),
+            comparisons: [unmatched]
         )
     }
 }

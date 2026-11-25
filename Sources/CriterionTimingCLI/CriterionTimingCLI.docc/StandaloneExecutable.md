@@ -35,9 +35,10 @@ swift build -c release --product TimingBenchmarks
 
 `swift build -c release --show-bin-path` reports the binary directory if your
 configuration uses another location. ``BenchmarkCommand/usage`` describes flags.
-A standalone timing run launches the same executable once per independent
-benchmark or complete comparison. Make definitions reproducible across launches
-and put fixture construction in `setup`. Use `--in-process` when your suite
+A standalone timing run launches the same executable again in fresh workers;
+<doc:UsingCommand#Choose-output-and-progress> describes which measurements share
+a process. Make definitions reproducible across launches and put fixture
+construction in `setup`. Use `--in-process` when your suite
 deliberately shares process state, or under a debugger or profiler that does not
 follow child processes.
 A smoke run performs fixed-count work without timing or statistical output.

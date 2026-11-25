@@ -41,7 +41,9 @@ struct BenchmarkArguments: ParsableCommand {
             Calibration can overshoot the threshold or stop below it at a configured limit.
             Sample durations and total run time are not bounded by --target-ms.
 
-            Standalone timing runs use one fresh process per benchmark or comparison.
+            Standalone timing runs use one fresh process per independent measurement
+            or matched comparison. If any comparison member is unsupported, each
+            supported member is measured independently.
             A filter that matches any comparison member selects the whole comparison.
             Use --in-process under a debugger or profiler that ignores child processes.
 

@@ -23,7 +23,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     public enum ProcessPolicy: String, Codable, Sendable {
         /// All measurements were collected in the document's process.
         case inProcess
-        /// Each independent occurrence or comparison was collected in its own process.
+        /// Each independent measurement or matched comparison used a distinct process.
         case freshWorkers
     }
 
@@ -292,7 +292,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         comparisons: [BenchmarkComparisonRecord]
     ) throws {
         var groups: [UUID: UUID] = [:]
-        for comparison in comparisons {
+        for comparison in comparisons where !comparison.rounds.isEmpty {
             for contender in comparison.contenderIDs {
                 groups[contender] = comparison.baselineID
             }
@@ -308,7 +308,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
             } else {
                 try requireDocument(
                     processes.insert(result.identity.processID).inserted && runs.insert(result.identity.runID).inserted,
-                    "each collection unit requires a fresh worker identity"
+                    "each independent measurement or matched comparison requires a fresh worker identity"
                 )
                 workers[unit] = result.identity
             }

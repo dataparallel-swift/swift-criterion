@@ -213,7 +213,6 @@ public enum BenchmarkCommand {
             let command = Task {
                 try await collectInWorkers(
                     executable: executable,
-                    units: units,
                     manifest: manifest,
                     selection: selection,
                     configuration: configuration,
@@ -244,9 +243,10 @@ public enum BenchmarkCommand {
 
     /// Runs the executable interface using process arguments and terminal output.
     ///
-    /// Runs each independent occurrence or whole comparison in a fresh worker by
-    /// default. The executable's entry point reconstructs the same definitions in
-    /// every worker. `--in-process` collects in the caller's process.
+    /// Runs each independent measurement or matched comparison in a fresh worker
+    /// by default. Comparisons with unsupported members measure each supported
+    /// occurrence independently. The executable reconstructs the same definitions
+    /// in every worker. `--in-process` collects in the caller's process.
     /// Streams completed results once to stdout and running status/warnings to stderr.
     /// Usage errors exit 64. Execution and publication failures exit 1. Publication failure
     /// attempts complete JSON recovery in temporary storage, then on stderr if needed.

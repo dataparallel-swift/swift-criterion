@@ -69,11 +69,14 @@ executes the selected definitions in-process.
 The executable exits with status 64 for usage errors and 1 for execution or
 publication failure. `run` returns help as text and throws argument errors.
 
-For full timing runs, `main` launches one fresh process per independent case or
-comparison, sequentially. Use `--in-process` to run the selection in one process,
-including under a debugger or profiler that does not follow child processes.
-Fresh workers separate allocator and runtime history between cases. Members of a
-comparison share process state and run in matched rounds. Unsupported cases need
+For full timing runs, `main` launches one fresh process per independent
+measurement or matched comparison, sequentially. Use `--in-process` to run the
+selection in one process, including under a debugger or profiler that does not
+follow child processes.
+Fresh workers separate allocator and runtime history between independent
+measurements. A fully supported comparison shares process state across matched
+rounds. If any member is unsupported, each supported member gets its own
+worker and the comparison reports no matched ratio. Unsupported cases need
 no worker. Interruption stops collection without publishing a document.
 
 `main` reads argv, writes “Running …” status to stderr, and streams each completed

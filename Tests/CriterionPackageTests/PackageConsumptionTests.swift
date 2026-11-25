@@ -79,7 +79,8 @@ private func invoke(
 /// cannot fill a pipe while the parent drains stdout.
 private func invokeStreamingCommand(
     _ arguments: [String],
-    scratch: URL
+    scratch: URL,
+    environment: [String: String] = [:]
 ) throws -> (status: Int32, output: String, diagnostics: String) {
     let errorURL = scratch.appendingPathComponent("stderr.txt")
     try Data().write(to: errorURL)
@@ -89,6 +90,7 @@ private func invokeStreamingCommand(
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = arguments
+    process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, supplied in supplied }
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = errors
@@ -156,6 +158,8 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(document.processPolicy == .freshWorkers)
     let processIDs = Set(document.benchmarks.compactMap { $0.result?.identity.processID })
     #expect(processIDs.count == 2 && !processIDs.contains(document.provenance.identity.processID))
+
+    try verifyUnmatchedComparison(executable: executable, arguments: arguments, scratch: scratch)
 
     // A launcher can pass a bare argv[0] that is not on PATH. Workers must not run code after main.
     let renamed = try invoke(
@@ -294,6 +298,76 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     }
 }
 
+private func verifyUnmatchedComparison(executable: String, arguments: [String], scratch: URL) throws {
+    let environment = ["CRITERION_COMPARISONS": "1"]
+    // Even a filter that only matches the unsupported member selects the whole group.
+    let selected = [executable] + arguments + ["--filter", "mixed/gpu", "--round-seed", "42"]
+    for inProcess in [false, true] {
+        let flags = inProcess ? ["--in-process"] : []
+        let output = scratch.appendingPathComponent("mixed-\(inProcess).json")
+        let execution = try invokeStreamingCommand(
+            selected + flags + ["--output", output.path],
+            scratch: scratch,
+            environment: environment
+        )
+        try #require(execution.status == 0, "\(execution.diagnostics)\n\(execution.output)")
+        #expect(execution.diagnostics.split(separator: "\n") == ["Running mixed…"])
+        let rows = execution.output.split(separator: "\n").filter { $0.hasPrefix("mixed/") }
+        #expect(rows.map { $0.split(separator: " ")[0] } == ["mixed/first", "mixed/gpu", "mixed/later", "mixed/first"])
+        #expect(rows.first?.hasPrefix("mixed/first [occurrence 1]") == true)
+        #expect(rows.last?.hasPrefix("mixed/first [occurrence 4]") == true)
+
+        let document = try BenchmarkDocument.read(from: output)
+        #expect(document.processPolicy == (inProcess ? .inProcess : .freshWorkers))
+        #expect(document.benchmarks.map(\.name) == ["mixed/first", "mixed/gpu", "mixed/later", "mixed/first"])
+        let measured = document.benchmarks.compactMap(\.result)
+        #expect(measured.map(\.name) == ["mixed/first", "mixed/later", "mixed/first"])
+        #expect(measured.map(\.execution) == [.synchronous, .synchronous, .asynchronous])
+        #expect(measured.last?.description == "suspending contender")
+        let processIDs = Set(measured.map(\.identity.processID))
+        let parent = document.provenance.identity.processID
+        if inProcess {
+            #expect(processIDs == [parent])
+        } else {
+            #expect(processIDs.count == 3 && !processIDs.contains(parent))
+        }
+        #expect(document.executionOrder.map(\.benchmarkID) == measured.flatMap { m in m.samples.map { _ in m.id } })
+
+        let group = try #require(document.comparisons.first)
+        #expect(document.comparisons.count == 1 && group.name == "mixed" && group.description == "fixture comparison")
+        #expect([group.baselineID] + group.contenderIDs == document.benchmarks.map(\.id))
+        #expect(group.rounds.isEmpty && group.ordering == .shuffledRoundsV1(seed: 42))
+        #expect(document.comparisonEstimates.count == group.contenderIDs.count)
+        for estimate in document.comparisonEstimates {
+            if case .available = estimate.estimate {
+                Issue.record("expected an unavailable estimate for the unmatched comparison")
+            }
+        }
+    }
+
+    // A failed member's worker is named by position, and the group publishes nothing.
+    for (variable, message) in [
+        ("CRITERION_FAIL_LATER", "mixed [collection unit 4, member 3]: mixed/later failed during warmup"),
+        ("CRITERION_TERMINATE_WORKER", "mixed [collection unit 4, member 3]: worker exited with signal 15"),
+    ] {
+        let output = scratch.appendingPathComponent("mixed-\(variable).json")
+        let failure = try invokeStreamingCommand(
+            selected + ["--output", output.path],
+            scratch: scratch,
+            environment: environment.merging([variable: "1"]) { _, supplied in supplied }
+        )
+        #expect(failure.status == 1 && failure.diagnostics.contains(message), "\(failure.diagnostics)")
+        #expect(failure.output.isEmpty && !FileManager.default.fileExists(atPath: output.path))
+    }
+
+    let unavailable = try invoke(
+        [executable] + arguments + ["--filter", "unavailable/gpu"],
+        environment: environment.merging(["CRITERION_CHANGE_MANIFEST": "1"]) { _, supplied in supplied }
+    )
+    // Re-entering the executable would cause a manifest mismatch.
+    #expect(unavailable.status == 0 && unavailable.output.contains("comparison unavailable"), "\(unavailable.output)")
+}
+
 @Test
 func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
     let root = URL(fileURLWithPath: #filePath)
@@ -360,5 +434,8 @@ func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
         let selectedDocument = try BenchmarkDocument.read(from: selectedOutput)
         #expect(selectedDocument.benchmarks.map(\.name) == members.map(\.name))
         #expect(selectedDocument.comparisons.first?.rounds.count == 5)
+        let identities = Set(selectedDocument.benchmarks.compactMap { $0.result?.identity })
+        #expect(identities.count == 1)
+        #expect(identities.contains(selectedDocument.provenance.identity) == flags.contains("--in-process"))
     }
 }
