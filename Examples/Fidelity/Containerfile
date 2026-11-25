@@ -1,0 +1,6 @@
+# Noble Swift image with jemalloc for the optional allocator probe.
+ARG SWIFT_VERSION=6.3.3
+FROM docker.io/library/swift:${SWIFT_VERSION}-noble
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libjemalloc-dev \
+    && rm -rf /var/lib/apt/lists/*
