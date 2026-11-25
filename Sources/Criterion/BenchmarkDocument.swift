@@ -16,9 +16,17 @@ import Foundation
 
 /// A complete successful run. Failed suites throw rather than publish partial
 /// documents. Initializers and decoding validate evidence and recompute analysis.
-/// Schema 1 uses named enum tags and decimal strings for UInt64 evidence; other
-/// versions are rejected without migration. See <doc:PersistingResults>.
+/// Schema 1 records the process policy, uses named enum tags and represents
+/// UInt64 evidence as decimal strings. See <doc:PersistingResults>.
 public struct BenchmarkDocument: Codable, Sendable, Equatable {
+    /// How the command or library assigned collection units to processes.
+    public enum ProcessPolicy: String, Codable, Sendable {
+        /// All measurements were collected in the document's process.
+        case inProcess
+        /// Each independent occurrence or comparison was collected in its own process.
+        case freshWorkers
+    }
+
     /// The only schema version accepted by this reader.
     public static let currentSchemaVersion = 1
     /// The version of the persisted document format.
@@ -27,6 +35,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     public let method: BenchmarkMethod
     /// The run identity and caller-supplied build and environment evidence.
     public let provenance: BenchmarkProvenance
+    /// The allocation of collection units to processes.
+    public let processPolicy: ProcessPolicy
     /// Measured and unsupported records in declaration order.
     public let benchmarks: [BenchmarkRecord]
     /// The actual sequence of measured batch references.
@@ -40,6 +50,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     ///
     /// - Parameters:
     ///   - provenance: Source, build and environment evidence for this run.
+    ///   - processPolicy: The process boundary used to collect each unit.
     ///   - benchmarks: Nonempty measured and unsupported records with unique IDs.
     ///   - executionOrder: Every measured batch exactly once, in actual execution order.
     ///   - comparisons: Explicit member IDs and complete contiguous matched rounds.
@@ -47,6 +58,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     ///   Validation recomputes statistical analysis, including bootstrap resampling.
     package init(
         provenance: BenchmarkProvenance,
+        processPolicy: ProcessPolicy = .inProcess,
         benchmarks: [BenchmarkRecord],
         executionOrder: [BenchmarkExecutionReference],
         comparisons: [BenchmarkComparisonRecord] = []
@@ -54,11 +66,13 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         self.schemaVersion = Self.currentSchemaVersion
         self.method = .init()
         self.provenance = provenance
+        self.processPolicy = processPolicy
         self.benchmarks = benchmarks
         self.executionOrder = executionOrder
         self.comparisons = comparisons
         self.comparisonEstimates = try Self.validate(
             provenance: provenance,
+            processPolicy: processPolicy,
             benchmarks: benchmarks,
             order: executionOrder,
             comparisons: comparisons
@@ -84,7 +98,14 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: CodingKey {
-        case schemaVersion, method, provenance, benchmarks, executionOrder, comparisons, comparisonEstimates
+        case schemaVersion
+        case method
+        case provenance
+        case processPolicy
+        case benchmarks
+        case executionOrder
+        case comparisons
+        case comparisonEstimates
     }
 
     /// Decodes the stored representation and checks its required fields.
@@ -94,12 +115,19 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         guard version == Self.currentSchemaVersion else { throw BenchmarkDocumentError.unsupportedVersion(version) }
         _ = try p.decode(BenchmarkMethod.self, forKey: .method)
         let provenance = try p.decode(BenchmarkProvenance.self, forKey: .provenance)
+        let policy = try p.decode(ProcessPolicy.self, forKey: .processPolicy)
         let benchmarks = try p.decode([BenchmarkRecord].self, forKey: .benchmarks)
         let order = try p.decode([BenchmarkExecutionReference].self, forKey: .executionOrder)
         let comparisons = try p.decode([BenchmarkComparisonRecord].self, forKey: .comparisons)
         let estimates = try p.decode([BenchmarkComparisonEstimate].self, forKey: .comparisonEstimates)
 
-        try self.init(provenance: provenance, benchmarks: benchmarks, executionOrder: order, comparisons: comparisons)
+        try self.init(
+            provenance: provenance,
+            processPolicy: policy,
+            benchmarks: benchmarks,
+            executionOrder: order,
+            comparisons: comparisons
+        )
         try requireDocument(
             comparisonEstimates.count == estimates.count
                 && zip(comparisonEstimates, estimates).allSatisfy { $0.agrees(with: $1) },
@@ -150,6 +178,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
 
     private static func validate(
         provenance: BenchmarkProvenance,
+        processPolicy: ProcessPolicy,
         benchmarks: [BenchmarkRecord],
         order: [BenchmarkExecutionReference],
         comparisons: [BenchmarkComparisonRecord]
@@ -161,7 +190,9 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         for record in benchmarks {
             try record.validate()
             if let result = record.result {
-                try requireDocument(result.identity == provenance.identity, "run/process identity mismatch")
+                if processPolicy == .inProcess {
+                    try requireDocument(result.identity == provenance.identity, "run/process identity mismatch")
+                }
                 for index in result.samples.indices {
                     expected.insert(.init(benchmarkID: record.id, sampleIndex: index))
                 }
@@ -243,6 +274,54 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
             estimates += BenchmarkComparisonEstimate.analyze(comparison, records: records)
         }
 
+        if processPolicy == .freshWorkers {
+            try validateWorkerIdentities(
+                parent: provenance.identity,
+                benchmarks: benchmarks,
+                order: order,
+                comparisons: comparisons
+            )
+        }
         return estimates
+    }
+
+    private static func validateWorkerIdentities(
+        parent: BenchmarkRunIdentity,
+        benchmarks: [BenchmarkRecord],
+        order: [BenchmarkExecutionReference],
+        comparisons: [BenchmarkComparisonRecord]
+    ) throws {
+        var groups: [UUID: UUID] = [:]
+        for comparison in comparisons {
+            for contender in comparison.contenderIDs {
+                groups[contender] = comparison.baselineID
+            }
+        }
+        var workers: [UUID: BenchmarkRunIdentity] = [:]
+        var processes: Set<UUID> = [parent.processID]
+        var runs: Set<UUID> = [parent.runID]
+        for benchmark in benchmarks {
+            guard let result = benchmark.result else { continue }
+            let unit = groups[benchmark.id] ?? benchmark.id
+            if let worker = workers[unit] {
+                try requireDocument(result.identity == worker, "comparison members must share a worker identity")
+            } else {
+                try requireDocument(
+                    processes.insert(result.identity.processID).inserted && runs.insert(result.identity.runID).inserted,
+                    "each collection unit requires a fresh worker identity"
+                )
+                workers[unit] = result.identity
+            }
+        }
+
+        var active: UUID?
+        var started = Set<UUID>()
+        for reference in order {
+            let unit = groups[reference.benchmarkID] ?? reference.benchmarkID
+            if unit != active {
+                try requireDocument(started.insert(unit).inserted, "worker batches must be contiguous in the timeline")
+                active = unit
+            }
+        }
     }
 }

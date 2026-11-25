@@ -219,8 +219,8 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
     public let architecture: String
     /// The caller-supplied number of logical processors.
     public let logicalProcessorCount: Int
-    /// The processor model when recorded. Older documents may omit this field.
-    public let processorModel: BenchmarkEvidence?
+    /// The processor identification or an explicit unavailable reason.
+    public let processorModel: BenchmarkEvidence
     /// The compiler identification or an explicit unavailable reason.
     public let toolchain: BenchmarkEvidence
     /// The build settings or an explicit unavailable reason.
@@ -237,7 +237,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         let operatingSystem: String
         let architecture: String
         let logicalProcessorCount: Int
-        let processorModel: BenchmarkEvidence?
+        let processorModel: BenchmarkEvidence
         let toolchain: BenchmarkEvidence
         let buildConfiguration: BenchmarkEvidence
         let sources: [BenchmarkSource]
@@ -264,7 +264,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         operatingSystem: String,
         architecture: String,
         logicalProcessorCount: Int,
-        processorModel: BenchmarkEvidence? = nil,
+        processorModel: BenchmarkEvidence,
         toolchain: BenchmarkEvidence,
         buildConfiguration: BenchmarkEvidence,
         sources: [BenchmarkSource],
@@ -277,7 +277,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
             logicalProcessorCount > 0 && logicalProcessorCount <= maximumExactIterations,
             "processor count must be in 1...(2^53 - 1)"
         )
-        try processorModel?.validate()
+        try processorModel.validate()
         try toolchain.validate()
         try buildConfiguration.validate()
         try requireDocument(

@@ -60,6 +60,7 @@ private func goldenDocument(_ variant: String, fullWidth: Bool = false) throws -
             description: "One synthetic operation",
             identity: identity,
             execution: index == 0 ? .synchronous : .asynchronous,
+            firstBatch: .init(thread: index == 0 ? .main : .secondary, processThreadCount: index == 0 ? 1 : 3),
             configuration: configuration,
             calibration: calibration,
             multipliers: multipliers,
@@ -85,6 +86,7 @@ private func goldenDocument(_ variant: String, fullWidth: Bool = false) throws -
             operatingSystem: "synthetic Linux",
             architecture: "aarch64",
             logicalProcessorCount: 4,
+            processorModel: .known("synthetic processor"),
             toolchain: .known("synthetic Swift 6.3"),
             buildConfiguration: .known("release"),
             sources: [

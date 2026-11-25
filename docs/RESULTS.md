@@ -1,6 +1,6 @@
 # Result documents and comparison evidence
 
-This explanation describes the version 1 persistence model for contributors.
+This explanation describes the timing persistence model for contributors.
 For public usage, see [Persist benchmark
 results](../Sources/Criterion/Criterion.docc/PersistingResults.md) and the API
 reference. BenchmarkSuite collects shuffled matched rounds and CriterionTimingCLI
@@ -9,7 +9,7 @@ publishes their documents from a standalone executable.
 ## Document boundary
 
 `BenchmarkDocument` is one complete successful run, encoded as JSON. It
-requires `schemaVersion`, `method`, `provenance`, `benchmarks`,
+requires `schemaVersion`, `method`, `provenance`, `processPolicy`, `benchmarks`,
 `executionOrder`, `comparisons` and `comparisonEstimates`. Readers accept
 version 1 only, check the version before other fields, and throw for
 unsupported versions. Required evidence cannot be omitted. Unknown extra object
@@ -58,19 +58,23 @@ types take every field from the caller. The command layer fills OS (with the
 macOS build or Linux kernel release), architecture, processor count and model, and
 defaults the toolchain and build configuration to values inferred at compile
 time; source revisions and environment entries remain caller supplied. Nothing
-spawns discovery commands or captures the entire environment. Processor model is
-optional in schema 1, so older documents continue to load with that field unknown.
+spawns discovery commands or captures the entire environment. The processor
+model, like the toolchain, is either known or has an explicit unavailable reason.
 
-A suite collection invocation shares a generated run UUID, logical process UUID
-and Unix wall-clock start time. Direct calls create separate runs. The process
-token identifies this loaded library instance, not an OS PID or cross-process
-campaign. Monotonic elapsed timing remains independent of wall-clock
-provenance. The initial model does not support forked-process collection.
+A collection identity comprises a generated run UUID, a logical process UUID
+for the loaded library instance, and a Unix wall-clock start time. With
+`inProcess` policy, every measurement has the document's identity. With
+`freshWorkers` policy, the document identifies the parent invocation and each
+measured collection unit has a distinct worker identity. All measured members
+of a comparison share that identity. `firstBatchThread` records whether a case
+entered its first statistical batch on the `main` or a `secondary` OS thread, and
+`firstBatchProcessThreadCount` records the process's OS thread count at that
+point where the platform reports it. Monotonic elapsed timing is independent of
+the wall clock.
 
 Each result carries an occurrence UUID alongside its display name, optional
 description and outcome. This separates execution identity from labels: reusing
-a definition produces another result even if its name is unchanged. The run and
-process IDs remain shared across the suite. See the [lifecycle
+a definition produces another result even if its name is unchanged. See the [lifecycle
 explanation](../Sources/Criterion/Criterion.docc/DefinitionsAndLifecycle.md)
 for the definition-to-occurrence model. Setup/operation/teardown failure aborts
 execution and has no successful document representation. Unsupported

@@ -79,7 +79,9 @@ public struct BenchmarkRunComparison: Sendable {
         rows = runNameMatches(baseline.benchmarks, candidate.benchmarks, name: \.name).map { match in
             Self.compare(match.name, baseline: match.baseline, candidate: match.candidate)
         }
-        notices = provenanceDifferences(baseline.provenance, candidate.provenance)
+        var process = Notices()
+        process.difference("Process policy", baseline.processPolicy.rawValue, candidate.processPolicy.rawValue)
+        notices = process.values + provenanceDifferences(baseline.provenance, candidate.provenance)
     }
 
     private static func compare(
@@ -157,6 +159,12 @@ public struct BenchmarkRunComparison: Sendable {
         notices.difference("Workload description", a.description ?? "unrecorded", b.description ?? "unrecorded")
         if let a = a.result, let b = b.result {
             notices.difference("Execution mode", a.execution.rawValue, b.execution.rawValue)
+            notices.difference("First batch OS thread", a.firstBatchThread.rawValue, b.firstBatchThread.rawValue)
+            notices.difference(
+                "First batch process threads",
+                a.firstBatchProcessThreadCount,
+                b.firstBatchProcessThreadCount
+            )
             let x = a.configuration
             let y = b.configuration
             notices.difference("Sample count", x.samples, y.samples)

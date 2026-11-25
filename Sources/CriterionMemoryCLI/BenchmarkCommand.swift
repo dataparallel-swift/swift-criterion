@@ -16,7 +16,6 @@ import ArgumentParser
 import Criterion
 import CriterionCommandSupport
 import CriterionMemory
-import Dispatch
 import Foundation
 #if canImport(Darwin)
     import Darwin
@@ -216,8 +215,7 @@ public enum BenchmarkCommand {
             let arguments = Array(CommandLine.arguments.dropFirst())
             if arguments.first == workerFlag {
                 guard arguments.count == 2 else { throw BenchmarkCommandError("invalid internal worker invocation") }
-                signal(SIGINT, SIG_DFL)
-                signal(SIGTERM, SIG_DFL)
+                WorkerProcess.resetSignals()
                 try await worker(
                     suite,
                     requestURL: URL(fileURLWithPath: arguments[1]),
@@ -231,7 +229,7 @@ public enum BenchmarkCommand {
                 try await run(
                     suite,
                     arguments: arguments,
-                    executableURL: executableURL(CommandLine.arguments[0]),
+                    executableURL: WorkerProcess.currentExecutable(),
                     metadata: metadata,
                     output: writeOutput,
                     errorOutput: writeError,
@@ -239,24 +237,7 @@ public enum BenchmarkCommand {
                 )
             }
 
-            // Translate terminal/process interruption into ordinary task cancellation
-            // so the running child is reaped and completed evidence is recovered.
-            let oldInterrupt = signal(SIGINT, SIG_IGN)
-            let oldTerminate = signal(SIGTERM, SIG_IGN)
-            let interrupts = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
-            let terminations = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
-            interrupts.setEventHandler { command.cancel() }
-            terminations.setEventHandler { command.cancel() }
-            interrupts.resume()
-            terminations.resume()
-            defer {
-                interrupts.cancel()
-                terminations.cancel()
-                signal(SIGINT, oldInterrupt)
-                signal(SIGTERM, oldTerminate)
-            }
-
-            let result = try await command.value
+            let result = try await WorkerProcess.waitForCommand(command)
             if result.document == nil {
                 writeOutput(result.text)
             }

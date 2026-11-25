@@ -38,6 +38,7 @@ private func workerProvenance(
         operatingSystem: parent.operatingSystem,
         architecture: parent.architecture,
         logicalProcessorCount: parent.logicalProcessorCount,
+        processorModel: parent.processorModel,
         toolchain: parent.toolchain,
         buildConfiguration: parent.buildConfiguration,
         sources: parent.sources,

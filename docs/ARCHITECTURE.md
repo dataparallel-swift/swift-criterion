@@ -120,16 +120,17 @@ Groups organize names, while comparisons change how measurements are scheduled.
 A `BenchmarkComparison` holds its baseline and contenders directly; including
 it in a `BenchmarkSuite` requests matched rounds with shuffled member order.
 This collects nearby measurements for a within-round ratio. Partial selections
-run independently because they no longer contain all declared comparison
-members. Comparison member-order seeds are separate from the multiplier and
+in library runners run independently. The timing command selects whole
+comparisons and collects each as one unit. Comparison member-order seeds are
+separate from the multiplier and
 bootstrap seeds. All comparison fixtures coexist through their rounds;
 independent fixtures are released after each case. Paired estimates use median
 within-round ratios and the interval for that estimator, not a ratio of
 independently fitted slopes. Occurrence IDs and complete recorded rounds
 establish mechanical pairing; callers own whether comparing the declared
 operations is meaningful. Names may repeat and never identify results. Each
-placement gets independent setup and cleanup. Cross-process campaign
-coordination is outside the initial library scope.
+placement gets independent setup and cleanup. The [timing command's
+orchestration](MEASUREMENT.md#standalone-timing-workers) provides fresh workers.
 
 Timing collects calibrated batches; memory uses explicit fixed operation counts. A future individual-operation
 collector would have a distinct observation/statistical contract; repeated

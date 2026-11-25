@@ -25,6 +25,10 @@ public extension BenchmarkResult {
     func validate() throws {
         try documentEvidence {
             try requireText(name, "benchmark name")
+            try requireDocument(
+                firstBatchProcessThreadCount.map { $0 > 0 } ?? true,
+                "invalid first-batch process thread count"
+            )
             var state = CalibrationState(configuration)
             var terminal: CalibrationRecord?
             for observation in calibration.observations {
@@ -259,6 +263,8 @@ extension BenchmarkResult {
         let description: String?
         let identity: BenchmarkRunIdentity
         let execution: BenchmarkExecution
+        let firstBatchThread: BenchmarkThreadRole
+        let firstBatchProcessThreadCount: Int?
         let configuration: BenchmarkConfiguration
         let calibration: CalibrationRecord
         let batchMultipliers: [Int]
@@ -275,6 +281,8 @@ extension BenchmarkResult {
             description: p.description,
             identity: p.identity,
             execution: p.execution,
+            firstBatchThread: p.firstBatchThread,
+            firstBatchProcessThreadCount: p.firstBatchProcessThreadCount,
             configuration: p.configuration,
             calibration: p.calibration,
             batchMultipliers: p.batchMultipliers,

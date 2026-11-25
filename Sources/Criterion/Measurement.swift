@@ -85,6 +85,25 @@ public enum BenchmarkExecution: String, Sendable, Codable, Equatable {
     case asynchronous
 }
 
+/// The OS thread observed at entry to a benchmark's first statistical batch.
+public enum BenchmarkThreadRole: String, Sendable, Codable, Equatable {
+    /// Entry was on the process's main OS thread.
+    case main
+    /// Entry was on another OS thread.
+    case secondary
+}
+
+/// OS thread evidence read once before a first statistical batch, outside timing.
+struct FirstBatchObservation {
+    let thread: BenchmarkThreadRole
+    let processThreadCount: Int?
+
+    static func current() -> Self {
+        let count = criterion_process_thread_count()
+        return .init(thread: Thread.isMainThread ? .main : .secondary, processThreadCount: count > 0 ? count : nil)
+    }
+}
+
 /// Ordered calibration evidence, excluded from the statistical sample set.
 public struct CalibrationRecord: Sendable, Equatable, Codable {
     /// The stopping threshold for a base calibration batch.
@@ -109,10 +128,16 @@ public struct BenchmarkResult: Sendable, Equatable, Codable {
     public let name: String
     /// An optional description of one complete operation.
     public let description: String?
-    /// The run and process identity shared with the containing suite.
+    /// The run and process identity of the collector that produced the samples.
     public let identity: BenchmarkRunIdentity
     /// Whether the measured operation was synchronous or asynchronous.
     public let execution: BenchmarkExecution
+    /// The observed OS thread role before the first statistical batch. An async
+    /// operation can resume on another thread.
+    public let firstBatchThread: BenchmarkThreadRole
+    /// The process's OS thread count at the same observation, where the platform
+    /// reports it. Allocator behavior can depend on whether other threads exist.
+    public let firstBatchProcessThreadCount: Int?
     /// The effective collection and analysis settings.
     public let configuration: BenchmarkConfiguration
     /// The observations and base count chosen during calibration.
@@ -217,6 +242,7 @@ enum MeasurementEngine {
     ) throws -> BenchmarkResult {
         let calibration = try prepare(name, configuration: configuration, warmup: warmup, batch: batch)
         var collection = try MeasurementCollection(configuration: configuration, calibration: calibration)
+        let firstBatch = FirstBatchObservation.current()
         for iterations in collection.iterations {
             let sample = try perform(name, .measurement) { try batch(iterations) }
             collection.samples.append(sample)
@@ -227,7 +253,8 @@ enum MeasurementEngine {
             name: name,
             description: description,
             identity: identity,
-            execution: .synchronous
+            execution: .synchronous,
+            firstBatch: firstBatch
         )
     }
 
@@ -279,6 +306,7 @@ enum MeasurementEngine {
         description: String? = nil,
         identity: BenchmarkRunIdentity,
         execution: BenchmarkExecution,
+        firstBatch: FirstBatchObservation,
         configuration: BenchmarkConfiguration,
         calibration: CalibrationRecord,
         multipliers: [Int],
@@ -293,6 +321,8 @@ enum MeasurementEngine {
             description: description,
             identity: identity,
             execution: execution,
+            firstBatchThread: firstBatch.thread,
+            firstBatchProcessThreadCount: firstBatch.processThreadCount,
             configuration: configuration,
             calibration: calibration,
             batchMultipliers: multipliers,
@@ -405,7 +435,8 @@ struct MeasurementCollection {
         name: String,
         description: String?,
         identity: BenchmarkRunIdentity,
-        execution: BenchmarkExecution
+        execution: BenchmarkExecution,
+        firstBatch: FirstBatchObservation
     ) throws -> BenchmarkResult {
         try MeasurementEngine.finish(
             id: id,
@@ -413,6 +444,7 @@ struct MeasurementCollection {
             description: description,
             identity: identity,
             execution: execution,
+            firstBatch: firstBatch,
             configuration: configuration,
             calibration: calibration,
             multipliers: multipliers,

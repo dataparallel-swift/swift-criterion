@@ -68,6 +68,8 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
         ["--target-ms", "0"],
         ["--seed", "-1"],
         ["--list", "--smoke"],
+        ["--list", "--in-process"],
+        ["--smoke", "--in-process"],
         ["--smoke", "--output", "a.json"],
         ["--smoke-iterations", "3"],
         ["--resamples", "100", "--bootstrap-attempts", "10"],

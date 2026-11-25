@@ -40,6 +40,8 @@
           },
           "description" : "One synthetic operation",
           "execution" : "synchronous",
+          "firstBatchProcessThreadCount" : 1,
+          "firstBatchThread" : "main",
           "id" : "00000000-0000-0000-0000-000000000010",
           "identity" : {
             "processID" : "00000000-0000-0000-0000-000000000002",
@@ -131,6 +133,8 @@
           },
           "description" : "One synthetic operation",
           "execution" : "asynchronous",
+          "firstBatchProcessThreadCount" : 3,
+          "firstBatchThread" : "secondary",
           "id" : "00000000-0000-0000-0000-000000000011",
           "identity" : {
             "processID" : "00000000-0000-0000-0000-000000000002",
@@ -286,6 +290,7 @@
     "timeUnit" : "nanoseconds",
     "warmupPolicy" : "fixedCount-excluded"
   },
+  "processPolicy" : "inProcess",
   "provenance" : {
     "architecture" : "aarch64",
     "buildConfiguration" : {
@@ -307,6 +312,10 @@
     },
     "logicalProcessorCount" : 4,
     "operatingSystem" : "synthetic Linux",
+    "processorModel" : {
+      "status" : "known",
+      "value" : "synthetic processor"
+    },
     "sources" : [
       {
         "identifier" : "criterion",

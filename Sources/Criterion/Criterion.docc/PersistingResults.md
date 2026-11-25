@@ -20,6 +20,7 @@ let provenance = try BenchmarkProvenance(
     operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
     architecture: "arm64",
     logicalProcessorCount: ProcessInfo.processInfo.processorCount,
+    processorModel: .unavailable(reason: "not recorded by this example"),
     toolchain: .unavailable(reason: "not stamped by executable"),
     buildConfiguration: .known("release"),
     sources: [BenchmarkSource(identifier: "criterion",

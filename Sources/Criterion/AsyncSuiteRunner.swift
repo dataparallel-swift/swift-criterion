@@ -94,6 +94,7 @@ public extension BenchmarkRunner {
                         seed: comparisonSeed ?? plan.orderSeed
                     )
                     for request in try state.batches(calibration: calibration, configuration: configuration) {
+                        state.observeFirstBatch(request)
                         let sample = try await prepared[request.member].batch(
                             name: entries[request.member].name,
                             count: request.iterations,

@@ -6,8 +6,8 @@ Start with <doc:StandaloneExecutable> for a complete minimal executable.
 ## Run with explicit arguments
 
 Use ``BenchmarkCommand``'s `run` overloads for explicit arguments and error handling;
-`run` preflights `--output` but does not publish. Keep the returned result and call
-``BenchmarkCommandResult/publish()`` separately:
+`run` collects in the caller's process and preflights `--output`. Call
+``BenchmarkCommandResult/publish()`` on the returned result to write the document.
 
 Import your shared definition target alongside `CriterionTimingCLI` and Foundation.
 The example assumes it exposes `makeBenchmarks()`.
@@ -35,7 +35,11 @@ do {
 ## Match the production execution context
 
 `main` and `run` default to the caller's actor isolation. The usual top-level
-`main.swift` call therefore uses the main actor. To run a suite on Swift's
+`main.swift` call therefore uses the main actor. A standalone worker enters the
+same executable and chooses its actor or executor there. Actor isolation and
+OS thread placement are independent. The timing document records the OS thread
+role and the process's thread count at entry to each first statistical batch.
+Async operations can resume on another thread. To run a suite on Swift's
 concurrent executor, create its definitions and call the command inside an
 `@concurrent` function. This example assumes a nonthrowing definition factory.
 
@@ -59,16 +63,26 @@ how to match the context and whether to include executor hops in the measurement
 `--help` prints the generated option list. Use either `--samples 10` or
 `--samples=10`. If a single-value option appears more than once, the last value
 wins. Repeat `--filter` to select names matching any requested substring.
+A match on any qualified comparison member selects the whole comparison.
+Use `--list` to see every selected member. Smoke uses the same selection and
+executes the selected definitions in-process.
 The executable exits with status 64 for usage errors and 1 for execution or
 publication failure. `run` returns help as text and throws argument errors.
+
+For full timing runs, `main` launches one fresh process per independent case or
+comparison, sequentially. Use `--in-process` to run the selection in one process,
+including under a debugger or profiler that does not follow child processes.
+Fresh workers separate allocator and runtime history between cases. Members of a
+comparison share process state and run in matched rounds. Unsupported cases need
+no worker. Interruption stops collection without publishing a document.
 
 `main` reads argv, writes “Running …” status to stderr, and streams each completed
 benchmark's result to stdout once. A comparison delivers its member timings and
 ratios together after the whole group finishes teardown. These rows use the same
 format as the complete report returned by `run`; `main` does not repeat that report
 at the end. Writes are immediate, including when stdout is redirected. If a later
-benchmark fails, earlier rows remain visible, but there is no complete result
-document. Optional JSON publication starts only after the whole run succeeds.
+benchmark fails, earlier rows remain visible. Optional JSON publication starts
+only after the whole run succeeds.
 
 Use `--compact` (the default) for one aligned timing row per benchmark, with
 names aligned across the selected cases and ns/op estimates right-aligned in a

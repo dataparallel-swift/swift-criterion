@@ -16,9 +16,10 @@ scripts/run-linux.sh -- Examples/Fidelity/collect-canaries.sh .build/fidelity/ca
 
 Choose a new output directory for each run. Pass a repetition count after the
 directory to override the five timing trials. Pass extra timing CLI options after
-`--` when comparing worker policies. Keep the other settings and the toolchain
-fixed across a before-and-after run. The same script can run directly with the
-native macOS toolchain.
+`--` when comparing worker policies; `-- --in-process` collects each command in
+one process. Keep the other settings and the toolchain fixed across a
+before-and-after run. The same script can run directly with the native macOS
+toolchain.
 
 - **Suite order.** Run 1,000-byte churn alone, first in a two-benchmark suite,
   and after the 256² heat stencil that allocates fresh grids. Compare the
@@ -103,7 +104,7 @@ Outputs are scalars, and each kernel's digest must agree across executables.
 | `harness` | Criterion measures one kernel per command with default settings. | How does Criterion’s timing estimate compare with the plain loop? |
 | `memory` | Criterion's memory command with the kernel's fixed operation count. | Are allocation counts and bytes exact? |
 | `compare` | Criterion matched-round comparisons of each decision pair. | Does the comparison agree with separate measurements? |
-| `suite` | Criterion measures the full kernel suite. | Do earlier benchmarks change later ones? |
+| `suite` | Criterion measures the full kernel suite. Use `-- --in-process` in the canaries to test single-process timing. | Do earlier benchmarks change later ones? |
 
 Every run directory keeps its metadata, stdout and stderr, external resource
 usage and harness result files; `environment/` records the toolchain, kernel,

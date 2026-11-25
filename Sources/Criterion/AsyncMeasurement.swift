@@ -71,6 +71,7 @@ extension MeasurementEngine {
             batch: batch
         )
         var collection = try MeasurementCollection(configuration: configuration, calibration: calibration)
+        let firstBatch = FirstBatchObservation.current()
         for iterations in collection.iterations {
             let sample = try await performAsync(name, .measurement, isolation: isolation) {
                 try await batch(iterations)
@@ -83,7 +84,8 @@ extension MeasurementEngine {
             name: name,
             description: description,
             identity: identity,
-            execution: .asynchronous
+            execution: .asynchronous,
+            firstBatch: firstBatch
         )
     }
 

@@ -34,7 +34,8 @@ func invoke(
     _ arguments: [String],
     environment: [String: String] = [:],
     status: Int32 = 0,
-    interruptWhenReady: URL? = nil
+    interruptWhenReady: URL? = nil,
+    interruptWorker: Bool = false
 ) throws -> (output: String, errors: String) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: binary)
@@ -51,11 +52,16 @@ func invoke(
 
     try process.run()
     if let ready = interruptWhenReady {
-        for _ in 0 ..< 500 where !FileManager.default.fileExists(atPath: ready.path) {
-            Thread.sleep(forTimeInterval: 0.01)
+        // The worker writes its process ID once it reaches the fixture.
+        var worker: Int32?
+        for _ in 0 ..< 500 where worker == nil {
+            worker = (try? String(contentsOf: ready, encoding: .utf8)).flatMap { Int32($0) }
+            if worker == nil {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
         }
-        try require(FileManager.default.fileExists(atPath: ready.path), "worker did not reach cancellation fixture")
-        _ = kill(process.processIdentifier, SIGINT)
+        try require(worker != nil, "worker did not reach cancellation fixture")
+        _ = kill(interruptWorker ? worker! : process.processIdentifier, SIGINT)
     }
     let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
@@ -426,6 +432,18 @@ func runChecks() throws {
     let childPID = try Int32(String(contentsOf: ready, encoding: .utf8))!
     try require(kill(childPID, 0) == -1 && errno == ESRCH, "cancelled worker still exists")
     try FileManager.default.removeItem(at: interruptedRecovery)
+
+    // A signal to the worker alone fails that worker with its signal; the parent was not interrupted.
+    let workerReady = root.appendingPathComponent("worker-ready.pid")
+    let signalled = try invoke(
+        ["--occurrence", "1"],
+        environment: environment.merging(["MEMORY_WAIT_READY": workerReady.path]) { _, value in value },
+        status: 1,
+        interruptWhenReady: workerReady,
+        interruptWorker: true
+    )
+    try require(signalled.errors.contains("worker 1 exited with signal 2"), "worker signal: \(signalled.errors)")
+    try FileManager.default.removeItem(at: recoveryURL(signalled.errors))
 
     print("Memory integration passed: \(checks) checks")
 }

@@ -1,0 +1,189 @@
+// Copyright (c) 2026 The swift-criterion authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Dispatch
+import Foundation
+#if canImport(Darwin)
+    import Darwin
+#else
+    import Glibc
+#endif
+
+package enum WorkerProcess {
+    package enum Error: Swift.Error, CustomStringConvertible {
+        case timeout(Int)
+        case executableNotFound
+        /// Task cancellation, such as a signal to the parent, stopped the worker.
+        case interrupted
+        /// The worker's recorded diagnostic.
+        case failed(String)
+        /// The worker stopped without a result or diagnostic.
+        case exited(status: Int32, signaled: Bool)
+
+        package var description: String {
+            switch self {
+            case let .timeout(seconds): "worker exceeded \(seconds) s and was terminated"
+            case .executableNotFound: "cannot locate the running executable"
+            case .interrupted: "interrupted"
+            case let .failed(message): message
+            case let .exited(status, signaled): "worker exited with \(signaled ? "signal" : "status") \(status)"
+            }
+        }
+    }
+
+    package struct Exit {
+        package let status: Int32
+        package let exited: Bool
+    }
+
+    private struct Failure: Codable {
+        let message: String
+    }
+
+    /// Writes a request, runs one worker and decodes the result it writes.
+    /// A failed worker reports its diagnostic through `recordFailure`.
+    package static func exchange<Response: Decodable>(
+        _ request: some Encodable,
+        as _: Response.Type,
+        executable: URL,
+        flag: String,
+        requestURL: URL,
+        resultURL: URL,
+        timeout: Int? = nil
+    ) async throws -> Response {
+        try JSONEncoder().encode(request).write(to: requestURL, options: .withoutOverwriting)
+        let exit: Exit
+        do {
+            exit = try await run(executable: executable, arguments: [flag, requestURL.path], timeout: timeout)
+        } catch is CancellationError {
+            throw Error.interrupted
+        }
+
+        guard exit.exited && exit.status == 0 else {
+            if let data = try? Data(contentsOf: failureURL(resultURL)),
+               let failure = try? JSONDecoder().decode(Failure.self, from: data)
+            {
+                throw Error.failed(failure.message)
+            }
+            // Foundation starts each worker in its own process group, so terminal
+            // signals reach only the parent, whose cancellation reports them.
+            throw Error.exited(status: exit.status, signaled: !exit.exited)
+        }
+        return try JSONDecoder().decode(Response.self, from: Data(contentsOf: resultURL))
+    }
+
+    /// Records a worker's diagnostic for the parent's `exchange`. A diagnostic is
+    /// not a partial measurement, and crashes may leave none.
+    ///
+    /// - Returns: Whether the parent can read the diagnostic.
+    @discardableResult
+    package static func recordFailure(_ error: any Swift.Error, resultURL: URL) -> Bool {
+        let description = String(describing: error)
+        let message = description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "worker failed without a description (\(type(of: error)))"
+            : description
+        let data = try? JSONEncoder().encode(Failure(message: message))
+        return (try? data?.write(to: failureURL(resultURL), options: .withoutOverwriting)) != nil
+    }
+
+    private static func failureURL(_ resultURL: URL) -> URL {
+        resultURL.appendingPathExtension("failure")
+    }
+
+    private static func run(
+        executable: URL,
+        arguments: [String],
+        timeout: Int? = nil
+    ) async throws -> Exit {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardOutput = FileHandle.standardOutput
+        process.standardError = FileHandle.standardError
+
+        try Task.checkCancellation()
+        try process.run()
+        let deadline = timeout.map { ContinuousClock.now + .seconds($0) }
+        do {
+            // Poll so waiting can be cancelled, including when macOS resumes
+            // this task on a different thread from the one that launched it.
+            while process.isRunning {
+                if let deadline, let timeout, ContinuousClock.now >= deadline {
+                    throw Error.timeout(timeout)
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try Task.checkCancellation()
+        } catch {
+            if process.isRunning {
+                process.terminate()
+                for _ in 0 ..< 25 where process.isRunning {
+                    usleep(10000)
+                }
+                if process.isRunning {
+                    _ = kill(process.processIdentifier, SIGKILL)
+                }
+            }
+            while process.isRunning {
+                usleep(1000)
+            }
+            throw error
+        }
+
+        return Exit(status: process.terminationStatus, exited: process.terminationReason == .exit)
+    }
+
+    /// The running executable's resolved path, whatever argv[0] says. On Linux it
+    /// comes from `/proc/self/exe`.
+    package static func currentExecutable() throws -> URL {
+        guard let url = Bundle.main.executableURL else { throw Error.executableNotFound }
+        return url
+    }
+
+    /// Use only at an executable entry point. Workers call `resetSignals` before
+    /// measuring, so a parent can terminate them on cancel.
+    package static func waitForCommand<T: Sendable>(_ task: Task<T, any Swift.Error>) async throws -> T {
+        let oldInterrupt = signal(SIGINT, SIG_IGN)
+        let oldTerminate = signal(SIGTERM, SIG_IGN)
+        let interrupts = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+        let terminations = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        interrupts.setEventHandler { task.cancel() }
+        terminations.setEventHandler { task.cancel() }
+        interrupts.resume()
+        terminations.resume()
+        defer {
+            interrupts.cancel()
+            terminations.cancel()
+            signal(SIGINT, oldInterrupt)
+            signal(SIGTERM, oldTerminate)
+        }
+        return try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+    }
+
+    /// Use only at a worker's entry point, before measuring. Restores default
+    /// SIGINT and SIGTERM handling and unblocks both, so that the parent's
+    /// termination or a signal to the worker alone stops it. Other signals keep the
+    /// executable's own settings and, on Linux, the blocks of the Dispatch thread
+    /// that launched the worker. Unblocking on the calling thread suffices: a
+    /// process-directed signal reaches any thread that does not block it.
+    package static func resetSignals() {
+        signal(SIGINT, SIG_DFL)
+        signal(SIGTERM, SIG_DFL)
+        var signals = sigset_t()
+        sigemptyset(&signals)
+        sigaddset(&signals, SIGINT)
+        sigaddset(&signals, SIGTERM)
+        pthread_sigmask(SIG_UNBLOCK, &signals, nil)
+    }
+}

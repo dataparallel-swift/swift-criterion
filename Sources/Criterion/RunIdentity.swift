@@ -14,8 +14,9 @@
 
 import Foundation
 
-/// Identity for one collection invocation in a logical process instance. Every
-/// result from a suite shares this value; independent direct calls get new runs.
+/// Identity for one collection invocation in a logical process instance.
+/// Measurements in that invocation share this value. Each direct call or worker
+/// collection gets a new run identity.
 public struct BenchmarkRunIdentity: Sendable, Codable, Hashable {
     /// A unique identifier for this collection invocation.
     public let runID: UUID

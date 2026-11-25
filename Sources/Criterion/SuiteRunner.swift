@@ -85,6 +85,7 @@ public extension BenchmarkRunner {
                         seed: comparisonSeed ?? plan.orderSeed
                     )
                     for request in try state.batches(calibration: calibration, configuration: configuration) {
+                        state.observeFirstBatch(request)
                         let sample = try MeasurementEngine.perform(entries[request.member].name, .measurement) {
                             try prepared[request.member].batch(request.iterations)
                         }
@@ -222,6 +223,7 @@ struct ComparisonCollection {
     let multipliers: [Int]
     let memberOrders: [[Int]]
     var samples: [[BatchObservation]]
+    var firstBatches: [FirstBatchObservation?]
     var order: [BenchmarkExecutionReference] = []
     var rounds: [BenchmarkComparisonRound] = []
 
@@ -241,6 +243,14 @@ struct ComparisonCollection {
             return indices
         }
         samples = Array(repeating: [], count: entries.count)
+        firstBatches = Array(repeating: nil, count: entries.count)
+    }
+
+    /// Round 0 includes every member, so each member is observed before `finish`.
+    mutating func observeFirstBatch(_ batch: Batch) {
+        if batch.round == 0 {
+            firstBatches[batch.member] = .current()
+        }
     }
 
     struct Batch {
@@ -291,6 +301,7 @@ struct ComparisonCollection {
                     description: entries[index].benchmark.description,
                     identity: evidence.identity,
                     execution: entries[index].benchmark.execution!,
+                    firstBatch: firstBatches[index]!,
                     configuration: configuration,
                     calibration: calibration[index],
                     multipliers: multipliers,

@@ -34,4 +34,8 @@ void criterion_observe(const void * _Nonnull value) {
     __asm__ __volatile__("" : : "r"(value) : "memory");
 }
 
+// The number of OS threads in this process, or -1 where the platform does not
+// report it. The read does not allocate from the process heap.
+long criterion_process_thread_count(void);
+
 #endif

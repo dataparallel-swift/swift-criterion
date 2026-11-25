@@ -775,8 +775,6 @@ private func chips(_ provenance: BenchmarkProvenance) -> String {
             items.append("<span class=\"chip\" title=\"\(label)\">\(escape(value))</span>")
         case let .unavailable(reason):
             items.append("<span class=\"chip warn\" title=\"\(escape(reason))\">\(label) not recorded</span>")
-        case nil:
-            break
         }
     }
     for source in provenance.sources {

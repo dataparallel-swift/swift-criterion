@@ -61,6 +61,28 @@ public struct BenchmarkComparison {
     }
 }
 
+/// An independent benchmark or a whole comparison: the unit of collection order.
+package enum BenchmarkCollectionUnit {
+    case independent(Benchmark)
+    case comparison(BenchmarkComparison)
+
+    /// The benchmark or comparison label.
+    package var name: String {
+        switch self {
+        case let .independent(benchmark): benchmark.name
+        case let .comparison(comparison): comparison.name
+        }
+    }
+
+    /// Member definitions, with comparison members qualified by the comparison name.
+    package var definitions: [Benchmark] {
+        switch self {
+        case let .independent(benchmark): [benchmark]
+        case let .comparison(comparison): comparison.members.map { $0.qualified(comparison.name) }
+        }
+    }
+}
+
 /// A collection of independent benchmarks, groups and explicit comparisons.
 ///
 /// Arrays suffice for independent execution. A suite additionally requests matched
@@ -111,22 +133,36 @@ public struct BenchmarkSuite {
     ///
     /// Repeated definitions and labels are retained; setup remains deferred.
     public var definitions: [Benchmark] {
-        benchmarks + comparisons.flatMap { comparison in
-            comparison.members.map { $0.qualified(comparison.name) }
+        collectionUnits.flatMap(\.definitions)
+    }
+
+    /// Independent benchmarks followed by comparisons, in the order runners collect them.
+    package var collectionUnits: [BenchmarkCollectionUnit] {
+        benchmarks.map(BenchmarkCollectionUnit.independent) + comparisons.map(BenchmarkCollectionUnit.comparison)
+    }
+
+    /// Creates a suite from units taken in collection order, such as a selection.
+    package init(units: [BenchmarkCollectionUnit]) throws {
+        var benchmarks: [Benchmark] = []
+        var comparisons: [BenchmarkComparison] = []
+        for unit in units {
+            switch unit {
+            case let .independent(benchmark): benchmarks.append(benchmark)
+            case let .comparison(comparison): comparisons.append(comparison)
+            }
         }
+        try self.init(benchmarks: benchmarks, comparisons: comparisons)
     }
 
     func selection(matching: (String) -> Bool) throws -> SuiteSelection {
         var units: [SuiteUnit] = []
-        for benchmark in benchmarks where matching(benchmark.name) {
-            units.append(.individual(.init(benchmark)))
-        }
-        for comparison in comparisons {
-            let entries = comparison.members.map { SuiteEntry($0.qualified(comparison.name)) }
+        for unit in collectionUnits {
+            let entries = unit.definitions.map(SuiteEntry.init)
             let selected = entries.filter { matching($0.benchmark.name) }
-            if selected.count == entries.count {
+            switch unit {
+            case let .comparison(comparison) where selected.count == entries.count:
                 units.append(.comparison(comparison, entries))
-            } else {
+            default:
                 units += selected.map(SuiteUnit.individual)
             }
         }

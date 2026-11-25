@@ -66,7 +66,8 @@ public enum BenchmarkCommand {
     /// document; `--output` is preflighted before setup but not written. Call the
     /// returned result's `publish()` separately. See ``usage`` for option semantics.
     ///
-    /// Execution and callbacks inherit caller isolation. Both callbacks run outside
+    /// Comparisons are selected as whole groups. Collection runs in-process, and
+    /// execution and callbacks inherit caller isolation. Both callbacks run outside
     /// timing and may affect later measurements. Omit them for silent execution;
     /// the returned text always contains the full report.
     ///
@@ -91,6 +92,28 @@ public enum BenchmarkCommand {
         errorOutput: ((String) -> Void)? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> BenchmarkCommandResult {
+        try await runCommand(
+            suite,
+            arguments: arguments,
+            executableName: executableName,
+            metadata: metadata,
+            output: output,
+            errorOutput: errorOutput,
+            standalone: false,
+            isolation: isolation
+        )
+    }
+
+    private static func runCommand(
+        _ suite: BenchmarkSuite,
+        arguments: [String],
+        executableName: String,
+        metadata: BenchmarkCommandMetadata,
+        output: ((String) -> Void)?,
+        errorOutput: ((String) -> Void)?,
+        standalone: Bool,
+        isolation: isolated (any Actor)?
+    ) async throws -> BenchmarkCommandResult {
         let input: CommandInput<BenchmarkArguments>
         do {
             input = try CommandInput(arguments, executablePath: executableName)
@@ -103,15 +126,21 @@ public enum BenchmarkCommand {
         case let .options(parsed): options = parsed
         }
 
-        let selected = suite.definitions.filter { options.matches($0.name) }
-        guard !selected.isEmpty else {
+        let units = suite.collectionUnits
+        let manifest = units.map(TimingUnitDescriptor.init)
+        let selection = manifest.indices.filter { index in
+            manifest[index].members.contains { options.matches($0.name) }
+        }
+        guard !selection.isEmpty else {
             let diagnostic = EmbeddedCommandName.withExecutable(executableName) {
                 CommandArgumentDiagnostic(ValidationError("no benchmark cases selected"), for: BenchmarkArguments.self)
             }
             throw BenchmarkCommandError(diagnostic)
         }
         // Validate metadata before expensive work, without running discovery commands.
-        _ = try metadata.provenance(.init(), commandLine: [executableName] + arguments)
+        let commandLine = [executableName] + arguments
+        let provenance = try metadata.provenance(.init(), commandLine: commandLine)
+        let selected = selection.flatMap { manifest[$0].members }
 
         if options.list {
             return .init(text: selected.enumerated().map { index, entry in
@@ -130,10 +159,9 @@ public enum BenchmarkCommand {
                 errorOutput?(warning)
             }
             try await BenchmarkRunner.smokeAsync(
-                suite,
+                BenchmarkSuite(units: selection.map { units[$0] }),
                 iterations: iterations,
-                isolation: isolation,
-                matching: options.matches
+                isolation: isolation
             )
             let supported = selected.filter { $0.unsupportedReason == nil }.count
             return .init(
@@ -154,39 +182,58 @@ public enum BenchmarkCommand {
         let names = selected.map(\.name)
         let nameWidth = names.enumerated().map { label($1, at: $0, names: names).count }.max() ?? 0
         var completed = 0
-        let result = try await BenchmarkRunner.runAsync(
-            suite,
-            configuration: options.benchmarkConfiguration,
-            comparisonSeed: options.roundSeed,
-            isolation: isolation,
-            progress: { event in
-                switch event {
-                case let .started(name):
-                    errorOutput?("Running \(name)…")
-                case let .completed(benchmarks, comparison, estimates):
-                    if let output {
-                        let labels = Dictionary(uniqueKeysWithValues: benchmarks.enumerated().map {
-                            ($1.id, label($1.name, at: completed + $0, names: names))
-                        })
-                        let text = render(
-                            benchmarks: benchmarks,
-                            comparisons: comparison.map { [$0] } ?? [],
-                            estimates: estimates,
-                            view: options.view,
-                            nameWidth: nameWidth,
-                            label: { labels[$0]! }
-                        )
-                        output(text)
-                    }
-                    completed += benchmarks.count
+        func progress(_ event: BenchmarkProgressEvent) {
+            switch event {
+            case let .started(name):
+                errorOutput?("Running \(name)…")
+            case let .completed(benchmarks, comparison, estimates):
+                if let output {
+                    let labels = Dictionary(uniqueKeysWithValues: benchmarks.enumerated().map {
+                        ($1.id, label($1.name, at: completed + $0, names: names))
+                    })
+                    let text = render(
+                        benchmarks: benchmarks,
+                        comparisons: comparison.map { [$0] } ?? [],
+                        estimates: estimates,
+                        view: options.view,
+                        nameWidth: nameWidth,
+                        label: { labels[$0]! }
+                    )
+                    output(text)
                 }
-            },
-            matching: options.matches
-        )
+                completed += benchmarks.count
+            }
+        }
 
-        let document = try result.document(
-            provenance: metadata.provenance(result.identity, commandLine: [executableName] + arguments)
-        )
+        let document: BenchmarkDocument
+        if standalone, !options.inProcess {
+            let executable = try WorkerProcess.currentExecutable()
+            let configuration = options.benchmarkConfiguration
+            let comparisonSeed = options.roundSeed
+            let command = Task {
+                try await collectInWorkers(
+                    executable: executable,
+                    units: units,
+                    manifest: manifest,
+                    selection: selection,
+                    configuration: configuration,
+                    comparisonSeed: comparisonSeed,
+                    provenance: provenance,
+                    progress: progress,
+                    isolation: isolation
+                )
+            }
+            document = try await WorkerProcess.waitForCommand(command)
+        } else {
+            let result = try await BenchmarkRunner.runAsync(
+                BenchmarkSuite(units: selection.map { units[$0] }),
+                configuration: options.benchmarkConfiguration,
+                comparisonSeed: options.roundSeed,
+                isolation: isolation,
+                progress: progress
+            )
+            document = try result.document(provenance: metadata.provenance(result.identity, commandLine: commandLine))
+        }
         return .init(
             text: render(document, view: options.view),
             document: document,
@@ -197,6 +244,9 @@ public enum BenchmarkCommand {
 
     /// Runs the executable interface using process arguments and terminal output.
     ///
+    /// Runs each independent occurrence or whole comparison in a fresh worker by
+    /// default. The executable's entry point reconstructs the same definitions in
+    /// every worker. `--in-process` collects in the caller's process.
     /// Streams completed results once to stdout and running status/warnings to stderr.
     /// Usage errors exit 64. Execution and publication failures exit 1. Publication failure
     /// attempts complete JSON recovery in temporary storage, then on stderr if needed.
@@ -212,13 +262,19 @@ public enum BenchmarkCommand {
         isolation: isolated (any Actor)? = #isolation
     ) async {
         do {
-            let result = try await run(
+            let arguments = Array(CommandLine.arguments.dropFirst())
+            if arguments.first == workerFlag {
+                try await worker(suite, arguments: arguments, isolation: isolation)
+                exit(0)
+            }
+            let result = try await runCommand(
                 suite,
-                arguments: Array(CommandLine.arguments.dropFirst()),
+                arguments: arguments,
                 executableName: CommandLine.arguments[0],
                 metadata: metadata,
                 output: writeOutput,
                 errorOutput: writeError,
+                standalone: true,
                 isolation: isolation
             )
             if result.document == nil {
@@ -227,6 +283,9 @@ public enum BenchmarkCommand {
             if !publish(result, output: writeOutput, errorOutput: writeError) {
                 exit(1)
             }
+        } catch is CancellationError {
+            writeError("error: interrupted")
+            exit(1)
         } catch let error as BenchmarkCommandError {
             writeError(error.diagnostic.text)
             exit(error.diagnostic.status)

@@ -20,6 +20,7 @@ private func fixtureResult(
     _ name: String,
     identity: BenchmarkRunIdentity,
     execution: BenchmarkExecution = .synchronous,
+    firstBatchThread: BenchmarkThreadRole = .main,
     zero: Bool = false,
     offset: UInt64 = 0
 ) throws -> BenchmarkResult {
@@ -45,6 +46,7 @@ private func fixtureResult(
         name: name,
         identity: identity,
         execution: execution,
+        firstBatch: .init(thread: firstBatchThread, processThreadCount: 2),
         configuration: config,
         calibration: calibration,
         multipliers: multipliers,
@@ -58,6 +60,7 @@ private func provenance(_ identity: BenchmarkRunIdentity) throws -> BenchmarkPro
         operatingSystem: "test Linux",
         architecture: "aarch64",
         logicalProcessorCount: 4,
+        processorModel: .known("test CPU"),
         toolchain: .known("Swift 6.3.3"),
         buildConfiguration: .known("release"),
         sources: [.init(identifier: "criterion", revision: .unavailable(reason: "fixture"), dirty: nil)],
@@ -104,6 +107,82 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     var value = try #require(JSONSerialization.jsonObject(with: document.json()) as? [String: Any])
     try body(&value)
     return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+}
+
+@Test func freshWorkerDocumentsValidateProcessPartitionAndTimeline() throws {
+    func identity() throws -> BenchmarkRunIdentity {
+        try JSONDecoder().decode(BenchmarkRunIdentity.self, from: Data("""
+        {"runID":"\(UUID())","processID":"\(UUID())","startedAtUnixSeconds":1700000000}
+        """.utf8))
+    }
+    let parent = BenchmarkRunIdentity()
+    let individual = try identity()
+    let worker = try identity()
+    let single = try fixtureResult("single", identity: individual, firstBatchThread: .main)
+    let a = try fixtureResult("same", identity: worker, firstBatchThread: .secondary)
+    let b = try fixtureResult("same", identity: worker, firstBatchThread: .secondary)
+    func references(_ result: BenchmarkResult) -> [BenchmarkExecutionReference] {
+        result.samples.indices.map { .init(benchmarkID: result.id, sampleIndex: $0) }
+    }
+    let rounds = zip(references(a), references(b)).enumerated().map { index, pair in
+        BenchmarkComparisonRound(multiplier: a.batchMultipliers[index], executionOrder: [pair.0, pair.1])
+    }
+    let comparison = BenchmarkComparisonRecord(name: "pair", baselineID: a.id, contenderIDs: [b.id], rounds: rounds)
+    let records = try [single, a, b].map { try BenchmarkRecord(result: $0) }
+    let suite = try BenchmarkDocument(
+        provenance: provenance(parent),
+        processPolicy: .freshWorkers,
+        benchmarks: records,
+        executionOrder: references(single) + rounds.flatMap(\.executionOrder),
+        comparisons: [comparison]
+    )
+    #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: suite.json()) == suite)
+
+    func changeResult(at index: Int, _ change: (inout [String: Any]) throws -> Void) throws -> Data {
+        try mutate(suite) { json in
+            var benchmarks = json["benchmarks"] as! [[String: Any]]
+            var outcome = benchmarks[index]["outcome"] as! [String: Any]
+            var measurement = outcome["result"] as! [String: Any]
+            try change(&measurement)
+            outcome["result"] = measurement
+            benchmarks[index]["outcome"] = outcome
+            json["benchmarks"] = benchmarks
+        }
+    }
+    func changeProcess(at index: Int, to replacement: BenchmarkRunIdentity) throws -> Data {
+        try changeResult(at: index) {
+            $0["identity"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(replacement))
+        }
+    }
+
+    #expect(suite.benchmarks.allSatisfy { $0.result?.firstBatchProcessThreadCount == 2 })
+    #expect(throws: BenchmarkDocumentError.invalid("invalid first-batch process thread count")) {
+        try JSONDecoder().decode(
+            BenchmarkDocument.self,
+            from: changeResult(at: 0) { $0["firstBatchProcessThreadCount"] = 0 }
+        )
+    }
+
+    for (row, identity, message) in [
+        (0, parent, "each collection unit requires a fresh worker identity"),
+        (0, worker, "each collection unit requires a fresh worker identity"),
+        (2, individual, "comparison members must share a worker identity"),
+    ] {
+        #expect(throws: BenchmarkDocumentError.invalid(message)) {
+            try JSONDecoder().decode(BenchmarkDocument.self, from: changeProcess(at: row, to: identity))
+        }
+    }
+    let singleSamples = references(single)
+    let interleaved = [singleSamples[0]] + rounds.flatMap(\.executionOrder) + Array(singleSamples.dropFirst())
+    #expect(throws: BenchmarkDocumentError.invalid("worker batches must be contiguous in the timeline")) {
+        try BenchmarkDocument(
+            provenance: suite.provenance,
+            processPolicy: .freshWorkers,
+            benchmarks: records,
+            executionOrder: interleaved,
+            comparisons: [comparison]
+        )
+    }
 }
 
 @Test
@@ -204,6 +283,22 @@ func pairedEstimatorUsesMedianOfRoundRatiosAndRetainsUnavailable() throws {
         $0["provenance"] = p
     }
     #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkDocument.self, from: missingSource) }
+    let missingProcessor = try mutate(doc) {
+        var p = $0["provenance"] as! [String: Any]
+        p.removeValue(forKey: "processorModel")
+        $0["provenance"] = p
+    }
+    #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkDocument.self, from: missingProcessor) }
+    let missingThread = try mutate(doc) {
+        var benchmarks = $0["benchmarks"] as! [[String: Any]]
+        var outcome = benchmarks[0]["outcome"] as! [String: Any]
+        var result = outcome["result"] as! [String: Any]
+        result.removeValue(forKey: "firstBatchThread")
+        outcome["result"] = result
+        benchmarks[0]["outcome"] = outcome
+        $0["benchmarks"] = benchmarks
+    }
+    #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkDocument.self, from: missingThread) }
 }
 
 @Test func documentRejectsAlteredCalibrationSchedulesAndDerivedValues() throws {
@@ -296,6 +391,8 @@ func pairedEstimatorUsesMedianOfRoundRatiosAndRetainsUnavailable() throws {
         description: record.description,
         identity: record.identity,
         execution: record.execution,
+        firstBatchThread: record.firstBatchThread,
+        firstBatchProcessThreadCount: record.firstBatchProcessThreadCount,
         configuration: record.configuration,
         calibration: record.calibration,
         batchMultipliers: record.batchMultipliers,
@@ -411,7 +508,7 @@ func asynchronousDocumentsKeepExecutionBoundariesAndCommonRunIdentity() async th
 }
 
 @Test
-func schemaOneRequiresOccurrenceIDsAndRejectsOtherVersions() throws {
+func schemaOneRequiresProcessPolicyAndOccurrenceIDsAndRejectsOtherVersions() throws {
     #expect(throws: BenchmarkDocumentError.unsupportedVersion(0)) {
         try JSONDecoder().decode(BenchmarkDocument.self, from: Data(#"{"schemaVersion":0}"#.utf8))
     }
@@ -420,6 +517,12 @@ func schemaOneRequiresOccurrenceIDsAndRejectsOtherVersions() throws {
     }
 
     let doc = try document()
+    let oldPayload = try mutate(doc) { value in
+        value.removeValue(forKey: "processPolicy")
+    }
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(BenchmarkDocument.self, from: oldPayload)
+    }
     let duplicate = try mutate(doc) { value in
         var rows = value["benchmarks"] as! [[String: Any]]
         rows[1]["id"] = rows[0]["id"]

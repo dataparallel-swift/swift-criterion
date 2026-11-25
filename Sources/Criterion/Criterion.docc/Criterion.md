@@ -35,6 +35,7 @@ CriterionTimingCLI supplies the standalone executable interface.
 ### Inspect evidence
 
 - ``BenchmarkResult``
+- ``BenchmarkThreadRole``
 - ``BenchmarkEstimate``
 - ``CalibrationRecord``
 - ``CalibrationTermination``

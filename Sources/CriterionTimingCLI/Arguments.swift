@@ -41,6 +41,10 @@ struct BenchmarkArguments: ParsableCommand {
             Calibration can overshoot the threshold or stop below it at a configured limit.
             Sample durations and total run time are not bounded by --target-ms.
 
+            Standalone timing runs use one fresh process per benchmark or comparison.
+            A filter that matches any comparison member selects the whole comparison.
+            Use --in-process under a debugger or profiler that ignores child processes.
+
             Completed results stream once to stdout. Running status and DEBUG warnings
             use stderr. Comparison results arrive together after the group completes.
 
@@ -64,6 +68,9 @@ struct BenchmarkArguments: ParsableCommand {
 
     @Option(name: .customLong("filter"), help: "Select literal name substrings (repeat for OR).")
     var filters: [String] = []
+
+    @Flag(help: "Collect the full timing run in the invoking process.")
+    var inProcess = false
 
     @Flag(help: "Show aligned timing rows (default).")
     var compact = false
@@ -134,6 +141,9 @@ struct BenchmarkArguments: ParsableCommand {
         }
         if let output, output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ValidationError("--output requires a nonblank path.")
+        }
+        if inProcess, list || smoke {
+            throw ValidationError("--in-process requires a full timing run.")
         }
         if list || smoke {
             guard samples == nil,

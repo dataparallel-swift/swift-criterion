@@ -32,10 +32,12 @@ runs. Each inclusion gets its own setup, samples and teardown. Repeated values a
 names are allowed without warnings or deduplication. Names are labels for selection;
 occurrence IDs distinguish results, and text output disambiguates repeated labels.
 
-Complete selected comparisons collect seeded shuffled rounds. A filter selecting
-only some members runs those occurrences independently. `BenchmarkGroup` is optional
-name organization and never requests pairing. Unsupported members are reported;
-a comparison containing one has no rounds and an unavailable estimate. The caller
+Complete selected comparisons collect seeded shuffled rounds. The timing CLI
+selects a whole comparison when `--filter` matches any member. With a library
+runner's `matching` closure, selecting only some members runs those occurrences
+independently. `BenchmarkGroup` provides optional name organization.
+A comparison with an unsupported member records that member and gives an
+unavailable estimate, with no matched rounds. The caller
 owns whether a comparison is meaningful, including across sync/async implementations.
 
 ## Inspect the results

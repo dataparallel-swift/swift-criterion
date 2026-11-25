@@ -36,6 +36,7 @@ private func comparisonRun(candidate: Bool) throws -> BenchmarkDocument {
             name: name,
             identity: identity,
             execution: candidate ? .asynchronous : .synchronous,
+            firstBatch: .init(thread: .main, processThreadCount: 1),
             configuration: configuration,
             calibration: calibration,
             multipliers: multipliers,
@@ -66,7 +67,7 @@ private func comparisonRun(candidate: Bool) throws -> BenchmarkDocument {
             operatingSystem: "synthetic Linux",
             architecture: "aarch64",
             logicalProcessorCount: 4,
-            processorModel: candidate ? .known("test CPU") : nil,
+            processorModel: candidate ? .known("test CPU") : .unavailable(reason: "not recorded"),
             toolchain: .known(candidate ? "Swift <6.3>" : "Swift 6.2"),
             buildConfiguration: .known("release"),
             sources: [
@@ -156,6 +157,9 @@ private func comparisonRun(candidate: Bool) throws -> BenchmarkDocument {
     #expect(html.contains(a.base64EncodedString()))
     #expect(html.contains(b.base64EncodedString()))
     #expect(!html.contains("window.vegaEmbed="))
-    #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: a).provenance.processorModel == nil)
+    #expect(
+        try JSONDecoder().decode(BenchmarkDocument.self, from: a).provenance.processorModel
+            == .unavailable(reason: "not recorded")
+    )
     #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: b).provenance.processorModel == .known("test CPU"))
 }

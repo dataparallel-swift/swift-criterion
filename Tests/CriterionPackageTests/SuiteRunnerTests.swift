@@ -34,6 +34,7 @@ func suiteProvenance(_ identity: BenchmarkRunIdentity) throws -> BenchmarkProven
         operatingSystem: "test",
         architecture: "test",
         logicalProcessorCount: 1,
+        processorModel: .unavailable(reason: "fixture"),
         toolchain: .unavailable(reason: "fixture"),
         buildConfiguration: .known("release"),
         sources: [.init(identifier: "criterion", revision: .unavailable(reason: "fixture"), dirty: nil)],

@@ -121,6 +121,34 @@ function bodies. Some typed concrete operations retain witness dispatch, so it
 establishes preservation and ownership rather than general direct-call or
 sync/async cost equivalence.
 
+## Standalone timing workers
+
+The timing command plans independent occurrences and complete comparisons as
+collection units. Each worker re-enters the executable, reconstructs its
+definitions and checks their ordered manifest against the parent's before setup.
+The request identifies the unit by position, since names can repeat. The usual
+suite runner executes that unit on the worker's caller isolation. A comparison
+runs all of its calibration and matched rounds in one worker.
+
+Launch, transport and validation sit outside the timing boundary, but not
+outside the heap history a case starts from: a worker decodes its request where
+an in-process run parses arguments. Workers run sequentially and return
+evidence through private files. The parent launches its own executable's
+resolved path rather than resolving argv[0]; replacing that file during a run
+changes later workers, and only their definitions are checked. Units with only
+unsupported members are recorded in the parent without a worker. The parent
+validates each unit before displaying it and assembles the final batch timeline
+in launch order. An execution or worker failure aborts collection. See the
+[command guide](../Sources/CriterionTimingCLI/CriterionTimingCLI.docc/UsingCommand.md)
+for filtering, `--in-process` and publication behavior.
+
+The collector observes the OS thread role and the process's OS thread count
+once per measured occurrence before its first statistical batch. Both reads sit
+outside the clock interval, and the count is read without heap allocation,
+since glibc's allocator behaves differently once a process has other threads.
+An async operation can move between OS threads while maintaining actor
+isolation.
+
 ## Calibration and schedule
 
 Warmup executes a configured number of whole operations without clock reads.

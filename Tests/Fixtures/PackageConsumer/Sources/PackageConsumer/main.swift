@@ -98,6 +98,7 @@ let provenance = try BenchmarkProvenance(
     operatingSystem: "Linux",
     architecture: "aarch64",
     logicalProcessorCount: 1,
+    processorModel: .unavailable(reason: "consumer fixture"),
     toolchain: .unavailable(reason: "consumer fixture"),
     buildConfiguration: .known("release"),
     sources: [.init(identifier: "criterion", revision: .unavailable(reason: "local dependency"), dirty: nil)],

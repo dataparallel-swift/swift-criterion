@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import Criterion
+import CriterionReporting
 import Foundation
 import Testing
 
@@ -152,11 +153,58 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(measured.diagnostics.split(separator: "\n") == ["Running first…", "Running later…", "Running gpu…"])
     let document = try BenchmarkDocument.read(from: output)
     #expect(document.benchmarks.count == 3 && document.benchmarks[2].result == nil)
+    #expect(document.processPolicy == .freshWorkers)
+    let processIDs = Set(document.benchmarks.compactMap { $0.result?.identity.processID })
+    #expect(processIDs.count == 2 && !processIDs.contains(document.provenance.identity.processID))
+
+    // A launcher can pass a bare argv[0] that is not on PATH. Workers must not run code after main.
+    let renamed = try invoke(
+        ["bash", "-c", #"exec -a timing-consumer "$0" "$@""#, executable] + arguments,
+        environment: ["CRITERION_AFTER_MAIN": "1"]
+    )
+    #expect(renamed.status == 0, "\(renamed.output)")
+    #expect(renamed.output.components(separatedBy: "code after main").count == 2)
+
+    // A worker would rebuild the changed manifest and fail; unsupported-only units need none.
+    let unsupportedOnly = try invoke(
+        [executable] + arguments + ["--filter", "gpu"],
+        environment: ["CRITERION_CHANGE_MANIFEST": "1"]
+    )
+    #expect(unsupportedOnly.status == 0 && unsupportedOnly.output.contains("unsupported: "), "\(unsupportedOnly.output)")
 
     let failed = scratch.appendingPathComponent("failed.json")
     let failure = try invoke([executable] + arguments + ["--output", failed.path], environment: ["CRITERION_FAIL": "1"])
     #expect(failure.status != 0 && failure.output.contains("first failed during warmup"))
     #expect(!failure.output.contains("LATER_CASE_STARTED") && !FileManager.default.fileExists(atPath: failed.path))
+    let laterFailure = try invoke(
+        [executable] + arguments + ["--output", failed.path],
+        environment: ["CRITERION_FAIL_LATER": "1"]
+    )
+    #expect(laterFailure.status == 1 && laterFailure.output.contains("later failed during warmup"))
+    #expect(laterFailure.output.split(separator: "\n").contains { $0.hasPrefix("first ") })
+    #expect(!laterFailure.output.contains("Running gpu") && !FileManager.default.fileExists(atPath: failed.path))
+
+    // A signal to the worker alone fails its unit with that signal; the parent was not interrupted.
+    let terminated = try invoke(
+        [executable] + arguments + ["--output", failed.path],
+        environment: ["CRITERION_TERMINATE_WORKER": "1"]
+    )
+    #expect(
+        terminated.status == 1 && terminated.output.contains("later [collection unit 2]: worker exited with signal 15"),
+        "\(terminated.output)"
+    )
+    #expect(!terminated.output.contains("interrupted") && !FileManager.default.fileExists(atPath: failed.path))
+    // Workers keep the executable's other signal settings: a blocked signal stays pending, as in-process.
+    for policy in [[], ["--in-process"]] {
+        let blocked = try invoke([executable] + arguments + policy, environment: ["CRITERION_BLOCK_SIGUSR1": "1"])
+        #expect(blocked.status == 0, "\(policy): \(blocked.output)")
+    }
+    let mismatched = try invoke(
+        [executable] + arguments + ["--output", failed.path],
+        environment: ["CRITERION_CHANGE_MANIFEST": "1", "CRITERION_FORBID_SETUP": "1"]
+    )
+    #expect(mismatched.status == 1 && mismatched.output.contains("parent/worker timing manifest mismatch"))
+    #expect(!mismatched.output.contains("setup must not run") && !FileManager.default.fileExists(atPath: failed.path))
     let existing = try invoke(
         [executable] + arguments + ["--output", output.path],
         environment: ["CRITERION_FORBID_SETUP": "1"]
@@ -210,6 +258,40 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     let recovered = try BenchmarkDocument.read(from: recovery)
     #expect(recovered.benchmarks.count == 3)
     #expect(try String(contentsOf: race, encoding: .utf8) == "existing content")
+
+    for context in ["main", "concurrent"] {
+        var freshRun: BenchmarkDocument?
+        for inProcess in [false, true] {
+            let target = scratch.appendingPathComponent("\(context)-\(inProcess).json")
+            let flags = inProcess ? ["--in-process"] : []
+            let execution = try invoke(
+                [executable] + arguments + flags + ["--output", target.path],
+                environment: ["CRITERION_CONTEXT": context]
+            )
+            try #require(execution.status == 0, "\(context), in-process=\(inProcess): \(execution.output)")
+            let result = try BenchmarkDocument.read(from: target)
+            #expect(result.processPolicy == (inProcess ? .inProcess : .freshWorkers))
+            #expect(result.benchmarks.map(\.name) == ["suspending", "sync", "sync"])
+            #expect(result.benchmarks.map(\.description) == [nil, "first occurrence", "second occurrence"])
+            let measured = result.benchmarks.compactMap(\.result)
+            #expect(Set(measured.map(\.identity.processID)).count == (inProcess ? 1 : 3))
+            #expect(measured.map(\.execution) == [.asynchronous, .synchronous, .synchronous])
+            for (label, entry) in zip(["first", "second"], measured.dropFirst()) {
+                let role = entry.firstBatchThread
+                let threads = try #require(entry.firstBatchProcessThreadCount)
+                #expect(threads >= (role == .secondary ? 2 : 1))
+                let setup = execution.output.split(separator: "\n").filter { $0.hasPrefix("\(label) setup OS thread:") }
+                #expect(setup.map(String.init) == ["\(label) setup OS thread: \(role.rawValue)"])
+                if context == "concurrent" { #expect(role == .secondary) }
+            }
+            if inProcess {
+                let comparison = try BenchmarkRunComparison(baseline: #require(freshRun), candidate: result)
+                #expect(comparison.notices.contains { $0.field == "Process policy" && $0.isWarning })
+            } else {
+                freshRun = result
+            }
+        }
+    }
 }
 
 @Test
@@ -254,4 +336,29 @@ func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
     #expect(document.comparisons[0].ordering == .shuffledRoundsV1(seed: 42))
     #expect(document.benchmarks.first { $0.name == "async/sum" }?.result?.execution == .asynchronous)
     #expect(result.output.contains("sum:") && result.output.contains("unsupported"))
+
+    let group = try #require(document.comparisons.first)
+    let memberIDs = [group.baselineID] + group.contenderIDs
+    let members = document.benchmarks.filter { memberIDs.contains($0.id) }
+    let identities = Set(members.compactMap { $0.result?.identity })
+    #expect(identities.count == 1 && !identities.contains(document.provenance.identity))
+    let contender = try #require(members.last?.name)
+    let list = try invoke([executable, "--list", "--filter", contender])
+    #expect(list.status == 0 && list.output.split(separator: "\n").count == members.count)
+    for member in members {
+        #expect(list.output.contains(member.name))
+    }
+    let smoke = try invoke([executable, "--smoke", "--filter", contender])
+    #expect(smoke.status == 0 && smoke.output.contains("\(members.count) cases"))
+    for flags in [[], ["--in-process"]] {
+        let selectedOutput = scratch.appendingPathComponent("selected-\(flags.count).json")
+        let selected = try invoke([
+            executable, "--filter", contender, "--samples", "5", "--target-ms", "0.001", "--resamples", "10",
+            "--max-iterations", "10", "--output", selectedOutput.path,
+        ] + flags)
+        try #require(selected.status == 0, "Filtered comparison failed: \(selected.output)")
+        let selectedDocument = try BenchmarkDocument.read(from: selectedOutput)
+        #expect(selectedDocument.benchmarks.map(\.name) == members.map(\.name))
+        #expect(selectedDocument.comparisons.first?.rounds.count == 5)
+    }
 }

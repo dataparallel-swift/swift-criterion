@@ -40,7 +40,7 @@ printf '\n' >> "${output}/extra-timing-options.txt"
 "${bin}/CanaryTiming" --verify | tee "${output}/verify-harness.txt"
 
 # Keep the timing configuration fixed within the collection. Extra flags
-# select the worker policy once the timing CLI offers that choice.
+# select the worker policy, such as --in-process.
 timing_options=(--target-ms 20 --samples 20 --resamples 300)
 for ((trial = 1; trial <= repetitions; trial++)); do
   directory="${output}/trial-${trial}"
