@@ -24,6 +24,7 @@ package enum WorkerProcess {
     package enum Error: Swift.Error, CustomStringConvertible {
         case timeout(Int)
         case executableNotFound
+        case executableUnavailable(String)
         /// Task cancellation, such as a signal to the parent, stopped the worker.
         case interrupted
         /// The worker's recorded diagnostic.
@@ -35,10 +36,58 @@ package enum WorkerProcess {
             switch self {
             case let .timeout(seconds): "worker exceeded \(seconds) s and was terminated"
             case .executableNotFound: "cannot locate the running executable"
+            case let .executableUnavailable(path): "cannot inspect worker executable at \(path)"
             case .interrupted: "interrupted"
             case let .failed(message): message
             case let .exited(status, signaled): "worker exited with \(signaled ? "signal" : "status") \(status)"
             }
+        }
+    }
+
+    /// A run with this failure has no publishable document, even in memory mode.
+    package struct ExecutableChanged: Swift.Error, CustomStringConvertible {
+        let path: String
+
+        package var description: String {
+            "worker executable changed during collection at \(path)"
+        }
+    }
+
+    package struct Executable {
+        let url: URL
+        private let identity: FileIdentity
+
+        package init(url: URL) throws {
+            guard let identity = FileIdentity(url) else { throw Error.executableUnavailable(url.path) }
+            self.url = url
+            self.identity = identity
+        }
+
+        func validate() throws {
+            guard FileIdentity(url) == identity else { throw ExecutableChanged(path: url.path) }
+        }
+    }
+
+    private struct FileIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modificationSeconds: Int
+        let modificationNanoseconds: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard url.path.withCString({ fstatat(AT_FDCWD, $0, &info, 0) }) == 0 else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            #if canImport(Darwin)
+                let modification = info.st_mtimespec
+            #else
+                let modification = info.st_mtim
+            #endif
+            modificationSeconds = modification.tv_sec
+            modificationNanoseconds = modification.tv_nsec
         }
     }
 
@@ -56,7 +105,7 @@ package enum WorkerProcess {
     package static func exchange<Response: Decodable>(
         _ request: some Encodable,
         as _: Response.Type,
-        executable: URL,
+        executable: Executable,
         flag: String,
         requestURL: URL,
         resultURL: URL,
@@ -68,7 +117,11 @@ package enum WorkerProcess {
             exit = try await run(executable: executable, arguments: [flag, requestURL.path], timeout: timeout)
         } catch is CancellationError {
             throw Error.interrupted
+        } catch {
+            try executable.validate()
+            throw error
         }
+        try executable.validate()
 
         guard exit.exited && exit.status == 0 else {
             if let data = try? Data(contentsOf: failureURL(resultURL)),
@@ -102,17 +155,18 @@ package enum WorkerProcess {
     }
 
     private static func run(
-        executable: URL,
+        executable: Executable,
         arguments: [String],
         timeout: Int? = nil
     ) async throws -> Exit {
         let process = Process()
-        process.executableURL = executable
+        process.executableURL = executable.url
         process.arguments = arguments
         process.standardOutput = FileHandle.standardOutput
         process.standardError = FileHandle.standardError
 
         try Task.checkCancellation()
+        try executable.validate()
         try process.run()
         let deadline = timeout.map { ContinuousClock.now + .seconds($0) }
         do {

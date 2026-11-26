@@ -169,6 +169,13 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(renamed.status == 0, "\(renamed.output)")
     #expect(renamed.output.components(separatedBy: "code after main").count == 2)
 
+    let linked = scratch.appendingPathComponent("linked-timing")
+    try FileManager.default.createSymbolicLink(atPath: linked.path, withDestinationPath: executable)
+    let throughLink = try invoke([linked.path] + arguments)
+    #expect(throughLink.status == 0, "\(throughLink.output)")
+
+    try verifyTimingExecutableReplacement(executable: executable, arguments: arguments, scratch: scratch)
+
     // A worker would rebuild the changed manifest and fail; unsupported-only units need none.
     let unsupportedOnly = try invoke(
         [executable] + arguments + ["--filter", "gpu"],
@@ -295,6 +302,26 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
                 freshRun = result
             }
         }
+    }
+}
+
+private func verifyTimingExecutableReplacement(executable: String, arguments: [String], scratch: URL) throws {
+    let binary = scratch.appendingPathComponent("ReplacedCommandConsumer")
+    let replacement = scratch.appendingPathComponent("replacement-timing")
+    let output = scratch.appendingPathComponent("replaced-timing.json")
+    for selection in [[], ["--filter", "first"]] {
+        try FileManager.default.copyItem(atPath: executable, toPath: binary.path)
+        try FileManager.default.copyItem(atPath: executable, toPath: replacement.path)
+        let rebuilt = try invokeStreamingCommand(
+            [binary.path] + arguments + selection + ["--output", output.path],
+            scratch: scratch,
+            environment: ["CRITERION_REPLACEMENT_EXECUTABLE": replacement.path]
+        )
+        #expect(rebuilt.status == 1 && rebuilt.diagnostics.contains("worker executable changed during collection"))
+        #expect(rebuilt.output.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: replacement.path), "fixture did not replace the executable")
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+        try FileManager.default.removeItem(at: binary)
     }
 }
 

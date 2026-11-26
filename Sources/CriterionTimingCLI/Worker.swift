@@ -177,7 +177,7 @@ extension BenchmarkCommand {
     }
 
     static func collectInWorkers(
-        executable: URL,
+        executable: WorkerProcess.Executable,
         manifest: [TimingUnitDescriptor],
         selection: [Int],
         configuration: BenchmarkConfiguration,

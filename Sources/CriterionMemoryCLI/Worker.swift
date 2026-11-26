@@ -76,7 +76,7 @@ extension BenchmarkCommand {
     }
 
     static func launch(
-        executable: URL,
+        executable: WorkerProcess.Executable,
         request: WorkerRequest,
         requestURL: URL,
         timeout: Int? = nil

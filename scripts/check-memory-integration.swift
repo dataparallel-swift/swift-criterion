@@ -32,13 +32,14 @@ func require(_ value: Bool, _ message: String) throws {
 
 func invoke(
     _ arguments: [String],
+    executable: String = binary,
     environment: [String: String] = [:],
     status: Int32 = 0,
     interruptWhenReady: URL? = nil,
     interruptWorker: Bool = false
 ) throws -> (output: String, errors: String) {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: binary)
+    process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
     process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, value in value }
     let pipe = Pipe()
@@ -119,6 +120,10 @@ func runChecks() throws {
     let selfTest = try invoke(["--self-test"])
     try require(selfTest.output.contains("SELF TEST PASSED"), "direct library self-test")
     print(selfTest.output, terminator: "")
+
+    let linked = root.appendingPathComponent("linked-memory")
+    try FileManager.default.createSymbolicLink(atPath: linked.path, withDestinationPath: binary)
+    _ = try invoke(["--occurrence", "1", "--operations", "1"], executable: linked.path)
 
     let invalid = try invoke(["--invalid-backend"], environment: ["CRITERION_MEMORY_TEST_LEDGER_LIMIT": "65536"])
     try require(invalid.output.contains("INVALID BACKEND CHECK PASSED"), "invalid backend evidence escaped")
@@ -432,6 +437,44 @@ func runChecks() throws {
     let childPID = try Int32(String(contentsOf: ready, encoding: .utf8))!
     try require(kill(childPID, 0) == -1 && errno == ESRCH, "cancelled worker still exists")
     try FileManager.default.removeItem(at: interruptedRecovery)
+
+    let replacedBinary = root.appendingPathComponent("ReplacedMemoryConsumer")
+    let replacement = root.appendingPathComponent("replacement-memory")
+    let replacementOutput = root.appendingPathComponent("replaced-memory.json")
+    let rebuildLog = root.appendingPathComponent("rebuild-setup.log")
+    let destination = ["--output", replacementOutput.path]
+    let duringWorker = ["MEMORY_REPLACEMENT_EXECUTABLE": replacement.path, "MEMORY_SETUP_LOG": rebuildLog.path]
+    for (prefix, destination, environment, expectedSetup) in [
+        ([], [], duringWorker, "allocate\nasync\n"),
+        ([], destination, duringWorker, "allocate\nasync\n"),
+        (["--replace-between-workers", replacement.path], destination, ["MEMORY_SETUP_LOG": rebuildLog.path], "allocate\n"),
+    ] {
+        try FileManager.default.copyItem(atPath: binary, toPath: replacedBinary.path)
+        try FileManager.default.copyItem(atPath: binary, toPath: replacement.path)
+        try Data().write(to: rebuildLog)
+        let rebuilt = try invoke(
+            prefix
+                + ["--filter", "allocate", "--filter", "async", "--filter", "after", "--operations", "1"]
+                + destination,
+            executable: replacedBinary.path,
+            environment: environment,
+            status: 1
+        )
+        try require(
+            rebuilt.errors.contains("error: async [occurrence 2]: worker executable changed during collection"),
+            "replacement diagnostic: \(rebuilt.errors)"
+        )
+        try require(!FileManager.default.fileExists(atPath: replacement.path), "fixture did not replace the executable")
+        try require(String(contentsOf: rebuildLog, encoding: .utf8) == expectedSetup, "setup after rebuild")
+        let rows = rebuilt.output.split(separator: "\n").filter { !$0.hasPrefix(" ") }
+        try require(rows.count == 1 && rows[0].hasPrefix("allocate ["), "displayed evidence from a changed executable")
+        try require(
+            !FileManager.default.fileExists(atPath: replacementOutput.path)
+                && !rebuilt.errors.contains("Memory JSON") && !rebuilt.errors.contains("CRITERION MEMORY JSON"),
+            "rebuild published or recovered memory JSON"
+        )
+        try FileManager.default.removeItem(at: replacedBinary)
+    }
 
     // A signal to the worker alone fails that worker with its signal; the parent was not interrupted.
     let workerReady = root.appendingPathComponent("worker-ready.pid")

@@ -64,6 +64,9 @@ selected occurrences and the failed occurrence. It contains no partial
 measurement from the failed worker. Unsupported definitions produce declared
 unsupported records rather than measurements.
 
+A detected change to the executable aborts collection without writing or
+recovering JSON. Completed rows already printed to the terminal remain visible.
+
 Without `--force`, publication never replaces an existing destination; with it,
 complete evidence atomically replaces a regular file. Preflight catches common
 errors before any worker starts but cannot reserve future filesystem conditions.

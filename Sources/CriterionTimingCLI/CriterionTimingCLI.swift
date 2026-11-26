@@ -207,7 +207,7 @@ public enum BenchmarkCommand {
 
         let document: BenchmarkDocument
         if standalone, !options.inProcess {
-            let executable = try WorkerProcess.currentExecutable()
+            let executable = try WorkerProcess.Executable(url: WorkerProcess.currentExecutable())
             let configuration = options.benchmarkConfiguration
             let comparisonSeed = options.roundSeed
             let command = Task {

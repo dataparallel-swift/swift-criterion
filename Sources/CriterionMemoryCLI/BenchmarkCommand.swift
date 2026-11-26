@@ -61,8 +61,10 @@ public enum BenchmarkCommand {
     ///
     /// Configuration/selection/preflight errors throw before workers. Worker
     /// failure stops scheduling and returns an incomplete document. Cancellation
-    /// terminates the worker and follows the same recovery contract. Optional
-    /// callbacks execute in the parent, outside all worker measurements.
+    /// terminates the worker and follows the same recovery contract. A detected
+    /// executable change throws ``BenchmarkCommandError`` without returning a
+    /// document. Optional callbacks execute in the parent, outside all worker
+    /// measurements.
     public static func run(
         _ suite: BenchmarkSuite,
         arguments: [String],
@@ -116,6 +118,7 @@ public enum BenchmarkCommand {
             )
         }
 
+        let executable = try WorkerProcess.Executable(url: executableURL)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "criterion-memory-\(UUID().uuidString)",
             isDirectory: true
@@ -141,7 +144,7 @@ public enum BenchmarkCommand {
                     commandLine: commandLine
                 )
                 let record = try await launch(
-                    executable: executableURL,
+                    executable: executable,
                     request: request,
                     requestURL: directory.appendingPathComponent("\(descriptor.occurrence).request.json"),
                     timeout: options.timeout
@@ -155,6 +158,8 @@ public enum BenchmarkCommand {
                 }
                 records.append(record)
                 output?(render(record))
+            } catch let error as WorkerProcess.ExecutableChanged {
+                throw BenchmarkCommandError("\(descriptor.name) [occurrence \(descriptor.occurrence)]: \(error)")
             } catch {
                 // Completed records must survive even an error with an empty description.
                 let description = String(describing: error)

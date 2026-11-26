@@ -44,6 +44,7 @@ let failLater = ProcessInfo.processInfo.environment["CRITERION_FAIL_LATER"] == "
 let changeManifest = ProcessInfo.processInfo.environment["CRITERION_CHANGE_MANIFEST"] == "1"
     && CommandLine.arguments.dropFirst().first == "--criterion-timing-worker"
 let terminateWorker = ProcessInfo.processInfo.environment["CRITERION_TERMINATE_WORKER"] == "1"
+let replacement = ProcessInfo.processInfo.environment["CRITERION_REPLACEMENT_EXECUTABLE"]
 let first = Benchmark(changeManifest ? "changed" : "first", setup: {
     precondition(!forbidSetup, "setup must not run")
     if let path = ProcessInfo.processInfo.environment["CRITERION_OCCUPY_OUTPUT"] {
@@ -54,6 +55,10 @@ let first = Benchmark(changeManifest ? "changed" : "first", setup: {
         kill(getpid(), SIGUSR1)
     }
     return 7
+}, teardown: { _ in
+    if let replacement {
+        precondition(rename(replacement, CommandLine.arguments[0]) == 0, "could not replace the executable")
+    }
 }) { value throws(DeliberateFailure) in
     if fail {
         throw .rejected
@@ -63,7 +68,7 @@ let first = Benchmark(changeManifest ? "changed" : "first", setup: {
 
 let later = Benchmark("later", setup: {
     precondition(!forbidSetup, "setup must not run")
-    if fail {
+    if fail || replacement != nil {
         print("LATER_CASE_STARTED")
     }
     if terminateWorker {

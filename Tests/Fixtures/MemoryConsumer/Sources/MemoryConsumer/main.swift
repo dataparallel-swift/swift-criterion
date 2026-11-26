@@ -62,6 +62,7 @@ func definitions() throws -> BenchmarkSuite {
     // Read the environment outside operations: building it allocates during collection.
     let waitReady = ProcessInfo.processInfo.environment["MEMORY_WAIT_READY"]
     let blank = ProcessInfo.processInfo.environment["MEMORY_BLANK_FAILURE"] != nil
+    let replacement = ProcessInfo.processInfo.environment["MEMORY_REPLACEMENT_EXECUTABLE"]
 
     let allocate = Benchmark("allocate", setup: { try setup("allocate") }, teardown: { memory_fixture_free($0) }) { _ in
         if let path = waitReady {
@@ -72,7 +73,12 @@ func definitions() throws -> BenchmarkSuite {
     let asynchronous = Benchmark(
         "async",
         setup: { try setup("async") },
-        teardown: { memory_fixture_free($0) }
+        teardown: {
+            memory_fixture_free($0)
+            if let replacement {
+                try check(rename(replacement, CommandLine.arguments[0]) == 0, "could not replace the executable")
+            }
+        }
     ) { _ async in
         await Task.yield()
         return memory_fixture_allocate(256)
@@ -252,6 +258,26 @@ if CommandLine.arguments.dropFirst().first == "--self-test" {
         try FileHandle.standardOutput.write(document.json())
     } catch {
         FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+        exit(1)
+    }
+} else if CommandLine.arguments.dropFirst().first == "--replace-between-workers" {
+    let replacement = CommandLine.arguments[2]
+    let executable = URL(fileURLWithPath: CommandLine.arguments[0])
+    do {
+        let result = try await BenchmarkCommand.run(
+            definitions(),
+            arguments: Array(CommandLine.arguments.dropFirst(3)),
+            executableURL: executable,
+            output: { text in
+                print(text)
+                precondition(rename(replacement, executable.path) == 0, "could not replace the executable")
+            }
+        )
+        try result.publish()
+    } catch {
+        let message = (error as? BenchmarkCommandError)?.description
+            ?? "expected BenchmarkCommandError, got \(type(of: error))"
+        FileHandle.standardError.write(Data("error: \(message)\n".utf8))
         exit(1)
     }
 } else {

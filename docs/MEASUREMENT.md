@@ -136,11 +136,14 @@ Launch, transport and validation sit outside the timing boundary, but not
 outside the heap history a case starts from: a worker decodes its request where
 an in-process run parses arguments. Workers run sequentially and return
 evidence through private files. The parent launches its own executable's
-resolved path rather than resolving argv[0]; replacing that file during a run
-changes later workers, and only their definitions are checked. The parent
-records unsupported members itself, validates each complete unit before
-displaying it, and assembles the final batch timeline in launch order. An
-execution or worker failure aborts collection. See the
+resolved path and snapshots its device, inode, size and modification time at
+the start of collection. It checks those fields immediately before launch and
+after exit. This detects ordinary executable replacement and aborts publication.
+The checks sample a path at those points, so a transient replacement between
+checks can escape detection. The parent records unsupported members itself,
+validates each complete unit before displaying it, and assembles the final
+batch timeline in launch order. Execution or worker failure aborts collection.
+See the
 [command guide](../Sources/CriterionTimingCLI/CriterionTimingCLI.docc/UsingCommand.md)
 for filtering, `--in-process` and publication behavior.
 
