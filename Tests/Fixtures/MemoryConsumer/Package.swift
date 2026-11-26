@@ -22,12 +22,19 @@ let package = Package(
     dependencies: [.package(name: "swift-criterion", path: "../../..")],
     targets: [
         .executableTarget(
-            name: "TimingBenchmarks",
+            name: "MixedBenchmarks",
+            dependencies: [
+                .product(name: "Criterion", package: "swift-criterion"),
+                .product(name: "CriterionCLI", package: "swift-criterion"),
+                .product(name: "CriterionMemory", package: "swift-criterion"),
+            ]
+        ),
+        .executableTarget(
+            name: "Benchmarks",
             dependencies: [
                 "MemoryFixture",
-                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
-            ],
-            path: "Sources/TimingConsumer"
+                .product(name: "CriterionCLI", package: "swift-criterion"),
+            ]
         ),
         .target(
             name: "CMemoryFixture",
@@ -44,7 +51,6 @@ let package = Package(
                 "MemoryFixture",
                 .product(name: "Criterion", package: "swift-criterion"),
                 .product(name: "CriterionMemory", package: "swift-criterion"),
-                .product(name: "CriterionMemoryCLI", package: "swift-criterion"),
             ]
         ),
     ],

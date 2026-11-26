@@ -21,10 +21,10 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "Criterion", targets: ["Criterion"]),
+        .library(name: "CriterionCLI", targets: ["CriterionCLI"]),
         .library(name: "CriterionMemory", targets: ["CriterionMemory"]),
+        .library(name: "CriterionMemoryInterposer", type: .dynamic, targets: ["CCriterionMemory"]),
         .library(name: "CriterionReporting", targets: ["CriterionReporting"]),
-        .library(name: "CriterionTimingCLI", targets: ["CriterionTimingCLI"]),
-        .library(name: "CriterionMemoryCLI", targets: ["CriterionMemoryCLI"]),
         .executable(name: "criterion-plot", targets: ["CriterionPlot"]),
         .executable(name: "criterion-report", targets: ["CriterionReport"]),
         .executable(name: "criterion-compare", targets: ["CriterionCompare"]),
@@ -40,7 +40,7 @@ let package = Package(
             ]
         ),
         .target(
-            name: "CriterionTimingCLI",
+            name: "CriterionTimingCommand",
             dependencies: [
                 "Criterion",
                 "CriterionCommandSupport",
@@ -48,10 +48,23 @@ let package = Package(
             ]
         ),
         .target(
-            name: "CriterionMemoryCLI",
+            name: "CriterionCLI",
             dependencies: [
                 "Criterion",
-                "CriterionMemory",
+                "CCriterionAllocator",
+                .target(name: "CCriterionMemory", condition: .when(platforms: [.macOS])),
+                "CriterionCommandSupport",
+                "CriterionMemoryCommand",
+                "CriterionTimingCommand",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ]
+        ),
+        .target(
+            name: "CriterionMemoryCommand",
+            dependencies: [
+                "Criterion",
+                "CriterionAllocation",
+                "CCriterionAllocator",
                 "CriterionCommandSupport",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
@@ -61,7 +74,12 @@ let package = Package(
             dependencies: [
                 "Criterion",
                 "CCriterionMemory",
+                "CriterionAllocation",
             ]
+        ),
+        .target(
+            name: "CriterionAllocation",
+            dependencies: ["Criterion", "CCriterionAllocator"]
         ),
         .target(
             name: "CriterionReporting",
@@ -80,7 +98,11 @@ let package = Package(
             name: "CCriterionSupport"
         ),
         .target(
+            name: "CCriterionAllocator"
+        ),
+        .target(
             name: "CCriterionMemory",
+            dependencies: ["CCriterionAllocator"],
             cSettings: [
                 .define("_POSIX_C_SOURCE", to: "200809L"),
                 .define("_DARWIN_C_SOURCE", .when(platforms: [.macOS])),
@@ -114,7 +136,7 @@ let package = Package(
             dependencies: [
                 "Criterion",
                 "CriterionReporting",
-                "CriterionTimingCLI",
+                "CriterionTimingCommand",
             ],
             resources: [.copy("Fixtures")]
         ),

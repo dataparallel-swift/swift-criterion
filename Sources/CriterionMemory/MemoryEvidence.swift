@@ -24,6 +24,8 @@ public typealias MemoryHeap = Criterion.MemoryHeap
 public typealias MemoryHeapEvidence = Criterion.MemoryHeapEvidence
 /// Memory evidence defined in Criterion, available without allocator instrumentation.
 public typealias MemoryBenchmarkResult = Criterion.MemoryBenchmarkResult
+/// Allocation evidence defined in Criterion.
+public typealias MemoryAllocationResult = Criterion.MemoryAllocationResult
 /// Memory evidence defined in Criterion, available without allocator instrumentation.
 public typealias MemoryBenchmarkDescriptor = Criterion.MemoryBenchmarkDescriptor
 /// Memory evidence defined in Criterion, available without allocator instrumentation.

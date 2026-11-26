@@ -419,8 +419,6 @@ private func check() throws {
         "allocationEvents": "18446744073709551615",
         "requestedBytes": "18446744073709551615",
         "heap": ["status": "unavailable", "reason": "not implemented"],
-        "processPeakResidentBytes": "1234",
-        "residentSource": "getrusage.ru_maxrss-bytes-v1",
     ]
     var memory: [String: Any] = [
         "schemaVersion": 1,
@@ -434,7 +432,12 @@ private func check() throws {
             "descriptor": descriptor,
             "result": result,
             "provenance": worker,
-            "residentWorker": ["processIdentifier": 43, "provenance": resident],
+            "residentWorker": [
+                "processIdentifier": 43,
+                "provenance": resident,
+                "processPeakResidentBytes": "1234",
+                "residentSource": "getrusage.ru_maxrss-bytes-v1",
+            ],
         ]],
         "failure": ["occurrence": 2, "message": "worker failed"],
     ]

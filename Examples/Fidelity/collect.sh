@@ -26,8 +26,8 @@ readonly SWIFT_VERSION="$(swift --version 2>&1 | sed -n '1s/.*Swift version \([0
 readonly SCRATCH="${ROOT_DIR}/.build/fidelity/${SWIFT_VERSION}"
 readonly PLAIN="${SCRATCH}/kernels/release/fidelity-plain"
 readonly LAUNCH="${SCRATCH}/kernels/release/fidelity-launch"
-readonly TIMING="${SCRATCH}/criterion/release/TimingBenchmarks"
-readonly MEMORY="${SCRATCH}/criterion/release/MemoryBenchmarks"
+readonly BENCHMARKS="${SCRATCH}/criterion/release/Benchmarks"
+readonly MEMORY_LINK_PROBE="${SCRATCH}/criterion/release/MemoryLinkProbe"
 
 if [[ $# -lt 1 || "$1" == --* ]]; then
   sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -86,8 +86,9 @@ dpkg -l libjemalloc2 2>/dev/null | tail -1 > "${OUTPUT}/environment/jemalloc.txt
 {
   for executable in \
     "${PLAIN}" \
-    "${TIMING}" \
-    "${MEMORY}"; do
+    "${BENCHMARKS}" \
+    "${MEMORY_LINK_PROBE}" \
+    "${SCRATCH}/criterion/release/libCriterionMemoryInterposer.so"; do
     echo "== ${executable#"${SCRATCH}/"}"
     readelf -d "${executable}" | grep NEEDED | sed 's/.*Shared library: //'
     nm -D --defined-only "${executable}" | grep -E ' (malloc|free|calloc|realloc|posix_memalign|swift_retain|swift_release)$' || true
@@ -104,8 +105,8 @@ dpkg -l libjemalloc2 2>/dev/null | tail -1 > "${OUTPUT}/environment/jemalloc.txt
 {
   for executable in \
     "${PLAIN}" \
-    "${TIMING}" \
-    "${MEMORY}"; do
+    "${BENCHMARKS}" \
+    "${MEMORY_LINK_PROBE}"; do
     objdump -d --no-show-raw-insn "${executable}" | awk '
       /^[0-9a-f]+ <[$]s15FidelityKernels[^>]*>:$/ {
         name = substr($2, 2, length($2) - 3)
@@ -242,19 +243,19 @@ while read -r kind configuration kernel repetition; do
       fixed/plain/secondary)
         FIDELITY_KERNEL="${kernel}" FIDELITY_THREAD=secondary "${LAUNCH}" "${directory}/external.jsonl" -- "${PLAIN}" ;;
       fixed/criterion/timing)
-        FIDELITY_KERNEL="${kernel}" "${LAUNCH}" "${directory}/external.jsonl" -- "${TIMING}" ;;
+        FIDELITY_KERNEL="${kernel}" "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" ;;
       fixed/criterion/memory)
-        FIDELITY_KERNEL="${kernel}" "${LAUNCH}" "${directory}/external.jsonl" -- "${MEMORY}" ;;
+        FIDELITY_KERNEL="${kernel}" "${LAUNCH}" "${directory}/external.jsonl" -- "${MEMORY_LINK_PROBE}" ;;
       harness/criterion/timing | compare/criterion/timing)
-        "${LAUNCH}" "${directory}/external.jsonl" -- "${TIMING}" --filter "${kernel}" --output "${directory}/criterion.json" ;;
+        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" timing --filter "${kernel}" --output "${directory}/criterion.json" ;;
       memory/criterion/memory)
-        "${LAUNCH}" "${directory}/external.jsonl" -- "${MEMORY}" \
+        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" memory \
           --filter "${kernel}" \
           --operations "$(fixed_operations "${kernel}")" \
           --output "${directory}/criterion-memory.json" ;;
       suite/criterion/timing)
         # Select independent kernels in declaration order.
-        "${LAUNCH}" "${directory}/external.jsonl" -- "${TIMING}" \
+        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" timing \
           --filter control/ \
           --filter heat/ \
           --filter alloc/ \

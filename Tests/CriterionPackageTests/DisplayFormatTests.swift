@@ -14,7 +14,7 @@
 
 @testable import Criterion
 import CriterionReporting
-@testable import CriterionTimingCLI
+@testable import CriterionTimingCommand
 import Foundation
 import Testing
 
@@ -161,7 +161,7 @@ private func noisyResult() throws -> BenchmarkResult {
             )
         )
     }
-    let text = BenchmarkCommand.render(
+    let text = TimingCommand.render(
         benchmarks: [],
         comparisons: [comparison],
         estimates: estimates,
@@ -180,7 +180,7 @@ private func noisyResult() throws -> BenchmarkResult {
     #expect(Double(DurationFormat(ns, interval: result.estimate.interval)(ns)) == 0)
 
     let record = try BenchmarkRecord(result: result)
-    let text = BenchmarkCommand.render(
+    let text = TimingCommand.render(
         benchmarks: [record],
         comparisons: [],
         estimates: [],
@@ -194,7 +194,7 @@ private func noisyResult() throws -> BenchmarkResult {
 
 @Test func commandKeepsPrecisionForSmallZeroWidthEstimates() throws {
     let record = try BenchmarkRecord(result: smallResult())
-    let text = BenchmarkCommand.render(
+    let text = TimingCommand.render(
         benchmarks: [record],
         comparisons: [],
         estimates: [],

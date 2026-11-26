@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import Criterion
-import CriterionTimingCLI
+import CriterionCLI
 import Foundation
 
 #if os(Linux)
@@ -37,7 +37,7 @@ if blockUserSignal {
     pthread_sigmask(SIG_BLOCK, &signals, nil)
 }
 
-enum DeliberateFailure: Error { case rejected }
+enum DeliberateFailure: Error { case rejected, suiteFactory }
 let forbidSetup = ProcessInfo.processInfo.environment["CRITERION_FORBID_SETUP"] == "1"
 let fail = ProcessInfo.processInfo.environment["CRITERION_FAIL"] == "1"
 let failLater = ProcessInfo.processInfo.environment["CRITERION_FAIL_LATER"] == "1"
@@ -152,7 +152,15 @@ func contextSuite(isolation: isolated (any Actor)?) throws -> BenchmarkSuite {
 switch ProcessInfo.processInfo.environment["CRITERION_CONTEXT"] {
 case "main": try await BenchmarkCommand.main(contextSuite(isolation: MainActor.shared))
 case "concurrent": try await runConcurrentContext()
-default: await BenchmarkCommand.main(suite)
+default:
+    await BenchmarkCommand.main {
+        if ProcessInfo.processInfo.environment["CRITERION_FAIL_WORKER_FACTORY"] == "1",
+           CommandLine.arguments.dropFirst().first == "--criterion-timing-worker"
+        {
+            throw DeliberateFailure.suiteFactory
+        }
+        return suite
+    }
 }
 if ProcessInfo.processInfo.environment["CRITERION_AFTER_MAIN"] == "1" {
     print("code after main")

@@ -25,24 +25,33 @@ package struct MemoryWorkerRequest: Codable {
     let compiler: String
     package let configuration: MemoryConfiguration
     package let resultURL: URL
+    package let commandLine: [String]
+    package let allocatorPath: String?
+    package let inheritedPreload: String?
 
     package init(
         manifest: [MemoryBenchmarkDescriptor],
         occurrence: Int,
         configuration: MemoryConfiguration,
-        resultURL: URL
+        resultURL: URL,
+        commandLine: [String],
+        allocatorPath: String? = nil,
+        inheritedPreload: String? = nil
     ) {
-        protocolVersion = 2
+        protocolVersion = 1
         self.manifest = manifest
         self.occurrence = occurrence
         debugBuild = BenchmarkRunner.isDebugBuild
         compiler = BenchmarkCommandMetadata.inferredCompiler
         self.configuration = configuration
         self.resultURL = resultURL
+        self.commandLine = commandLine
+        self.allocatorPath = allocatorPath
+        self.inheritedPreload = inheritedPreload
     }
 
     package func select(in suite: BenchmarkSuite) throws -> (MemoryBenchmarkDescriptor, Benchmark) {
-        try memoryRequire(protocolVersion == 2, "unsupported memory worker protocol")
+        try memoryRequire(protocolVersion == 1, "unsupported memory worker protocol")
         try memoryRequire(
             debugBuild == BenchmarkRunner.isDebugBuild && compiler == BenchmarkCommandMetadata.inferredCompiler,
             "worker was built with a different Swift compiler or build configuration"
@@ -85,7 +94,7 @@ package struct ResidentWorkerEvidence: Codable {
 }
 
 package func runResidentWorker(
-    _ suite: BenchmarkSuite,
+    _ makeSuite: () throws -> BenchmarkSuite,
     arguments: [String],
     metadata: BenchmarkCommandMetadata,
     isolation: isolated (any Actor)?
@@ -95,7 +104,7 @@ package func runResidentWorker(
     let path = URL(fileURLWithPath: arguments[1])
     let request = try JSONDecoder().decode(MemoryWorkerRequest.self, from: Data(contentsOf: path))
     do {
-        let (descriptor, benchmark) = try request.select(in: suite)
+        let (descriptor, benchmark) = try request.select(in: makeSuite())
         let identity = BenchmarkRunIdentity()
         let rss = try await benchmark.withFixedOperationsAsync(request.configuration, isolation: isolation) { operations in
             try await operations()
@@ -104,7 +113,7 @@ package func runResidentWorker(
         try request.respond(
             ResidentWorkerEvidence(memory: rss, processIdentifier: Int(ProcessInfo.processInfo.processIdentifier)),
             for: descriptor,
-            provenance: metadata.provenance(identity, commandLine: CommandLine.arguments)
+            provenance: metadata.provenance(identity, commandLine: request.commandLine)
         )
     } catch {
         WorkerProcess.recordFailure(error, resultURL: request.resultURL)

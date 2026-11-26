@@ -120,8 +120,7 @@ sync/async typed repetition helpers.
 scripts/build-docs.sh
 ```
 
-This builds Criterion, CriterionTimingCLI, CriterionMemory and CriterionMemoryCLI,
-extracts public symbol graphs and
+This builds the public library products, extracts their symbol graphs and
 converts their DocC catalogs with warnings treated as errors. Archives include
 the LMDB navigator index used by Xcode as well as static HTML for browser
 viewing. Open a `.doccarchive` in Xcode's documentation viewer, or serve it
@@ -129,7 +128,7 @@ locally:
 
 ```sh
 scripts/build-docs.sh --serve
-scripts/build-docs.sh --serve --module CriterionTimingCLI
+scripts/build-docs.sh --serve --module CriterionCLI
 ```
 
 The script prints a localhost URL and runs until Ctrl-C. Python 3 is required
@@ -208,7 +207,7 @@ container wrapper is development tooling. The introductory Standalone example
 is a single closure-based executable. `--advanced` selects the Comparisons
 package, sharing a definition module between a thin main and correctness tests.
 SwiftFormat and SwiftLint include `Examples/`. `scripts/build-docs.sh`
-validates all four public catalogs with warnings as errors.
+validates the public catalogs with warnings as errors.
 
 ## Result format fixtures
 
@@ -250,8 +249,7 @@ consumer and subprocess checks. On macOS `--native` uses the selected host Swift
 interposition cannot alter their behavior. The driver uses Swift/Foundation and
 requires no Python installation. Keep the C backend checks as an independent gate.
 
-Both examples now have `TimingBenchmarks` and `MemoryBenchmarks` products.
-`scripts/run-example.sh --memory` selects memory; combine with `--advanced` for
-shared comparison definitions. Build all four public DocC catalogs using
-`scripts/build-docs.sh`; `--serve --module CriterionMemoryCLI` serves the memory
-command guide.
+The introductory example builds one `Benchmarks` executable. Use
+`scripts/run-example.sh --memory` to build the Linux interposer and run the
+memory subcommand. `--advanced` selects the comparison example. Use
+`scripts/build-docs.sh --serve --module CriterionCLI` for the unified guide.

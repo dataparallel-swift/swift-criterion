@@ -638,7 +638,7 @@ private struct ReportBuilder {
         for (index, descriptor) in document.selected.enumerated() {
             let record = document.records.indices.contains(index) ? document.records[index] : nil
             let lead = "<td class=\"num\">\(descriptor.occurrence)</td><td>\(escape(descriptor.name))</td>"
-            guard let result = record?.result else {
+            guard let result = record?.result, let resident = record?.residentWorker else {
                 let status = if let reason = record?.descriptor.unsupportedReason {
                     "Unsupported: \(escape(reason))"
                 } else if descriptor.occurrence == document.failure?.occurrence {
@@ -661,7 +661,7 @@ private struct ReportBuilder {
                     "\(result.requestedBytes) bytes",
                     per: bytes(Double(result.requestedBytes) / operations) + "/op"
                 ),
-                exact(bytes(Double(result.processPeakResidentBytes)), "\(result.processPeakResidentBytes) bytes"),
+                exact(bytes(Double(resident.processPeakResidentBytes)), "\(resident.processPeakResidentBytes) bytes"),
             ]
             if heapAvailable {
                 switch result.heap {

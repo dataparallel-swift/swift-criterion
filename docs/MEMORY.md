@@ -3,18 +3,18 @@
 This document explains the memory design and allocator backend for contributors.
 The allocator probes, fixed-count Swift runner, parent/worker command and memory
 result format are implemented. Public API contracts live in CriterionMemory and
-CriterionMemoryCLI; see the [memory executable how-to](../Sources/CriterionMemoryCLI/CriterionMemoryCLI.docc/MemoryExecutable.md).
+CriterionCLI. See the [benchmark executable tutorial](../Sources/CriterionCLI/CriterionCLI.docc/StandaloneBenchmarks.md).
 
 ## Process boundary
 
-Timing and memory use separate executables and separate result documents. Only
-memory executables link allocator instrumentation. Instrumentation changes
-allocator behavior and scheduling even when collection is inactive, so a flag in
-a timing executable is not sufficient isolation.
+Timing and memory use separate workers and result documents. On Linux the
+unified command preloads its sibling allocator library only for allocation
+workers. This keeps the glibc wrappers out of timing and RSS workers even
+before backend installation. On macOS the unified executable installs the
+system allocator logger only in the allocation worker.
 
 The memory command launches two fresh workers for each supported occurrence.
-The memory executable supplies the allocation worker. The timing executable
-supplies a fixed-count RSS worker without allocator hooks. Filters may select
+The command launches itself in both worker modes. Filters may select
 multiple benchmarks. Duplicate names remain separate occurrences. A manifest
 check resolves exactly one occurrence in each worker before setup.
 Report composition can present timing and memory documents together. Saved memory comparison uses two runs as
@@ -26,6 +26,14 @@ stdout/stderr. Workers run sequentially. Failure stops scheduling and produces
 an incomplete document containing earlier complete pairs and the failed
 occurrence. Publication follows timing's preflight and recovery policy.
 Comparison declaration index and baseline/contender roles are retained.
+
+On Linux the shared library exports a versioned function table. The allocation
+worker checks its origin and the origin of every covered allocator entry
+point before installing the backend. The launcher records the library's file
+identity alongside the executable and rejects changes during a run. After
+the loader has loaded the interposer, the worker restores the original
+preload environment before it constructs the suite, so subprocesses started
+by a benchmark inherit the caller's environment.
 
 Benchmark definitions remain shared with timing. The memory runner reuses
 operation repetition and fixture lifecycle, without timing calibration,
@@ -181,7 +189,7 @@ passes. The RSS read lives in the uninstrumented C support target.
 The async interface inherits caller isolation; current-process calls do not spawn
 a task per operation. Cancellation checks happen at phase boundaries.
 
-The command writes a private request file containing a versioned protocol,
+The command writes a private version 1 request containing
 full declaration manifest, global occurrence selector, effective counts and result
 path. Each child validates the manifest before setup and writes only its own
 evidence after cleanup. Parent and benchmark stdout/stderr stay separate from
@@ -192,8 +200,10 @@ The temporary transport survives until the aggregate is assembled.
 
 Memory schema 1 has kind `criterion-memory` and method
 `fixedCount-allProcessThreads-observeRelease-splitRSS-v1`. Completed records
-carry allocation provenance and a separate `residentWorker` identity and
-provenance for peak RSS. The reader requires two fresh process and run
-identities for every measured occurrence. Full-width unsigned metrics and
+carry allocation evidence and provenance in `result` and `provenance`.
+`residentWorker` holds peak RSS, its platform source, process ID and
+provenance. Worker provenance records the public command line. The reader
+requires two fresh process and run identities for every measured occurrence.
+Full-width unsigned metrics and
 signed heap deltas are canonical decimal strings. Bounded counts and selectors
 are JSON-safe numbers. Timing uses its own [document schema](RESULTS.md).

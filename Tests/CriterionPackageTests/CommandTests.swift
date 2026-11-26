@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import Criterion
-@testable import CriterionTimingCLI
+@testable import CriterionTimingCommand
 import Foundation
 import Testing
 
@@ -46,7 +46,7 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
     }
 
     await #expect(throws: (any Error).self) {
-        try await BenchmarkCommand.run(suite, arguments: quickArguments + ["--output", output.path])
+        try await TimingCommand.run(suite, arguments: quickArguments + ["--output", output.path])
     }
     #expect(setups == 0)
     #expect(!FileManager.default.fileExists(atPath: directory.path))
@@ -102,48 +102,24 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
     enum Unexpected: Error { case setup }
     let suite = try commandSuite { throw Unexpected.setup }
 
-    let listing = try await BenchmarkCommand.run(suite, arguments: ["--list"])
+    let listing = try await TimingCommand.run(suite, arguments: ["--list"])
     #expect(
         listing.text.contains("group/add [synchronous]")
             && listing.text.contains("unsupported: device unavailable")
     )
     #expect(listing.document == nil)
-    let help = try await BenchmarkCommand.run(
-        suite,
-        arguments: ["--samples=40", "--help"],
-        executableName: "/opt/benchmarks/CustomTiming"
-    )
-    #expect(help.text.contains("USAGE: CustomTiming") && help.text.contains("--round-seed"))
-    #expect(BenchmarkCommand.usage.contains("USAGE: timing-benchmarks"))
+    let help = try await TimingCommand.run(suite, arguments: ["--samples=40", "--help"])
+    #expect(help.text.contains("USAGE: timing") && help.text.contains("--round-seed"))
+    let usage = BenchmarkArguments.helpMessage(columns: 80)
     // Help keeps a discussion line intact only if it is shorter than 80 columns.
-    #expect(BenchmarkCommand.usage.contains(BenchmarkArguments.configuration.discussion))
+    #expect(usage.contains(BenchmarkArguments.configuration.discussion))
     await #expect(throws: BenchmarkCommandError.self) {
-        try await BenchmarkCommand.run(suite, arguments: ["--samples", "x"])
+        try await TimingCommand.run(suite, arguments: ["--samples", "x"])
     }
-    let skipped = try await BenchmarkCommand.run(suite, arguments: ["--filter", "gpu", "--smoke"])
+    let skipped = try await TimingCommand.run(suite, arguments: ["--filter", "gpu", "--smoke"])
     #expect(skipped.text.contains("0 cases, 1 unsupported") && skipped.document == nil)
     await #expect(throws: (any Error).self) {
-        try await BenchmarkCommand.run(suite, arguments: ["--filter", "absent", "--list"])
-    }
-}
-
-@Test @MainActor func commandCompletionEmbedsOnlyShellSafeExecutableNames() async throws {
-    enum Unexpected: Error { case setup }
-    let suite = try commandSuite { throw Unexpected.setup }
-
-    for (path, name) in [
-        ("/opt/benchmarks/Timing.2-x", "Timing.2-x"),
-        ("/tmp/my bench", "timing-benchmarks"),
-        ("/tmp/-bench", "timing-benchmarks"),
-        ("/tmp/a$(id)", "timing-benchmarks"),
-        ("/tmp/ünïcode", "timing-benchmarks"),
-    ] {
-        let script = try await BenchmarkCommand.run(
-            suite,
-            arguments: ["--generate-completion-script", "zsh"],
-            executableName: path
-        )
-        #expect(script.text.hasPrefix("#compdef \(name)\n"), "\(path)")
+        try await TimingCommand.run(suite, arguments: ["--filter", "absent", "--list"])
     }
 }
 
@@ -155,9 +131,9 @@ func commandFullRunSeparatesMeasurementFromPublication() async throws {
     let path = directory.appendingPathComponent("run.json")
     let arguments = quickArguments + ["--output", path.path]
 
-    let result = try await BenchmarkCommand.run(commandSuite(), arguments: arguments, executableName: "my-bench")
+    let result = try await TimingCommand.run(commandSuite(), arguments: arguments)
     let document = try #require(result.document)
-    #expect(document.provenance.commandLine == ["my-bench"] + arguments)
+    #expect(document.provenance.commandLine == ["timing"] + arguments)
     #expect(document.benchmarks[0].result?.configuration.samples == 5)
     #expect(result.text.contains("ns/op") || result.text.contains("timing unavailable"))
     #expect(result.text.contains("unsupported") && !result.text.contains("JSON:"))
@@ -172,12 +148,12 @@ func commandFullRunSeparatesMeasurementFromPublication() async throws {
         setups += 1
         throw Deliberate.failure
     }
-    await #expect(throws: (any Error).self) { try await BenchmarkCommand.run(throwing, arguments: arguments) }
+    await #expect(throws: (any Error).self) { try await TimingCommand.run(throwing, arguments: arguments) }
     #expect(setups == 0) // Existing output is rejected before setup.
 
     let failedPath = directory.appendingPathComponent("failed.json")
     await #expect(throws: (any Error).self) {
-        try await BenchmarkCommand.run(throwing, arguments: quickArguments + ["--output", failedPath.path])
+        try await TimingCommand.run(throwing, arguments: quickArguments + ["--output", failedPath.path])
     }
     #expect(setups == 1 && !FileManager.default.fileExists(atPath: failedPath.path))
     #expect(try BenchmarkDocument.read(from: path) == document)
@@ -190,12 +166,12 @@ func commandSmokeUsesExactOperationCountWithoutResults() async throws {
         calls += 1
         return value
     }])
-    let result = try await BenchmarkCommand.run(suite, arguments: ["--smoke", "--smoke-iterations", "3"])
+    let result = try await TimingCommand.run(suite, arguments: ["--smoke", "--smoke-iterations", "3"])
     #expect(calls == 3 && result.document == nil && result.text.contains("Smoke passed"))
 }
 
 @Test @MainActor
-func arrayCommandConvenienceDisambiguatesRepeatedLabelsWithoutWarnings() async throws {
+func repeatedLabelsAreDisambiguatedWithoutWarnings() async throws {
     var setups = 0
     var closed = 0
     let benchmark = Benchmark("same", setup: {
@@ -203,11 +179,12 @@ func arrayCommandConvenienceDisambiguatesRepeatedLabelsWithoutWarnings() async t
         return 1
     }, teardown: { _ in closed += 1 }) { $0 + 1 }
 
-    let listing = try await BenchmarkCommand.run([benchmark, benchmark], arguments: ["--list"])
+    let suite = try BenchmarkSuite(benchmarks: [benchmark, benchmark])
+    let listing = try await TimingCommand.run(suite, arguments: ["--list"])
     #expect(setups == 0 && listing.text.contains("occurrence 1") && listing.text.contains("occurrence 2"))
     #expect(!listing.text.lowercased().contains("warning"))
 
-    let result = try await BenchmarkCommand.run([benchmark, benchmark], arguments: quickArguments)
+    let result = try await TimingCommand.run(suite, arguments: quickArguments)
     let doc = try #require(result.document)
     #expect(setups == 2 && closed == 2 && doc.benchmarks[0].id != doc.benchmarks[1].id)
     #expect(result.text.contains("occurrence 1") && result.text.contains("occurrence 2"))
@@ -220,7 +197,10 @@ func teardownFailureCannotPublishSuccessfulCommandDocument() async throws {
     defer { try? FileManager.default.removeItem(at: path) }
     let benchmark = Benchmark("close", setup: { 1 }, teardown: { _ in throw CloseError.expected }) { $0 }
     await #expect(throws: BenchmarkExecutionError.self) {
-        try await BenchmarkCommand.run([benchmark], arguments: quickArguments + ["--output", path.path])
+        try await TimingCommand.run(
+            BenchmarkSuite(benchmarks: [benchmark]),
+            arguments: quickArguments + ["--output", path.path]
+        )
     }
     #expect(!FileManager.default.fileExists(atPath: path.path))
 }
@@ -237,14 +217,14 @@ func commandPublicationRaceRecoversCompleteJSONOrDumpsIt() async throws {
         return 7
     }
 
-    let result = try await BenchmarkCommand.run(suite, arguments: quickArguments + ["--output", destination.path])
+    let result = try await TimingCommand.run(suite, arguments: quickArguments + ["--output", destination.path])
     let document = try #require(result.document)
     #expect(try Data(contentsOf: destination) == original)
     #expect(throws: BenchmarkPublicationError.self) { try result.publish() }
 
     var output: [String] = []
     var errors: [String] = []
-    let succeeded = BenchmarkCommand.publish(
+    let succeeded = TimingCommand.publish(
         result,
         temporaryDirectory: directory,
         output: { output.append($0) },
@@ -260,7 +240,7 @@ func commandPublicationRaceRecoversCompleteJSONOrDumpsIt() async throws {
     #expect(files.count == 2) // Destination and complete recovery; no probe/temp siblings.
 
     errors.removeAll()
-    let dumped = BenchmarkCommand.publish(
+    let dumped = TimingCommand.publish(
         result,
         temporaryDirectory: directory.appendingPathComponent("missing"),
         output: { output.append($0) },
@@ -289,7 +269,7 @@ func commandPreflightRejectsNondirectoryParentAndCleansSuccessfulProbe() async t
     }
 
     await #expect(throws: BenchmarkPublicationError.self) {
-        try await BenchmarkCommand.run(
+        try await TimingCommand.run(
             suite,
             arguments: quickArguments + ["--output", parent.appendingPathComponent("out.json").path]
         )
@@ -302,7 +282,7 @@ func commandPreflightRejectsNondirectoryParentAndCleansSuccessfulProbe() async t
     #expect(!FileManager.default.fileExists(atPath: destination.path))
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["file"])
 
-    let measured = try await BenchmarkCommand.run(suite, arguments: quickArguments)
+    let measured = try await TimingCommand.run(suite, arguments: quickArguments)
     #expect(try measured.publish() == nil)
 }
 
@@ -320,7 +300,7 @@ func commandStreamsCompletedUnitsWithFinalReportFormatting(detailed: Bool) async
         .init("unsupported", baseline: value, contenders: [.unsupported("gpu", reason: "absent")]),
     ])
 
-    let result = try await BenchmarkCommand.run(
+    let result = try await TimingCommand.run(
         suite,
         arguments: quickArguments + [detailed ? "--detailed" : "--compact"],
         output: {
@@ -359,7 +339,7 @@ func commandProgressDoesNotPublishFailedUnits() async throws {
         Benchmark("later") { 8 },
     ])
     await #expect(throws: (any Error).self) {
-        try await BenchmarkCommand.run(
+        try await TimingCommand.run(
             suite,
             arguments: quickArguments,
             output: { output.append($0) },
@@ -372,9 +352,9 @@ func commandProgressDoesNotPublishFailedUnits() async throws {
 
 @Test @MainActor
 func commandDebugWarningPolicyPreservesStampedMetadata() async throws {
-    #expect(BenchmarkCommand.debugWarning(isDebugBuild: false) == nil)
+    #expect(TimingCommand.debugWarning(isDebugBuild: false) == nil)
     #expect(
-        BenchmarkCommand.debugWarning(isDebugBuild: true)
+        TimingCommand.debugWarning(isDebugBuild: true)
             == "warning: Criterion was compiled with DEBUG enabled; benchmark timings may be affected."
     )
     #if DEBUG
@@ -385,7 +365,7 @@ func commandDebugWarningPolicyPreservesStampedMetadata() async throws {
 
     for arguments in [["--help"], ["--list"], ["--smoke"], quickArguments] {
         var diagnostics: [String] = []
-        let result = try await BenchmarkCommand.run(
+        let result = try await TimingCommand.run(
             commandSuite(),
             arguments: arguments,
             metadata: .init(buildConfiguration: .known("consumer flags")),
@@ -410,7 +390,7 @@ private func commandFixture(_ name: String) throws -> BenchmarkDocument {
     let document = try commandFixture("available")
     let names = ["sum/simple", "sum/complicated-but-fast"]
     let labels = Dictionary(uniqueKeysWithValues: zip(document.benchmarks.map(\.id), names))
-    let text = BenchmarkCommand.render(
+    let text = TimingCommand.render(
         benchmarks: Array(document.benchmarks.prefix(2)),
         comparisons: [],
         estimates: [],
@@ -431,21 +411,21 @@ private func commandFixture(_ name: String) throws -> BenchmarkDocument {
 
 @Test func detailedTimingUsesExistingEvidenceAndRetainsComparisons() throws {
     let document = try commandFixture("available")
-    let text = BenchmarkCommand.render(document, view: .detailed)
+    let text = TimingCommand.render(document, view: .detailed)
     #expect(text.contains("baseline\n  time          20.000 ns/op (95% CI 20.000–20.000, ±0.0%)"))
     #expect(text.contains("  fit           R² 1.0000; intercept 5.000 ns"))
     #expect(text.contains("  batch ns/op   median 23.750; p10–p90 22.500–25.000"))
     #expect(text.contains("                mean 23.750; std dev 1.443"))
     #expect(text.contains("  collection    4 samples; 2 iteration levels"))
     #expect(text.contains(": contender vs baseline: 1.73× (95% CI 1.67–1.80; 4 rounds), contender 1.73× faster"))
-    #expect(!BenchmarkCommand.render(document).contains("batch ns/op"))
+    #expect(!TimingCommand.render(document).contains("batch ns/op"))
 }
 
 @Test(arguments: ["zero", "partial-bootstrap"])
 func timingViewsKeepUnavailableReasons(variant: String) throws {
     let document = try commandFixture(variant)
     for view in [BenchmarkArguments.View.compact, .detailed] {
-        let text = BenchmarkCommand.render(document, view: view)
+        let text = TimingCommand.render(document, view: view)
         if variant == "zero" {
             #expect(text.contains("timing unavailable (nonPositiveSlope)"))
             #expect(text.contains("comparison unavailable"))
@@ -471,11 +451,11 @@ func forcedTimingPublicationPreservesPreviousEvidenceUntilPublish() async throws
 
     enum Failure: Error { case setup }
     await #expect(throws: (any Error).self) {
-        try await BenchmarkCommand.run(commandSuite { throw Failure.setup }, arguments: arguments)
+        try await TimingCommand.run(commandSuite { throw Failure.setup }, arguments: arguments)
     }
     #expect(try Data(contentsOf: destination) == original)
 
-    let result = try await BenchmarkCommand.run(commandSuite(), arguments: arguments)
+    let result = try await TimingCommand.run(commandSuite(), arguments: arguments)
     #expect(result.overwrite)
     #expect(try Data(contentsOf: destination) == original)
     let reader = try FileHandle(forReadingFrom: destination)

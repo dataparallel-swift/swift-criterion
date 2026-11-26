@@ -463,3 +463,18 @@ uint32_t criterion_memory_capacity(void) {
     return 0;
 #endif
 }
+
+uint32_t criterion_allocator_revision(void) {
+    return CRITERION_ALLOCATOR_REVISION;
+}
+
+const criterion_allocator *criterion_allocator_v1(void) {
+    static const criterion_allocator allocator = {
+        .install = criterion_memory_install,
+        .begin = criterion_memory_begin,
+        .end = criterion_memory_end,
+        .backend = criterion_memory_backend,
+        .capacity = criterion_memory_capacity,
+    };
+    return &allocator;
+}

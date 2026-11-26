@@ -17,8 +17,8 @@ import ArgumentParser
 package enum EmbeddedCommandName {
     @TaskLocal package static var current: String?
 
-    package static func withExecutable<Value>(_ path: String, _ operation: () -> Value) -> Value {
-        $current.withValue(shellName(from: path), operation: operation)
+    package static func withExecutable<Value>(_ path: String, _ operation: () throws -> Value) rethrows -> Value {
+        try $current.withValue(shellName(from: path), operation: operation)
     }
 
     private static func shellName(from path: String) -> String? {
@@ -32,24 +32,14 @@ package enum EmbeddedCommandName {
     }
 }
 
-/// Parses a command that is embedded in a caller's executable.
-package enum CommandInput<Options: ParsableCommand> {
-    case options(Options)
-    case information(String)
+/// No declaration matched the selected filters. The executable renders usage
+/// for the subcommand that was invoked.
+package struct EmptySelection: Error {
+    package let command: any ParsableCommand.Type
+    package let message = "no benchmark cases selected"
 
-    package init(_ arguments: [String], executablePath: String) throws(CommandArgumentDiagnostic) {
-        let parsed: Result<Self, CommandArgumentDiagnostic> = EmbeddedCommandName.withExecutable(executablePath) {
-            do {
-                return try .success(.options(Options.parse(arguments)))
-            } catch {
-                let diagnostic = CommandArgumentDiagnostic(error, for: Options.self)
-                if diagnostic.status == 0 {
-                    return .success(.information(diagnostic.text))
-                }
-                return .failure(diagnostic)
-            }
-        }
-        self = try parsed.get()
+    package init(_ command: any ParsableCommand.Type) {
+        self.command = command
     }
 }
 

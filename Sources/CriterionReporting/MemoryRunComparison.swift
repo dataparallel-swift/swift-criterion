@@ -89,6 +89,8 @@ package struct MemoryRunComparison {
         let after = candidate.first
         let a = before?.record?.result
         let b = after?.record?.result
+        let rssA = before?.record?.residentWorker
+        let rssB = after?.record?.residentWorker
         let sides = [("Baseline", before), ("Candidate", after)]
         var notes = sides.compactMap { label, occurrence -> String? in
             let status = occurrence == nil ? "absent" : occurrence?.unavailable
@@ -103,9 +105,9 @@ package struct MemoryRunComparison {
             differences.difference("Execution mode", a.execution.rawValue, b.execution.rawValue)
             let matchingWorkloadSettings = differences.values.isEmpty
             comparable = matchingWorkloadSettings && a.backend == b.backend
-            comparableRSS = matchingWorkloadSettings && a.residentSource == b.residentSource
+            comparableRSS = matchingWorkloadSettings && rssA?.residentSource == rssB?.residentSource
             differences.difference("Allocator backend", a.backend, b.backend)
-            differences.difference("RSS source", a.residentSource, b.residentSource)
+            differences.difference("RSS source", rssA?.residentSource, rssB?.residentSource)
             if !comparable {
                 notes.append("Allocation and heap deltas withheld because collection settings differ")
             }
@@ -136,7 +138,7 @@ package struct MemoryRunComparison {
         let pairs: [(String, UInt64?, UInt64?, Bool)] = [
             ("Allocation events", a?.allocationEvents, b?.allocationEvents, comparable),
             ("Requested bytes", a?.requestedBytes, b?.requestedBytes, comparable),
-            ("Peak RSS (bytes)", a?.processPeakResidentBytes, b?.processPeakResidentBytes, comparableRSS),
+            ("Peak RSS (bytes)", rssA?.processPeakResidentBytes, rssB?.processPeakResidentBytes, comparableRSS),
             ("Tracked heap at entry (bytes)", x?.baselineBytes, y?.baselineBytes, comparable),
             ("Peak additional tracked heap (bytes)", x?.peakAdditionalBytes, y?.peakAdditionalBytes, comparable),
         ]
@@ -163,7 +165,7 @@ package struct MemoryRunComparison {
         return Row(name: name, notes: notes, metrics: metrics)
     }
 
-    private static func trackedHeap(_ result: MemoryBenchmarkResult?) -> MemoryHeap? {
+    private static func trackedHeap(_ result: MemoryAllocationResult?) -> MemoryHeap? {
         if case let .available(heap) = result?.heap { return heap }
         return nil
     }

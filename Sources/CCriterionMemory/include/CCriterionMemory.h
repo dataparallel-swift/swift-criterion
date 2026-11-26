@@ -15,7 +15,7 @@
 #ifndef C_CRITERION_MEMORY_H
 #define C_CRITERION_MEMORY_H
 
-#include <stdint.h>
+#include "CCriterionAllocator.h"
 
 // Experimental backend, not a public Swift API. Link only into memory processes.
 // Install before setup, while application threads are quiescent. Installation
@@ -23,23 +23,6 @@
 // Scopes cannot overlap. Join benchmark-created work before ending a scope.
 // Snapshots include all observed process threads, not just the calling thread.
 // Error bits invalidate the whole snapshot: callers must never publish it.
-enum {
-    CRITERION_MEMORY_OVERFLOW = 1,
-    CRITERION_MEMORY_CAPACITY = 2,
-    CRITERION_MEMORY_PROTOCOL = 4,
-    CRITERION_MEMORY_HOOK_CHANGED = 8
-};
-
-typedef struct {
-    uint64_t events;
-    uint64_t requested_bytes;
-    uint64_t baseline_live_usable_bytes;
-    uint64_t peak_additional_usable_bytes;
-    int64_t exit_live_usable_delta;
-    uint32_t errors;
-    uint32_t has_live_usable_bytes;
-} criterion_memory_snapshot;
-
 // 1: available, 0: unsupported or conflicting hook. No allocation is performed.
 int criterion_memory_install(void);
 
@@ -48,7 +31,9 @@ int criterion_memory_install(void);
 int criterion_memory_begin(void);
 criterion_memory_snapshot criterion_memory_end(void);
 
-const char *criterion_memory_backend(void);
+const char * _Nonnull criterion_memory_backend(void);
 uint32_t criterion_memory_capacity(void);
+const criterion_allocator * _Nonnull criterion_allocator_v1(void);
+uint32_t criterion_allocator_revision(void);
 
 #endif

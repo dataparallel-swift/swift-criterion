@@ -28,6 +28,10 @@ mkdir "${output}"
 readonly package_path=Examples/Fidelity/Criterion
 readonly scratch_path="${SWIFT_SCRATCH_PATH:-.build/fidelity-canaries}"
 swift build --package-path "${package_path}" --scratch-path "${scratch_path}" -c release
+if [[ "$(uname -s)" == Linux ]]; then
+  swift build --package-path "${package_path}" --scratch-path "${scratch_path}" -c release \
+    --product CriterionMemoryInterposer
+fi
 bin="$(swift build --package-path "${package_path}" --scratch-path "${scratch_path}" -c release --show-bin-path)"
 swift --version > "${output}/toolchain.txt"
 uname -a > "${output}/host.txt"
@@ -56,7 +60,7 @@ for ((trial = 1; trial <= repetitions; trial++)); do
       alone) filters=(--filter order/churn) ;;
       after) declaration=after ;;
     esac
-    FIDELITY_CHURN_ORDER="${declaration}" "${bin}/CanaryTiming" \
+    FIDELITY_CHURN_ORDER="${declaration}" "${bin}/CanaryTiming" timing \
       "${timing_options[@]}" "$@" "${filters[@]}" --output "${directory}/order-${position}.json" \
       > "${directory}/order-${position}.txt" 2>&1
   done
@@ -68,7 +72,7 @@ for ((trial = 1; trial <= repetitions; trial++)); do
         plain) "${bin}/CanaryPlain" "${operation}" > "${log}" ;;
         linked-plain) "${bin}/CanaryTiming" --plain "${operation}" > "${log}" ;;
         *)
-          "${bin}/CanaryTiming" "${timing_options[@]}" "$@" --filter "inline/${operation}/${path}" \
+          "${bin}/CanaryTiming" timing "${timing_options[@]}" "$@" --filter "inline/${operation}/${path}" \
             --output "${directory}/${operation}-${path}.json" > "${log}" 2>&1 ;;
       esac
     done
@@ -82,7 +86,7 @@ for control in zero known; do
   esac
   for operations in 1 10 1000; do
     prefix="${output}/memory-${control}-${operations}"
-    "${bin}/MemoryBenchmarks" --filter "${name}" --operations "${operations}" --warmup 1 \
+    "${bin}/Benchmarks" memory --filter "${name}" --operations "${operations}" --warmup 1 \
       --output "${prefix}.json" > "${prefix}.txt" 2>&1
   done
 done

@@ -65,7 +65,7 @@ private func reportMemory(
     let descriptors = MemoryBenchmarkDescriptor.manifest(suite)
     let worker = try workerIdentity(provenance.identity)
 
-    let result = MemoryBenchmarkResult(
+    let result = MemoryAllocationResult(
         identity: worker,
         name: "same",
         description: nil,
@@ -76,9 +76,7 @@ private func reportMemory(
         processIdentifier: 42,
         allocationEvents: UInt64.max,
         requestedBytes: UInt64.max,
-        heap: .available(heap),
-        processPeakResidentBytes: 1000,
-        residentSource: "proc-self-status.VmHWM-kibibytes-v1"
+        heap: .available(heap)
     )
     let first = try MemoryBenchmarkRecord(
         descriptor: descriptors[0],
@@ -86,7 +84,9 @@ private func reportMemory(
         provenance: workerProvenance(provenance, worker),
         residentWorker: .init(
             processIdentifier: 43,
-            provenance: workerProvenance(provenance, workerIdentity(provenance.identity))
+            provenance: workerProvenance(provenance, workerIdentity(provenance.identity)),
+            processPeakResidentBytes: 1000,
+            residentSource: "proc-self-status.VmHWM-kibibytes-v1"
         )
     )
 
@@ -99,6 +99,39 @@ private func reportMemory(
         failure: incomplete ? .init(occurrence: 2, message: "worker </script><script>alert(1)</script> failed") : nil,
         provenance: provenance
     )
+}
+
+@Test func memoryEvidenceRejectsRSSFromDifferentAllocatorPlatform() throws {
+    let document = try reportMemory()
+    var record = try #require(
+        JSONSerialization.jsonObject(with: JSONEncoder().encode(document.records[0])) as? [String: Any]
+    )
+    var resident = try #require(record["residentWorker"] as? [String: Any])
+    resident["residentSource"] = "getrusage.ru_maxrss-bytes-v1"
+    record["residentWorker"] = resident
+
+    let data = try JSONSerialization.data(withJSONObject: record)
+    let error = #expect(throws: MemoryBenchmarkError.self) {
+        try JSONDecoder().decode(MemoryBenchmarkRecord.self, from: data)
+    }
+    #expect(error?.description == "RSS source does not match the allocator backend")
+}
+
+@Test(arguments: ["processPeakResidentBytes", "residentSource"])
+func memoryEvidenceRejectsRSSFieldsInAllocationResult(_ key: String) throws {
+    let result = try #require(reportMemory().records[0].result)
+    var object = try #require(
+        JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any]
+    )
+    let value = key == "processPeakResidentBytes" ? "1000" : "proc-self-status.VmHWM-kibibytes-v1"
+    for field in [value as Any, NSNull()] {
+        object[key] = field
+        let data = try JSONSerialization.data(withJSONObject: object)
+        let error = #expect(throws: MemoryBenchmarkError.self) {
+            try JSONDecoder().decode(MemoryAllocationResult.self, from: data)
+        }
+        #expect(error?.description == "allocation result contains RSS fields")
+    }
 }
 
 /// Timing evidence under a fresh run identity. It is wholly unsupported, so

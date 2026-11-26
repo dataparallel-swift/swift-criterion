@@ -13,7 +13,7 @@
 // limitations under the License.
 
 @testable import Criterion
-@testable import CriterionTimingCLI
+@testable import CriterionTimingCommand
 import Foundation
 import Testing
 
@@ -192,7 +192,7 @@ func commandConfigurationErrorsUseFlagNames() async throws {
         ),
     ] {
         do {
-            _ = try await BenchmarkCommand.run(suite, arguments: arguments)
+            _ = try await TimingCommand.run(suite, arguments: arguments)
             Issue.record("invalid command succeeded")
         } catch let error as BenchmarkCommandError {
             #expect(error.description.contains(fragment))

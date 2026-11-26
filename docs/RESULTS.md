@@ -3,7 +3,7 @@
 This explanation describes the timing persistence model for contributors.
 For public usage, see [Persist benchmark
 results](../Sources/Criterion/Criterion.docc/PersistingResults.md) and the API
-reference. BenchmarkSuite collects shuffled matched rounds and CriterionTimingCLI
+reference. BenchmarkSuite collects shuffled matched rounds and CriterionCLI
 publishes their documents from a standalone executable.
 
 ## Document boundary

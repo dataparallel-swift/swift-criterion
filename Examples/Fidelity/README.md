@@ -88,7 +88,7 @@ toolchain and do not switch versions.
 | Path | Contents |
 | --- | --- |
 | [Kernels](Kernels) | `FidelityKernels`, the shared workloads and fixed-work loop; `fidelity-plain`, the uninstrumented reference; `fidelity-launch`, which records a child's elapsed time and resource usage; `fidelity-analyze`. It has no dependencies. |
-| [Criterion](Criterion) | Criterion timing and memory executables registering every kernel and each decision pair as a comparison. |
+| [Criterion](Criterion) | The `Benchmarks` executable with timing and memory subcommands, registering every kernel and each decision pair as a comparison; `MemoryLinkProbe`, which links the inactive current-process memory backend; the canary executables. |
 | [build.sh](build.sh), [collect.sh](collect.sh) | Container-side build and collection for one toolchain. |
 | [allocator-probe.sh](allocator-probe.sh) | Runs kernels in the plain executable with glibc and with jemalloc preloaded, printing jemalloc's allocations per size class and each process's time. |
 

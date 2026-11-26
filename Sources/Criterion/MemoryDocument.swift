@@ -89,10 +89,49 @@ public struct MemoryResidentWorker: Sendable, Equatable, Codable {
     public let processIdentifier: Int
     /// Provenance of the separate RSS worker.
     public let provenance: BenchmarkProvenance
+    /// Whole-process RSS high-water mark in bytes, read before teardown.
+    public let processPeakResidentBytes: UInt64
+    /// Platform source and conversion used for RSS.
+    public let residentSource: String
 
-    package init(processIdentifier: Int, provenance: BenchmarkProvenance) {
+    package init(
+        processIdentifier: Int,
+        provenance: BenchmarkProvenance,
+        processPeakResidentBytes: UInt64,
+        residentSource: String
+    ) throws {
+        try memoryRequire((1 ... 9_007_199_254_740_991).contains(processIdentifier), "invalid RSS worker process identifier")
+        try validateResidentMemory(bytes: processPeakResidentBytes, source: residentSource)
         self.processIdentifier = processIdentifier
         self.provenance = provenance
+        self.processPeakResidentBytes = processPeakResidentBytes
+        self.residentSource = residentSource
+    }
+
+    private struct Wire: Codable {
+        let processIdentifier: Int
+        let provenance: BenchmarkProvenance
+        let processPeakResidentBytes: String
+        let residentSource: String
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let wire = try Wire(from: decoder)
+        try self.init(
+            processIdentifier: wire.processIdentifier,
+            provenance: wire.provenance,
+            processPeakResidentBytes: unsigned(wire.processPeakResidentBytes),
+            residentSource: wire.residentSource
+        )
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try Wire(
+            processIdentifier: processIdentifier,
+            provenance: provenance,
+            processPeakResidentBytes: String(processPeakResidentBytes),
+            residentSource: residentSource
+        ).encode(to: encoder)
     }
 }
 
@@ -101,7 +140,7 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
     /// The selected occurrence represented by this record.
     public let descriptor: MemoryBenchmarkDescriptor
     /// Nil only for a declared unsupported definition.
-    public let result: MemoryBenchmarkResult?
+    public let result: MemoryAllocationResult?
     /// Allocation worker provenance, with the same identity as its result.
     public let provenance: BenchmarkProvenance?
     /// Separate RSS worker provenance; nil only for unsupported definitions.
@@ -111,7 +150,7 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
     /// definitions have no measured evidence.
     package init(
         descriptor: MemoryBenchmarkDescriptor,
-        result: MemoryBenchmarkResult?,
+        result: MemoryAllocationResult?,
         provenance: BenchmarkProvenance?,
         residentWorker: MemoryResidentWorker?
     ) throws {
@@ -124,7 +163,7 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
 
     private struct Payload: Decodable {
         let descriptor: MemoryBenchmarkDescriptor
-        let result: MemoryBenchmarkResult?
+        let result: MemoryAllocationResult?
         let provenance: BenchmarkProvenance?
         let residentWorker: MemoryResidentWorker?
     }
@@ -151,6 +190,7 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
                 throw MemoryBenchmarkError("missing worker result/provenance")
             }
             try result.validate()
+            try validateResidentMemorySource(residentWorker.residentSource, backend: result.backend)
             try memoryRequire(
                 result.name == descriptor.name
                     && result.description == descriptor.description
@@ -158,10 +198,6 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
                 "worker result does not match occurrence"
             )
             try memoryRequire(result.identity == provenance.identity, "worker provenance identity mismatch")
-            try memoryRequire(
-                (1 ... 9_007_199_254_740_991).contains(residentWorker.processIdentifier),
-                "invalid RSS worker process identifier"
-            )
         }
     }
 }

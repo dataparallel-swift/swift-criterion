@@ -33,8 +33,9 @@ Use `BenchmarkRunner.runAsync` for mixed sync/async definitions; see the
 [async guide](Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) for caller
 isolation and typed failures. Save versioned evidence with the
 [persistence guide](Sources/Criterion/Criterion.docc/PersistingResults.md). The
-`CriterionTimingCLI` interface builds standalone executables; start with the
-[executable tutorial](Sources/CriterionTimingCLI/CriterionTimingCLI.docc/StandaloneExecutable.md)
+`CriterionCLI` interface builds one standalone executable with `timing` and
+`memory` subcommands. Start with the
+[executable tutorial](Sources/CriterionCLI/CriterionCLI.docc/StandaloneBenchmarks.md)
 or try the minimal example:
 
 ```sh
@@ -46,9 +47,9 @@ scripts/run-example.sh --samples=10 --target-ms=10 --resamples 200 -o results.js
 For shared definitions, concrete operations and matched comparisons, see
 `Examples/Comparisons` or run `scripts/run-example.sh --advanced --list`.
 
-Memory uses shared definitions and two fresh workers per benchmark. The memory
-executable measures allocation traffic, and the timing executable measures
-peak RSS without allocator hooks.
+Memory runs the same fixed workload in two workers. One measures allocations
+and tracked heap, and the other measures peak RSS without allocator hooks. On
+Linux, build the separate `CriterionMemoryInterposer` library for memory runs.
 
 ```sh
 scripts/run-example.sh --memory --list
@@ -56,10 +57,7 @@ scripts/run-example.sh --memory --operations 10 --output memory.json
 scripts/run-example.sh --advanced --memory --filter sum --operations 10
 ```
 
-`CriterionMemory` provides current-process collection; `CriterionMemoryCLI`
-provides orchestration. See the [memory executable guide](Sources/CriterionMemoryCLI/CriterionMemoryCLI.docc/MemoryExecutable.md).
-The timing command product/module is now named `CriterionTimingCLI` (formerly
-`CriterionCLI`); update imports and package product dependencies together.
+`CriterionMemory` provides current-process collection.
 
 `CriterionReporting` and the `criterion-plot` executable generate single-run
 KDE/ECDF, fitted-time, residual and sample-order diagnostics from saved timing
@@ -107,7 +105,6 @@ source <(criterion-plot --generate-completion-script zsh)
 Use Tab after `criterion-plot` to find JSON input files, then after the input
 to find directories. `criterion-report` and `criterion-compare` also complete
 JSON inputs. Use `bash` or `fish` in place of `zsh` when generating for those
-shells. Generate a script for each timing or memory executable you use. Its
+shells. Generate a script for each benchmark executable you use. Its
 installed name determines which command the shell completes. Names that
-cannot be embedded in the generated shell code use the fallback
-`timing-benchmarks` or `memory-benchmarks`.
+cannot be embedded in the generated shell code use the fallback `benchmarks`.

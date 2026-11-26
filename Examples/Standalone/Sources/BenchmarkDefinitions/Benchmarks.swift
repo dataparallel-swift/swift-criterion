@@ -14,10 +14,10 @@
 
 import Criterion
 
-public func makeBenchmarks() -> [Benchmark] {
+public func makeBenchmarks() throws -> BenchmarkSuite {
     let sum = Benchmark("sum", setup: { Array(0 ..< 1024) }) { values in
         values.reduce(0, +)
     }
 
-    return [sum]
+    return try BenchmarkSuite(benchmarks: [sum])
 }

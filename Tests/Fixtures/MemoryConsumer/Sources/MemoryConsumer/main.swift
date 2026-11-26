@@ -15,7 +15,6 @@
 import CMemoryFixture
 import Criterion
 import CriterionMemory
-import CriterionMemoryCLI
 import Foundation
 import MemoryFixture
 
@@ -55,7 +54,9 @@ func selfTest() async throws {
     try check(
         allocatingAsync.allocationEvents == emptyAsync.allocationEvents + 1
             && allocatingAsync.requestedBytes == emptyAsync.requestedBytes + 128,
-        "async dispatch has consistent measured overhead"
+        "async dispatch has consistent measured overhead, empty \(emptyAsync.allocationEvents) events / "
+            + "\(emptyAsync.requestedBytes) bytes, known \(allocatingAsync.allocationEvents) events / "
+            + "\(allocatingAsync.requestedBytes) bytes"
     )
 
     var cancelledCleanup = false
@@ -118,6 +119,15 @@ func selfTest() async throws {
             + "initial \(initialRSS), measured \(retained.processPeakResidentBytes), after \(afterTeardownRSS)"
     )
 
+    let encoded = try JSONEncoder().encode(sync)
+    let roundTrip = try JSONDecoder().decode(MemoryBenchmarkResult.self, from: encoded)
+    try check(roundTrip == sync, "current-process allocation and RSS result round trip")
+    let json = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+    try check(
+        json?["allocationEvents"] as? String == String(sync.allocationEvents)
+            && json?["processPeakResidentBytes"] as? String == String(sync.processPeakResidentBytes),
+        "flattened current-process result format"
+    )
     print(
         "SELF TEST PASSED; sync noop \(sync.allocationEvents) events / \(sync.requestedBytes) bytes; "
             + "async noop \(emptyAsync.allocationEvents) events / \(emptyAsync.requestedBytes) bytes"
@@ -155,26 +165,6 @@ if CommandLine.arguments.dropFirst().first == "--self-test" {
         FileHandle.standardError.write(Data("error: \(error)\n".utf8))
         exit(1)
     }
-} else if CommandLine.arguments.dropFirst().first == "--replace-between-workers" {
-    let replacement = CommandLine.arguments[2]
-    let executable = URL(fileURLWithPath: CommandLine.arguments[0])
-    do {
-        let result = try await BenchmarkCommand.run(
-            definitions(),
-            arguments: Array(CommandLine.arguments.dropFirst(3)),
-            executableURL: executable,
-            output: { text in
-                print(text)
-                precondition(rename(replacement, executable.path) == 0, "could not replace the executable")
-            }
-        )
-        try result.publish()
-    } catch {
-        let message = (error as? BenchmarkCommandError)?.description
-            ?? "expected BenchmarkCommandError, got \(type(of: error))"
-        FileHandle.standardError.write(Data("error: \(message)\n".utf8))
-        exit(1)
-    }
 } else {
-    try await BenchmarkCommand.main(definitions())
+    exit(64)
 }

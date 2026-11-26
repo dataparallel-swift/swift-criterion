@@ -47,24 +47,31 @@ package enum WorkerProcess {
     /// A run with this failure has no publishable document, even in memory mode.
     package struct ExecutableChanged: Swift.Error, CustomStringConvertible {
         let path: String
+        let label: String
 
         package var description: String {
-            "worker executable changed during collection at \(path)"
+            "\(label) changed during collection at \(path)"
         }
     }
 
     package struct Executable {
         let url: URL
         private let identity: FileIdentity
+        private let label: String
 
-        package init(url: URL) throws {
+        package init(url: URL, label: String = "worker executable") throws {
             guard let identity = FileIdentity(url) else { throw Error.executableUnavailable(url.path) }
             self.url = url
             self.identity = identity
+            self.label = label
         }
 
         package func validate() throws {
-            guard FileIdentity(url) == identity else { throw ExecutableChanged(path: url.path) }
+            guard FileIdentity(url) == identity else { throw ExecutableChanged(path: url.path, label: label) }
+        }
+
+        package var path: String {
+            url.path
         }
     }
 
@@ -109,12 +116,15 @@ package enum WorkerProcess {
         flag: String,
         requestURL: URL,
         resultURL: URL,
+        environment: [String: String]? = nil,
         timeout: Int? = nil
     ) async throws -> Response {
         try JSONEncoder().encode(request).write(to: requestURL, options: .withoutOverwriting)
         let exit: Exit
         do {
-            exit = try await run(executable: executable, arguments: [flag, requestURL.path], timeout: timeout)
+            exit = try await run(
+                executable: executable, arguments: [flag, requestURL.path], environment: environment, timeout: timeout
+            )
         } catch is CancellationError {
             throw Error.interrupted
         } catch {
@@ -157,11 +167,13 @@ package enum WorkerProcess {
     private static func run(
         executable: Executable,
         arguments: [String],
+        environment: [String: String]?,
         timeout: Int? = nil
     ) async throws -> Exit {
         let process = Process()
         process.executableURL = executable.url
         process.arguments = arguments
+        if let environment { process.environment = environment }
         process.standardOutput = FileHandle.standardOutput
         process.standardError = FileHandle.standardError
 

@@ -57,7 +57,7 @@ func libraryProductsCanBeConsumedByAStandaloneExecutable() throws {
     let output = String(decoding: data, as: UTF8.self)
 
     try #require(process.terminationStatus == 0, "Consumer build/run failed:\n\(output)")
-    #expect(output.contains("Criterion and CriterionTimingCLI imported successfully"))
+    #expect(output.contains("Criterion and CriterionCLI imported successfully"))
 
     try verifyCommandConsumer(fixture: fixture, scratch: scratch)
 }
@@ -151,21 +151,46 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     try #require(compiled.status == 0, "Command consumer build failed: \(compiled.output)")
     let bin = try invoke(build + ["--show-bin-path"])
     let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/CommandConsumer"
+    let timing = [executable, "timing"]
 
-    let listed = try invoke([executable, "--list"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    let listed = try invoke(timing + ["--list"], environment: ["CRITERION_FORBID_SETUP": "1"])
     #expect(listed.status == 0 && listed.output.contains("gpu [unsupported:"))
-    let help = try invoke([executable, "--samples=40", "-h"], environment: ["CRITERION_FORBID_SETUP": "1"])
-    #expect(help.status == 0 && help.output.contains("USAGE: CommandConsumer") && help.output.contains("--target-ms"))
+    let help = try invoke(timing + ["--samples=40", "-h"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    #expect(help.status == 0 && help.output.contains("USAGE: CommandConsumer timing") && help.output.contains("--target-ms"))
     let completion = try invoke(
         [executable, "--generate-completion-script=zsh"],
         environment: ["CRITERION_FORBID_SETUP": "1"]
     )
     #expect(completion.status == 0 && completion.output.hasPrefix("#compdef CommandConsumer\n"))
-    let filtered = try invoke([executable, "--filter", "gpu", "--smoke"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    // ArgumentParser embeds the name in shell code, so unsafe names use the fallback.
+    let names = scratch.appendingPathComponent("completion-names")
+    try FileManager.default.createDirectory(at: names, withIntermediateDirectories: false)
+    for (name, expected) in [
+        ("Bench.2-x", "Bench.2-x"),
+        ("my bench", "benchmarks"),
+        ("-bench", "benchmarks"),
+        ("a$(id)", "benchmarks"),
+        ("ünïcode", "benchmarks"),
+    ] {
+        let link = names.appendingPathComponent(name)
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: executable)
+        for arguments in [["--generate-completion-script=zsh"], ["timing", "--generate-completion-script=zsh"]] {
+            let script = try invoke([link.path] + arguments, environment: ["CRITERION_FORBID_SETUP": "1"])
+            #expect(script.status == 0 && script.output.hasPrefix("#compdef \(expected)\n"), "\(name) \(arguments)")
+        }
+    }
+    let filtered = try invoke(timing + ["--filter", "gpu", "--smoke"], environment: ["CRITERION_FORBID_SETUP": "1"])
     #expect(filtered.status == 0 && filtered.output.contains("0 cases, 1 unsupported"))
-    let invalid = try invoke([executable, "--invalid"])
+    let invalid = try invoke(timing + ["--invalid"])
     #expect(invalid.status == 64 && invalid.output.contains("Unknown option") && invalid.output.contains("Usage:"))
-    let invalidSamples = try invoke([executable, "--samples", "3"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    // Selection fails after parsing; its usage must still name the subcommand.
+    let unselected = try invoke(timing + ["--list", "--filter", "absent"], environment: ["CRITERION_FORBID_SETUP": "1"])
+    #expect(unselected.status == 64 && unselected.output.contains("See 'CommandConsumer timing --help'"))
+    #expect(
+        unselected.output.split(separator: "\n")
+            == ["Error: no benchmark cases selected"] + invalid.output.split(separator: "\n").dropFirst()
+    )
+    let invalidSamples = try invoke(timing + ["--samples", "3"], environment: ["CRITERION_FORBID_SETUP": "1"])
     #expect(invalidSamples.status == 64)
     #expect(invalidSamples.output.contains("Error: --samples (3) must be at least the number of batch multipliers (5)"))
     #expect(
@@ -173,7 +198,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
             && !invalidSamples.output.contains("setup must not run")
     )
 
-    let arguments = ["--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
+    let arguments = ["timing", "--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
     let output = scratch.appendingPathComponent("success.json")
     let measured = try invokeStreamingCommand([executable] + arguments + ["--output", output.path], scratch: scratch)
     try #require(measured.status == 0, "Command failed: \(measured.output)")
@@ -248,6 +273,12 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     )
     #expect(mismatched.status == 1 && mismatched.output.contains("parent/worker timing manifest mismatch"))
     #expect(!mismatched.output.contains("setup must not run") && !FileManager.default.fileExists(atPath: failed.path))
+    let factoryFailure = try invoke(
+        [executable] + arguments + ["--output", failed.path],
+        environment: ["CRITERION_FAIL_WORKER_FACTORY": "1", "CRITERION_FORBID_SETUP": "1"]
+    )
+    #expect(factoryFailure.status == 1 && factoryFailure.output.contains("first [collection unit 1]: suiteFactory"))
+    #expect(!factoryFailure.output.contains("setup must not run") && !FileManager.default.fileExists(atPath: failed.path))
     let existing = try invoke(
         [executable] + arguments + ["--output", output.path],
         environment: ["CRITERION_FORBID_SETUP": "1"]
@@ -496,14 +527,14 @@ func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
 
     let answers = try invoke(["swift", "test"] + common)
     try #require(answers.status == 0, "Example answer checks failed: \(answers.output)")
-    let build = try invoke(["swift", "build"] + common + ["--product", "TimingBenchmarks"])
+    let build = try invoke(["swift", "build"] + common + ["--product", "Benchmarks"])
     try #require(build.status == 0, "Example build failed: \(build.output)")
     let bin = try invoke(["swift", "build"] + common + ["--show-bin-path"])
-    let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/TimingBenchmarks"
+    let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/Benchmarks"
+    let timing = [executable, "timing"]
 
     let output = scratch.appendingPathComponent("example.json")
-    let result = try invoke([
-        executable,
+    let result = try invoke(timing + [
         "--samples",
         "5",
         "--target-ms",
@@ -531,17 +562,17 @@ func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
     let identities = Set(members.compactMap { $0.result?.identity })
     #expect(identities.count == 1 && !identities.contains(document.provenance.identity))
     let contender = try #require(members.last?.name)
-    let list = try invoke([executable, "--list", "--filter", contender])
+    let list = try invoke(timing + ["--list", "--filter", contender])
     #expect(list.status == 0 && list.output.split(separator: "\n").count == members.count)
     for member in members {
         #expect(list.output.contains(member.name))
     }
-    let smoke = try invoke([executable, "--smoke", "--filter", contender])
+    let smoke = try invoke(timing + ["--smoke", "--filter", contender])
     #expect(smoke.status == 0 && smoke.output.contains("\(members.count) cases"))
     for flags in [[], ["--in-process"]] {
         let selectedOutput = scratch.appendingPathComponent("selected-\(flags.count).json")
-        let selected = try invoke([
-            executable, "--filter", contender, "--samples", "5", "--target-ms", "0.001", "--resamples", "10",
+        let selected = try invoke(timing + [
+            "--filter", contender, "--samples", "5", "--target-ms", "0.001", "--resamples", "10",
             "--max-iterations", "10", "--output", selectedOutput.path,
         ] + flags)
         try #require(selected.status == 0, "Filtered comparison failed: \(selected.output)")

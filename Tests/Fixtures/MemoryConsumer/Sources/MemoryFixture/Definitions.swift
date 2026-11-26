@@ -34,12 +34,14 @@ package enum Expected: Error, CustomStringConvertible {
     case operation
     case teardown
     case blank
+    case suiteFactory
 
     package var description: String {
         switch self {
         case .operation: "operation"
         case .teardown: "teardown"
         case .blank: ""
+        case .suiteFactory: "RSS suite factory failed"
         }
     }
 }
@@ -67,6 +69,18 @@ package func definitions() throws -> BenchmarkSuite {
     // Read the environment outside operations: building it allocates during collection.
     let environment = ProcessInfo.processInfo.environment
     let isRSS = CommandLine.arguments.dropFirst().first == "--criterion-rss-worker"
+    let isTiming = CommandLine.arguments.dropFirst().first == "--criterion-timing-worker"
+    if isRSS, environment["MEMORY_FAIL_RSS_FACTORY"] == "1" {
+        throw Expected.suiteFactory
+    }
+    if isRSS || isTiming {
+        try check(memory_fixture_has_plain_allocator() == 1, "clean worker interposes on allocator entry points")
+    }
+    if environment["MEMORY_CHECK_PRELOAD_ENVIRONMENT"] != nil {
+        try check(environment["LD_PRELOAD"] == nil, "allocator preload escaped into the benchmark environment")
+    }
+    let library = environment["MEMORY_ALLOCATOR_PATH"]
+    let libraryReplacement = environment["MEMORY_REPLACE_ALLOCATOR"]
     let waitReady = isRSS == (environment["MEMORY_WAIT_RSS"] != nil) ? environment["MEMORY_WAIT_READY"] : nil
     let requestPath = CommandLine.arguments.last!
     let blank = ProcessInfo.processInfo.environment["MEMORY_BLANK_FAILURE"] != nil
@@ -81,10 +95,6 @@ package func definitions() throws -> BenchmarkSuite {
             }
         }
     }
-    if isRSS {
-        try check(memory_fixture_has_plain_allocator() == 1, "RSS worker interposes on allocator entry points")
-    }
-
     let allocate = Benchmark(
         "allocate",
         setup: {
@@ -111,6 +121,9 @@ package func definitions() throws -> BenchmarkSuite {
             if failRSS { throw Expected.teardown }
             if let replacement {
                 try check(rename(replacement, CommandLine.arguments[0]) == 0, "could not replace the executable")
+            }
+            if let library, let libraryReplacement, !isRSS {
+                try check(rename(libraryReplacement, library) == 0, "could not replace the allocator library")
             }
         }
     ) { _ async in

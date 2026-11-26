@@ -21,6 +21,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(__APPLE__)
+typedef void logger_t(uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t);
+extern logger_t *malloc_logger;
+#endif
+
 uint64_t memory_fixture_allocate(size_t size) {
     volatile unsigned char *p = malloc(size);
     if (!p) {
@@ -124,6 +129,10 @@ int memory_fixture_has_plain_allocator(void) {
         Dl_info provider;
         if (!dladdr(dlsym(RTLD_DEFAULT, names[i]), &provider) || provider.dli_fbase != glibc.dli_fbase) return 0;
     }
+    return dlsym(RTLD_DEFAULT, "criterion_allocator_v1") == NULL;
+#elif defined(__APPLE__)
+    return malloc_logger == NULL;
+#else
+    return 1;
 #endif
-    return dlsym(RTLD_DEFAULT, "criterion_memory_install") == NULL;
 }

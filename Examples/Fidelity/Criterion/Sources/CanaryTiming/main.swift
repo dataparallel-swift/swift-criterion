@@ -14,7 +14,7 @@
 
 import CanaryWork
 import Criterion
-import CriterionTimingCLI
+import CriterionCLI
 import FidelityKernels
 import Foundation
 
@@ -144,5 +144,5 @@ if arguments == ["--verify"] {
 } else if arguments.count == 2, arguments[0] == "--plain", let canary = InlineCanary(rawValue: arguments[1]) {
     print(canary.plainMedian())
 } else {
-    try await BenchmarkCommand.main(canarySuite())
+    await BenchmarkCommand.main(canarySuite)
 }

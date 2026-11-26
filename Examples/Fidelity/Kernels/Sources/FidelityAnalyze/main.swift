@@ -352,7 +352,9 @@ func loadRun(_ run: Run, document: [String: Any]?, into observations: inout Obse
             if let bytes = number(dig(result, "requestedBytes")) {
                 observations.record(run, "requested_bytes_per_op", bytes / operations)
             }
-            if let peak = number(dig(result, "processPeakResidentBytes")) {
+            // Keep historical fidelity runs readable by this analysis tool.
+            let peakRSS = dig(record["residentWorker"], "processPeakResidentBytes") ?? dig(result, "processPeakResidentBytes")
+            if let peak = number(peakRSS) {
                 observations.record(run, "process_peak_rss_bytes", peak)
             }
             if let heap = number(dig(result, "heap", "value", "peakAdditionalBytes")) {

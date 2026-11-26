@@ -4,8 +4,8 @@ This document explains the design for contributors. Criterion implements
 sync/async operation definitions, library runners, calibrated batch timing,
 statistical analysis, versioned result documents and explicit comparison
 analysis. An independent consumer builds and runs the API. BenchmarkSuite
-collects shuffled matched rounds, and CriterionTimingCLI supplies a standalone
-executable interface. Public API comments own exact implemented contracts; the
+collects shuffled matched rounds, and CriterionCLI supplies the standalone
+executable interface. Public API comments own exact implemented contracts. The
 [measurement explanation](MEASUREMENT.md) covers collection and analysis
 internals. The [result model](RESULTS.md) explains persistence, provenance and
 comparison validation.
@@ -29,14 +29,15 @@ The following layers separate workload definitions from execution and process po
 
 - `Criterion` contains benchmark definitions and groups, library execution,
   calibration and scheduling, statistics, and timing/memory evidence types.
-- `CriterionTimingCLI` provides the executable interface: argument parsing, selection,
-  rendering/persistence and exit status. Library calls take explicit configuration
+- `CriterionCLI` routes one executable to the timing and memory commands and
+  their worker modes. `CriterionTimingCommand` owns timing argument parsing,
+  selection, rendering/persistence and exit status. Library calls take explicit configuration
   and return structured results without reading process arguments or requiring
   files or process exit.
 - `CriterionMemory` provides fixed-count current-process memory collection.
-  `CriterionMemoryCLI` runs sequential fresh workers
-  and publishes individual records, including an explicit completed prefix after
-  failure. Only these targets depend on `CCriterionMemory`.
+  `CriterionMemoryCommand` runs allocation and RSS workers and publishes
+  completed pairs. Both reuse the backend-independent `CriterionAllocation`
+  collector.
 - `CriterionReporting` prepares self-contained Vega-Lite diagnostics from validated
   timing documents and optionally invokes pinned vl-convert. The `criterion-plot`
   executable owns plot selection, file publication and manifest state.
@@ -48,10 +49,9 @@ The following layers separate workload definitions from execution and process po
   diagnostics for the embedded timing and memory commands. Package-only Criterion
   interfaces reuse prepared operation loops, fixture cleanup, file publication,
   and the duration and ratio precision shared by the command line and HTML report.
-- A consumer owns its kernels and fixtures in a shared benchmark-definition
-  target. Thin timing and memory executable targets invoke the relevant
-  runner. Only the memory executable links allocator instrumentation. SPM builds
-  these ordinary targets; a benchmark plugin is not the execution interface.
+- A consumer owns its kernels and fixtures and supplies a suite factory to a
+  thin executable. SwiftPM builds the benchmark program and, on Linux, the
+  optional shared allocator library as ordinary products.
 
 The internal CCriterionSupport target supplies inline Clang/C optimizer
 controls. SwiftPM resolves Swift Argument Parser at package level. Its product

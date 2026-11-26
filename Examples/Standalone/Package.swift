@@ -28,17 +28,10 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "MemoryBenchmarks",
+            name: "Benchmarks",
             dependencies: [
                 "BenchmarkDefinitions",
-                .product(name: "CriterionMemoryCLI", package: "swift-criterion"),
-            ]
-        ),
-        .executableTarget(
-            name: "TimingBenchmarks",
-            dependencies: [
-                "BenchmarkDefinitions",
-                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
+                .product(name: "CriterionCLI", package: "swift-criterion"),
             ]
         ),
     ],

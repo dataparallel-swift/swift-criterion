@@ -27,14 +27,14 @@ let package = Package(
             name: "CommandConsumer",
             dependencies: [
                 .product(name: "Criterion", package: "swift-criterion"),
-                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
+                .product(name: "CriterionCLI", package: "swift-criterion"),
             ]
         ),
         .executableTarget(
             name: "PackageConsumer",
             dependencies: [
                 .product(name: "Criterion", package: "swift-criterion"),
-                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
+                .product(name: "CriterionCLI", package: "swift-criterion"),
             ]
         ),
     ],

@@ -7,7 +7,7 @@ Collect allocation traffic and process memory evidence independently of timing.
 Link this product only into memory executables. It reuses Criterion benchmark
 operations and fixture cleanup, with fixed operation counts and no timing
 calibration. Current-process calls do not provide process isolation; use
-CriterionMemoryCLI for fresh-process suite execution.
+CriterionCLI for fresh-process suite execution.
 
 ## Topics
 
@@ -15,6 +15,7 @@ CriterionMemoryCLI for fresh-process suite execution.
 - ``MemoryBenchmarkRunner``
 - ``MemoryConfiguration``
 - ``MemoryBenchmarkResult``
+- ``MemoryAllocationResult``
 - ``MemoryHeap``
 - ``MemoryHeapEvidence``
 

@@ -24,6 +24,13 @@ let package = Package(
         .package(name: "FidelityKernels", path: "../Kernels"),
     ],
     targets: [
+        .executableTarget(
+            name: "Benchmarks",
+            dependencies: [
+                "FidelityDefinitions",
+                .product(name: "CriterionCLI", package: "swift-criterion"),
+            ]
+        ),
         .target(
             name: "FidelityDefinitions",
             dependencies: [
@@ -32,17 +39,10 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "TimingBenchmarks",
+            name: "MemoryLinkProbe",
             dependencies: [
-                "FidelityDefinitions",
-                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
-            ]
-        ),
-        .executableTarget(
-            name: "MemoryBenchmarks",
-            dependencies: [
-                "FidelityDefinitions",
-                .product(name: "CriterionMemoryCLI", package: "swift-criterion"),
+                .product(name: "CriterionMemory", package: "swift-criterion"),
+                .product(name: "FidelityKernels", package: "FidelityKernels"),
             ]
         ),
         .target(
@@ -60,7 +60,7 @@ let package = Package(
             dependencies: [
                 "CanaryWork",
                 .product(name: "Criterion", package: "swift-criterion"),
-                .product(name: "CriterionTimingCLI", package: "swift-criterion"),
+                .product(name: "CriterionCLI", package: "swift-criterion"),
                 .product(name: "FidelityKernels", package: "FidelityKernels"),
             ]
         ),

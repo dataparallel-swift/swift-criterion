@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import Criterion
-import CriterionTimingCLI
+import CriterionCLI
 import Foundation
 
 let configuration = try BenchmarkConfiguration(
@@ -108,4 +108,4 @@ let records = try mixed.map { try BenchmarkRecord(result: $0) }
 let document = try BenchmarkDocument.sequential(provenance: provenance, benchmarks: records)
 let restored = try JSONDecoder().decode(BenchmarkDocument.self, from: document.json())
 precondition(restored == document && restored.comparisons.isEmpty)
-print("Criterion and CriterionTimingCLI imported successfully")
+print("Criterion and CriterionCLI imported successfully")

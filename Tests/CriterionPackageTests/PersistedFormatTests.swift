@@ -14,7 +14,7 @@
 
 import CoreFoundation
 @testable import Criterion
-@testable import CriterionTimingCLI
+@testable import CriterionTimingCommand
 import Foundation
 import Testing
 

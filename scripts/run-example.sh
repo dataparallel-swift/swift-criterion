@@ -8,18 +8,18 @@ if [[ "$(uname -s)" != Linux ]]; then
 fi
 
 example=Standalone
-product=TimingBenchmarks
+mode=timing
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --advanced) example=Comparisons; shift ;;
-    --memory) product=MemoryBenchmarks; shift ;;
+    --memory) mode=memory; shift ;;
     *) break ;;
   esac
 done
 
 build_options=(--package-path "${ROOT_DIR}/Examples/${example}" \
   --configuration release --scratch-path "${ROOT_DIR}/.build/example-${example}")
-if [[ "${product}" == MemoryBenchmarks ]]; then
-  swift build "${build_options[@]}" --product TimingBenchmarks
+if [[ "${mode}" == memory ]]; then
+  swift build "${build_options[@]}" --product CriterionMemoryInterposer
 fi
-exec swift run "${build_options[@]}" "${product}" "$@"
+exec swift run "${build_options[@]}" Benchmarks "${mode}" "$@"

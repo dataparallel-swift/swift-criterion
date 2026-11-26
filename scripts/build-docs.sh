@@ -7,7 +7,7 @@ cd "${ROOT_DIR}"
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/build-docs.sh [--native] [--serve] [--module Criterion|CriterionTimingCLI|CriterionMemory|CriterionMemoryCLI|CriterionReporting] [artifact-directory]
+Usage: scripts/build-docs.sh [--native] [--serve] [--module MODULE] [artifact-directory]
 
 Build all public DocC archives, including their Xcode navigation indexes.
   --native   Use the host Swift toolchain on macOS (requires Swift 6.2+).
@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
     --module)
       if [[ $# -lt 2 ]]; then echo 'error: --module requires a module name' >&2; exit 2; fi
       module="$2"; module_selected=true; shift 2
-      case "${module}" in Criterion|CriterionTimingCLI|CriterionMemory|CriterionMemoryCLI|CriterionReporting) ;; *) echo "error: unknown module '${module}'" >&2; exit 2 ;; esac
+      case "${module}" in Criterion|CriterionCLI|CriterionMemory|CriterionReporting) ;; *) echo "error: unknown module '${module}'" >&2; exit 2 ;; esac
       ;;
     --help|-h) usage; exit 0 ;;
     -*) echo "error: unknown option '$1'" >&2; usage >&2; exit 2 ;;
@@ -66,10 +66,11 @@ else
   swift build --configuration release --scratch-path "${OUTPUT}/package"
   bin_path="$(swift build --configuration release --scratch-path "${OUTPUT}/package" --show-bin-path)"
   target="$(swift -print-target-info | awk -F '"' '/"triple"/ {print $4; exit}')"
-  for product in Criterion CriterionTimingCLI CriterionMemory CriterionMemoryCLI CriterionReporting; do
+  for product in Criterion CriterionCLI CriterionMemory CriterionReporting; do
     mkdir -p "${OUTPUT}/symbols/${product}"
     extract_args=(-module-name "${product}" -target "${target}"
       -I "${bin_path}/Modules" -I "${bin_path}/CCriterionSupport.build" -I "${bin_path}/CCriterionMemory.build"
+      -I "${bin_path}/CCriterionAllocator.build" -Xcc "-I${ROOT_DIR}/Sources/CCriterionAllocator/include"
       -minimum-access-level public -output-dir "${OUTPUT}/symbols/${product}")
     if [[ "$(uname -s)" == Darwin ]]; then
       extract_args+=(-sdk "$(xcrun --show-sdk-path)")

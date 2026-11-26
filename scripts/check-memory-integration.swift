@@ -20,7 +20,7 @@ import Foundation
 #endif
 
 let binary = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL.path
-let rssBinary = URL(fileURLWithPath: binary).deletingLastPathComponent().appendingPathComponent("TimingBenchmarks").path
+let benchmarkBinary = URL(fileURLWithPath: binary).deletingLastPathComponent().appendingPathComponent("Benchmarks")
 var checks = 0
 struct CheckFailure: Error, CustomStringConvertible {
     let description: String
@@ -47,7 +47,7 @@ enum Diagnostics: String, CaseIterable {
 
 func invoke(
     _ arguments: [String],
-    executable: String = binary,
+    executable: String? = nil,
     environment: [String: String] = [:],
     status: Int32 = 0,
     interruptWhenReady: URL? = nil,
@@ -56,8 +56,8 @@ func invoke(
     diagnostics: Diagnostics = .file
 ) throws -> (output: String, errors: String) {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: executable)
-    process.arguments = arguments
+    process.executableURL = executable.map { URL(fileURLWithPath: $0) } ?? benchmarkBinary
+    process.arguments = executable == nil ? ["memory"] + arguments : arguments
     process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, value in value }
     let pipe = Pipe()
     let errorURL = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-errors-\(UUID()).txt")
@@ -133,6 +133,169 @@ func save(_ document: [String: Any], to url: URL) throws {
     try JSONSerialization.data(withJSONObject: document).write(to: url)
 }
 
+func checkUnifiedCommand(at root: URL) throws {
+    let executable = benchmarkBinary.path
+    let help = try invoke(["--help"], executable: executable)
+    let memoryHelp = try invoke(["memory", "--help"], executable: executable)
+    let timingHelp = try invoke(["timing", "--help"], executable: executable)
+    let completion = try invoke(["--generate-completion-script", "zsh"], executable: executable)
+    try require(
+        help.output.contains("SUBCOMMANDS:") && help.output.contains("timing") && help.output.contains("memory"),
+        "unified help"
+    )
+    try require(
+        memoryHelp.output.contains("USAGE: Benchmarks memory") && !memoryHelp.output.contains("--rss-executable"),
+        "unified memory help"
+    )
+    try require(
+        timingHelp.output.contains("USAGE: Benchmarks timing") && timingHelp.output.contains("--samples"),
+        "unified timing help"
+    )
+    try require(
+        completion.output.hasPrefix("#compdef Benchmarks\n") && completion.output.contains("memory"),
+        "unified shell completion"
+    )
+    let unknownOption = try invoke(["memory", "--rss-executable", binary], executable: executable, status: 64)
+    let unselected = try invoke(["memory", "--list", "--filter", "absent"], executable: executable, status: 64)
+    let unselectedLines = unselected.errors.split(separator: "\n")
+    try require(
+        unselectedLines.first == "Error: no benchmark cases selected"
+            && unselected.errors.contains("See 'Benchmarks memory --help'")
+            && Array(unselectedLines.dropFirst()) == Array(unknownOption.errors.split(separator: "\n").dropFirst()),
+        "empty memory selection lost the subcommand usage: \(unselected.errors)"
+    )
+    let timing = root.appendingPathComponent("unified-timing.json")
+    _ = try invoke([
+        "timing", "--filter", "async", "--samples", "5", "--target-ms", "1", "--resamples", "20", "-o", timing.path,
+    ], executable: executable)
+    let timingDocument = try object(timing)
+    try require(
+        timingDocument["schemaVersion"] as? Int == 1 && (timingDocument["benchmarks"] as? [[String: Any]])?.count == 1,
+        "unified calibrated timing did not publish"
+    )
+
+    let memory = root.appendingPathComponent("unified-memory.json")
+    _ = try invoke(
+        ["memory", "--occurrence", "1", "--warmup", "0", "--operations", "5", "-o", memory.path],
+        executable: executable,
+        environment: ["MEMORY_CHECK_PRELOAD_ENVIRONMENT": "1"]
+    )
+    let document = try object(memory)
+    let row = records(document)[0]
+    let result = row["result"] as! [String: Any]
+    let allocation = row["provenance"] as! [String: Any]
+    let resident = (row["residentWorker"] as! [String: Any])["provenance"] as! [String: Any]
+    let commands = [allocation, resident].map { $0["commandLine"] as! [String] }
+    let publicCommand = (document["provenance"] as! [String: Any])["commandLine"] as! [String]
+    try require(
+        result["allocationEvents"] as? String == "5" && result["requestedBytes"] as? String == "640",
+        "unified allocation traffic was not captured exactly"
+    )
+    try require(
+        commands.allSatisfy { $0 == publicCommand } && publicCommand[1] == "memory",
+        "private transport arguments leaked into worker provenance"
+    )
+
+    let partial = root.appendingPathComponent("unified-partial.json")
+    _ = try invoke(
+        ["memory", "--filter", "allocate", "--filter", "async", "--output", partial.path],
+        executable: executable,
+        environment: ["MEMORY_FAIL_RSS": "1"],
+        status: 1
+    )
+    try require(records(object(partial)).count == 1, "unified memory failure lost the completed prefix")
+
+    #if os(Linux)
+        let mixed = benchmarkBinary.deletingLastPathComponent().appendingPathComponent("MixedBenchmarks").path
+        for arguments in [["timing", "--smoke"], ["timing", "--in-process"], ["memory"], ["--criterion-rss-worker"]] {
+            let mixedResult = try invoke(arguments, executable: mixed, status: 1)
+            try require(
+                mixedResult.errors.contains("benchmark executable defines allocator symbol")
+                    && mixedResult.errors.contains("Remove CriterionMemory")
+                    && !mixedResult.output.contains("MIXED SUITE CONSTRUCTED"),
+                "mixed executable reached benchmark dispatch"
+            )
+        }
+        let name = "libCriterionMemoryInterposer.so"
+        let deployed = root.appendingPathComponent("deployment with spaces:and colon")
+        try FileManager.default.createDirectory(at: deployed, withIntermediateDirectories: false)
+        let standalone = deployed.appendingPathComponent("bench")
+        try FileManager.default.copyItem(at: benchmarkBinary, to: standalone)
+        let library = deployed.appendingPathComponent(name)
+        let missingAllocator = root.appendingPathComponent("missing-allocator.json")
+        _ = try invoke(["timing", "--smoke", "--filter", "async"], executable: standalone.path)
+        _ = try invoke(["memory", "--list"], executable: standalone.path)
+        let missing = try invoke(
+            ["memory", "--occurrence", "1", "-o", missingAllocator.path], executable: standalone.path, status: 1
+        )
+        try require(
+            missing.errors.contains("missing allocator library")
+                && !FileManager.default.fileExists(atPath: missingAllocator.path),
+            "missing allocator reached collection"
+        )
+        try Data("invalid shared library".utf8).write(to: library)
+        let invalid = root.appendingPathComponent("invalid-allocator.json")
+        let invalidSetup = root.appendingPathComponent("invalid-allocator-setup.txt")
+        try Data().write(to: invalidSetup)
+        let rejected = try invoke(
+            ["memory", "--occurrence", "1", "-o", invalid.path],
+            executable: standalone.path,
+            environment: ["MEMORY_SETUP_LOG": invalidSetup.path],
+            status: 1
+        )
+        try require(
+            rejected.errors.contains("expected allocator library is missing")
+                && records(object(invalid)).isEmpty && Data(contentsOf: invalidSetup).isEmpty,
+            "an invalid allocator reached setup or produced a result"
+        )
+        try FileManager.default.removeItem(at: library)
+        let stale = benchmarkBinary.deletingLastPathComponent().appendingPathComponent("libStaleCriterionMemoryInterposer.so")
+        try FileManager.default.copyItem(at: stale, to: library)
+        let staleOutput = root.appendingPathComponent("stale-allocator.json")
+        let mismatch = try invoke(
+            ["memory", "--occurrence", "1", "-o", staleOutput.path],
+            executable: standalone.path,
+            environment: ["MEMORY_SETUP_LOG": invalidSetup.path],
+            status: 1
+        )
+        try require(
+            mismatch.errors.contains("allocator library revision mismatch")
+                && mismatch.errors.contains("Rebuild it with swift build -c release --product CriterionMemoryInterposer")
+                && records(object(staleOutput)).isEmpty && Data(contentsOf: invalidSetup).isEmpty,
+            "an outdated allocator reached setup or produced a result"
+        )
+        try FileManager.default.removeItem(at: library)
+        let provider = benchmarkBinary.deletingLastPathComponent().appendingPathComponent(name)
+        try FileManager.default.copyItem(at: provider, to: library)
+        let portable = root.appendingPathComponent("portable.json")
+        _ = try invoke(["memory", "--occurrence", "1", "-o", portable.path], executable: standalone.path)
+        try require(results(object(portable))[0]["allocationEvents"] as? String == "1", "relocated interposer")
+
+        let replacement = deployed.appendingPathComponent("replacement.so")
+        try FileManager.default.copyItem(at: provider, to: replacement)
+        let changed = root.appendingPathComponent("changed-allocator.json")
+        let rebuild = try invoke(
+            ["memory", "--occurrence", "2", "-o", changed.path],
+            executable: standalone.path,
+            environment: ["MEMORY_ALLOCATOR_PATH": library.path, "MEMORY_REPLACE_ALLOCATOR": replacement.path],
+            status: 1
+        )
+        try require(
+            rebuild.errors.contains("allocator library changed during collection")
+                && !FileManager.default.fileExists(atPath: changed.path) && !rebuild.errors.contains("Memory JSON"),
+            "changed allocator library published evidence"
+        )
+
+        let stray = try invoke(
+            ["timing", "--smoke"],
+            executable: executable,
+            environment: ["LD_PRELOAD": provider.path],
+            status: 1
+        )
+        try require(stray.errors.contains("outside the allocation worker"), "timing proceeded with interposer loaded")
+    #endif
+}
+
 func runChecks() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-memory-integration-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -144,24 +307,24 @@ func runChecks() throws {
         try String(contentsOf: log, encoding: .utf8)
     }
 
-    let selfTest = try invoke(["--self-test"])
+    let selfTest = try invoke(["--self-test"], executable: binary)
     try require(selfTest.output.contains("SELF TEST PASSED"), "direct library self-test")
     print(selfTest.output, terminator: "")
 
     let linked = root.appendingPathComponent("linked-memory")
-    try FileManager.default.createSymbolicLink(atPath: linked.path, withDestinationPath: binary)
-    _ = try invoke(["--occurrence", "1", "--operations", "1"], executable: linked.path)
+    try FileManager.default.createSymbolicLink(atPath: linked.path, withDestinationPath: benchmarkBinary.path)
+    _ = try invoke(["memory", "--occurrence", "1", "--operations", "1"], executable: linked.path)
 
-    let invalid = try invoke(["--invalid-backend"], environment: ["CRITERION_MEMORY_TEST_LEDGER_LIMIT": "65536"])
+    let invalid = try invoke(["--invalid-backend"], executable: binary, environment: ["CRITERION_MEMORY_TEST_LEDGER_LIMIT": "65536"])
     try require(invalid.output.contains("INVALID BACKEND CHECK PASSED"), "invalid backend evidence escaped")
 
     let help = try invoke(["--operations=5", "-h", "--help"], environment: environment)
     try require(
-        help.output.contains("USAGE: MemoryConsumer") && !help.output.contains("--criterion-memory-worker"),
+        help.output.contains("USAGE: Benchmarks memory") && !help.output.contains("--criterion-memory-worker"),
         "public help"
     )
-    let completion = try invoke(["--generate-completion-script", "zsh"], environment: environment)
-    try require(completion.output.hasPrefix("#compdef MemoryConsumer\n"), "completion uses the executable name")
+    let completion = try invoke(["--generate-completion-script", "zsh"], executable: benchmarkBinary.path, environment: environment)
+    try require(completion.output.hasPrefix("#compdef Benchmarks\n"), "completion uses the executable name")
     let listing = try invoke(["--list"], environment: environment)
     try require(
         listing.output.contains("comparison/allocate [occurrence 10]")
@@ -224,9 +387,14 @@ func runChecks() throws {
     var processes = measured.map { ($0["identity"] as! [String: Any])["processID"] as! String }
     for row in records(document) where row["result"] != nil {
         let resident = row["residentWorker"] as! [String: Any]
+        let allocation = row["result"] as! [String: Any]
         let provenance = resident["provenance"] as! [String: Any]
-        let command = provenance["commandLine"] as! [String]
-        try require(command.contains("--criterion-rss-worker"), "missing RSS worker command")
+        try require(
+            UInt64(resident["processPeakResidentBytes"] as? String ?? "") ?? 0 > 0
+                && resident["residentSource"] is String
+                && allocation["processPeakResidentBytes"] == nil && allocation["residentSource"] == nil,
+            "peak RSS was not scoped to its worker"
+        )
         processes.append((provenance["identity"] as! [String: Any])["processID"] as! String)
     }
     try require(Set(processes).count == 8, "workers reused a process")
@@ -273,13 +441,7 @@ func runChecks() throws {
     )
     try require(!completed.output.contains("Running") && completed.errors.contains("Running"), "status channel")
 
-    let missingRSS = root.appendingPathComponent("missing-timing")
-    let beforeMissingRSS = try setupLog()
-    let missing = try invoke(
-        ["--occurrence", "1", "--rss-executable", missingRSS.path], environment: environment, status: 1
-    )
-    try require(missing.errors.contains("cannot run RSS executable") && setupLog() == beforeMissingRSS, "RSS preflight")
-    _ = try invoke(["--occurrence", "6", "--rss-executable", missingRSS.path], environment: environment)
+    _ = try invoke(["--occurrence", "6"], environment: environment)
 
     // The same fixture must be set up, run and torn down exactly once in each
     // worker. Exercise sync and awaited work with default and zero warmup.
@@ -289,7 +451,7 @@ func runChecks() throws {
             let path = root.appendingPathComponent("trace-\(occurrence)-\(warmup).json")
             let flags = warmup == 0 ? ["--warmup", "0"] : []
             _ = try invoke(
-                ["--occurrence", "\(occurrence)", "--operations", "3", "--rss-executable", rssBinary, "-o", path.path] + flags,
+                ["--occurrence", "\(occurrence)", "--operations", "3", "-o", path.path] + flags,
                 environment: ["MEMORY_LIFECYCLE_LOG": trace.path]
             )
             let row = try records(object(path))[0]
@@ -310,7 +472,7 @@ func runChecks() throws {
         }
     }
 
-    let decoded = try invoke(["--decode", output.path])
+    let decoded = try invoke(["--decode", output.path], executable: binary)
     try require(
         equal(JSONSerialization.jsonObject(with: Data(decoded.output.utf8)) as! [String: Any], document),
         "round trip"
@@ -319,9 +481,17 @@ func runChecks() throws {
     var wide = document
     mutateResult(&wide, key: "allocationEvents", value: "18446744073709551615")
     mutateResult(&wide, key: "requestedBytes", value: "18446744073709551615")
+    func mutateResident(_ document: inout [String: Any], key: String, value: Any) {
+        var rows = records(document)
+        var resident = rows[0]["residentWorker"] as! [String: Any]
+        resident[key] = value
+        rows[0]["residentWorker"] = resident
+        document["records"] = rows
+    }
+    mutateResident(&wide, key: "processPeakResidentBytes", value: "18446744073709551615")
     let wideURL = root.appendingPathComponent("wide.json")
     try save(wide, to: wideURL)
-    let decodedWide = try invoke(["--decode", wideURL.path])
+    let decodedWide = try invoke(["--decode", wideURL.path], executable: binary)
     try require(
         equal(JSONSerialization.jsonObject(with: Data(decodedWide.output.utf8)) as! [String: Any], wide),
         "UInt64 precision"
@@ -338,6 +508,9 @@ func runChecks() throws {
         { mutateResult(&$0, key: "backend", value: "unknown") },
         { mutateResult(&$0, key: "configuration", value: ["operations": 0, "warmup": 0]) },
         { mutateResult(&$0, key: "allocationEvents", value: "0") },
+        { mutateResident(&$0, key: "processPeakResidentBytes", value: "0") },
+        { mutateResident(&$0, key: "processPeakResidentBytes", value: 1) },
+        { mutateResident(&$0, key: "residentSource", value: "unknown") },
         { document in
             var rows = records(document)
             rows[0].removeValue(forKey: "residentWorker")
@@ -370,7 +543,7 @@ func runChecks() throws {
         let url = root.appendingPathComponent("bad-\(index).json")
         try save(bad, to: url)
         // --decode deliberately catches malformed evidence and exits 1.
-        _ = try invoke(["--decode", url.path], status: 1)
+        _ = try invoke(["--decode", url.path], executable: binary, status: 1)
     }
 
     let before = try setupLog()
@@ -472,7 +645,7 @@ func runChecks() throws {
         "worker timeout must fail the run and keep earlier records"
     )
 
-    _ = try invoke(["--decode", partial.path])
+    _ = try invoke(["--decode", partial.path], executable: binary)
 
     let crashed = root.appendingPathComponent("crashed.json")
     _ = try invoke(["--filter", "crash", "--output", crashed.path], environment: environment, status: 1)
@@ -499,6 +672,22 @@ func runChecks() throws {
     try require(
         setupLog() == beforeRSSMismatch + "allocate\n" && records(object(rssMismatch)).isEmpty,
         "RSS manifest mismatch reached RSS setup or published a half-result"
+    )
+
+    let factoryFailure = root.appendingPathComponent("rss-factory-failure.json")
+    let beforeFactoryFailure = try setupLog()
+    _ = try invoke(
+        ["--occurrence", "1", "--output", factoryFailure.path],
+        environment: environment.merging(["MEMORY_FAIL_RSS_FACTORY": "1"]) { _, value in value },
+        status: 1
+    )
+    let failedFactoryDocument = try object(factoryFailure)
+    let failure = failedFactoryDocument["failure"] as? [String: Any]
+    try require(
+        setupLog() == beforeFactoryFailure + "allocate\n"
+            && records(failedFactoryDocument).isEmpty
+            && (failure?["message"] as? String)?.contains("RSS suite factory failed") == true,
+        "RSS suite factory failure lost its diagnostic or published a half-result"
     )
 
     let noisy = root.appendingPathComponent("noisy.json")
@@ -593,19 +782,28 @@ func runChecks() throws {
     let replacementOutput = root.appendingPathComponent("replaced-memory.json")
     let rebuildLog = root.appendingPathComponent("rebuild-setup.log")
     let destination = ["--output", replacementOutput.path]
+    #if os(Linux)
+        let interposer = "libCriterionMemoryInterposer.so"
+        try FileManager.default.copyItem(
+            at: benchmarkBinary.deletingLastPathComponent().appendingPathComponent(interposer),
+            to: root.appendingPathComponent(interposer)
+        )
+    #endif
     let duringWorker = ["MEMORY_REPLACEMENT_EXECUTABLE": replacement.path, "MEMORY_SETUP_LOG": rebuildLog.path]
-    for (prefix, destination, environment, expectedSetup) in [
-        ([], [], duringWorker, "allocate\nallocate\nasync\n"),
-        ([], destination, duringWorker, "allocate\nallocate\nasync\n"),
-        (["--replace-between-workers", replacement.path], destination, ["MEMORY_SETUP_LOG": rebuildLog.path], "allocate\nallocate\n"),
+    for (destination, environment, expectedSetup) in [
+        ([], duringWorker, "allocate\nallocate\nasync\n"),
+        (destination, duringWorker, "allocate\nallocate\nasync\n"),
+        (
+            destination,
+            duringWorker.merging(["MEMORY_REPLACE_RSS": "1"]) { _, value in value },
+            "allocate\nallocate\nasync\nasync\n"
+        ),
     ] {
-        try FileManager.default.copyItem(atPath: binary, toPath: replacedBinary.path)
-        try FileManager.default.copyItem(atPath: binary, toPath: replacement.path)
+        try FileManager.default.copyItem(at: benchmarkBinary, to: replacedBinary)
+        try FileManager.default.copyItem(at: benchmarkBinary, to: replacement)
         try Data().write(to: rebuildLog)
         let rebuilt = try invoke(
-            prefix
-                + ["--filter", "allocate", "--filter", "async", "--filter", "after", "--operations", "1"]
-                + ["--rss-executable", rssBinary]
+            ["memory", "--filter", "allocate", "--filter", "async", "--filter", "after", "--operations", "1"]
                 + destination,
             executable: replacedBinary.path,
             environment: environment,
@@ -626,22 +824,6 @@ func runChecks() throws {
         )
         try FileManager.default.removeItem(at: replacedBinary)
     }
-
-    let rssReplacement = root.appendingPathComponent("rss-replacement")
-    let replacedRSS = root.appendingPathComponent("replaced-rss")
-    try FileManager.default.copyItem(atPath: rssBinary, toPath: rssReplacement.path)
-    try FileManager.default.copyItem(atPath: rssBinary, toPath: replacedRSS.path)
-    let rssRebuilt = try invoke(
-        ["--occurrence", "2", "--rss-executable", replacedRSS.path, "--output", replacementOutput.path],
-        environment: ["MEMORY_REPLACE_RSS": "1", "MEMORY_REPLACEMENT_EXECUTABLE": rssReplacement.path],
-        status: 1
-    )
-    try require(
-        rssRebuilt.errors.contains("error: async [occurrence 2]: worker executable changed during collection")
-            && !FileManager.default.fileExists(atPath: replacementOutput.path)
-            && !rssRebuilt.errors.contains("Memory JSON"),
-        "RSS executable change published evidence"
-    )
 
     let rssReady = root.appendingPathComponent("rss-ready.pid")
     let cancelledRSSURL = root.appendingPathComponent("cancelled-rss.json")
@@ -679,6 +861,7 @@ func runChecks() throws {
         try FileManager.default.removeItem(at: recoveryURL(signalled.errors))
     }
 
+    try checkUnifiedCommand(at: root)
     print("Memory integration passed: \(checks) checks")
 }
 

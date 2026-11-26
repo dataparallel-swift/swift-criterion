@@ -144,7 +144,7 @@ checks can escape detection. The parent records unsupported members itself,
 validates each complete unit before displaying it, and assembles the final
 batch timeline in launch order. Execution or worker failure aborts collection.
 See the
-[command guide](../Sources/CriterionTimingCLI/CriterionTimingCLI.docc/UsingCommand.md)
+[timing command guide](../Sources/CriterionCLI/CriterionCLI.docc/TimingCommand.md)
 for filtering, `--in-process` and publication behavior.
 
 The collector observes the OS thread role and the process's OS thread count
