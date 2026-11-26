@@ -267,6 +267,10 @@ public enum BenchmarkCommand {
                 try await worker(suite, arguments: arguments, isolation: isolation)
                 exit(0)
             }
+            if arguments.first == MemoryWorkerRequest.residentFlag {
+                try await runResidentWorker(suite, arguments: arguments, metadata: metadata, isolation: isolation)
+                exit(0)
+            }
             let result = try await runCommand(
                 suite,
                 arguments: arguments,

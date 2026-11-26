@@ -63,7 +63,7 @@ package enum WorkerProcess {
             self.identity = identity
         }
 
-        func validate() throws {
+        package func validate() throws {
             guard FileIdentity(url) == identity else { throw ExecutableChanged(path: url.path) }
         }
     }

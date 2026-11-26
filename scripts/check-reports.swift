@@ -216,7 +216,7 @@ private func checkMemoryComparison(
     let changed = directory.appendingPathComponent("memory-changed-settings.json")
     try JSONSerialization.data(withJSONObject: document).write(to: changed)
     try run(compare, [baseline.path, changed.path], contains: [
-        "Deltas withheld because collection settings differ",
+        "Allocation and heap deltas withheld because collection settings differ",
         "Operations: 1 → 2",
         "Warmup operations: 0 → 1",
     ])
@@ -404,6 +404,11 @@ private func check() throws {
     workerID["runID"] = UUID().uuidString
     workerID["processID"] = UUID().uuidString
     worker["identity"] = workerID
+    var resident = worker
+    var residentID = workerID
+    residentID["runID"] = UUID().uuidString
+    residentID["processID"] = UUID().uuidString
+    resident["identity"] = residentID
     let result: [String: Any] = [
         "identity": workerID,
         "name": "same",
@@ -420,12 +425,17 @@ private func check() throws {
     var memory: [String: Any] = [
         "schemaVersion": 1,
         "kind": "criterion-memory",
-        "method": "fixedCount-allProcessThreads-observeRelease-v1",
+        "method": "fixedCount-allProcessThreads-observeRelease-splitRSS-v1",
         "configuration": ["operations": 1, "warmup": 0],
         "status": "incomplete",
         "provenance": provenance,
         "selected": [descriptor, failed, unattempted],
-        "records": [["descriptor": descriptor, "result": result, "provenance": worker]],
+        "records": [[
+            "descriptor": descriptor,
+            "result": result,
+            "provenance": worker,
+            "residentWorker": ["processIdentifier": 43, "provenance": resident],
+        ]],
         "failure": ["occurrence": 2, "message": "worker failed"],
     ]
     let memoryPath = directory.appendingPathComponent("memory.json")

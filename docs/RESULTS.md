@@ -190,11 +190,11 @@ unattempted by a worker failure. Each measured side contributes one recorded
 observation. The displayed changes are exact candidate-minus-baseline integer
 differences. There is no resampling.
 
-Deltas require equal operation counts, warmup counts, execution modes and
-allocator backends. RSS deltas also require the same resident-size source.
-Heap deltas require available tracked-heap evidence on both sides. Environment
-and source differences are shown from the parent and worker provenance. Raw
-values remain visible where a delta is withheld.
+Deltas require equal operation counts, warmup counts and execution modes.
+Allocation and heap deltas also require the same allocator backend. RSS deltas
+require the same resident-size source. Heap deltas require tracked-heap evidence
+on both sides. Environment and source differences are shown from the parent and
+both workers. Raw values remain visible where a delta is withheld.
 
 ## Validation and publication
 

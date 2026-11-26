@@ -101,18 +101,24 @@ package struct MemoryRunComparison {
             differences.difference("Operations", a.configuration.operations, b.configuration.operations)
             differences.difference("Warmup operations", a.configuration.warmup, b.configuration.warmup)
             differences.difference("Execution mode", a.execution.rawValue, b.execution.rawValue)
+            let matchingWorkloadSettings = differences.values.isEmpty
+            comparable = matchingWorkloadSettings && a.backend == b.backend
+            comparableRSS = matchingWorkloadSettings && a.residentSource == b.residentSource
             differences.difference("Allocator backend", a.backend, b.backend)
-            comparable = differences.values.isEmpty
             differences.difference("RSS source", a.residentSource, b.residentSource)
-            comparableRSS = comparable && a.residentSource == b.residentSource
             if !comparable {
-                notes.append("Deltas withheld because collection settings differ")
-            } else if !comparableRSS {
-                notes.append("Peak RSS delta withheld because RSS sources differ")
+                notes.append("Allocation and heap deltas withheld because collection settings differ")
+            }
+            if !comparableRSS {
+                notes.append("Peak RSS delta withheld because workload settings or RSS sources differ")
             }
             if let x = before?.record?.provenance, let y = after?.record?.provenance {
                 let worker = provenanceDifferences(x, y).filter { !parentNotices.contains($0) }
-                notes += worker.map { "Worker \($0.text)" }
+                notes += worker.map { "Allocation worker \($0.text)" }
+            }
+            if let x = before?.record?.residentWorker, let y = after?.record?.residentWorker {
+                let worker = provenanceDifferences(x.provenance, y.provenance).filter { !parentNotices.contains($0) }
+                notes += worker.map { "RSS worker \($0.text)" }
             }
         }
         if let before, let after {
@@ -197,4 +203,4 @@ package struct MemoryRunComparison {
 
 package let memoryComparisonExplanation =
     "Memory comparison of two saved runs. Change is candidate minus baseline. "
-        + "Each value comes from one worker measurement. Peak RSS covers the whole worker process."
+        + "Peak RSS comes from a separate worker without allocator instrumentation."

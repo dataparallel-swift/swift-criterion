@@ -83,7 +83,11 @@ private func reportMemory(
     let first = try MemoryBenchmarkRecord(
         descriptor: descriptors[0],
         result: result,
-        provenance: workerProvenance(provenance, worker)
+        provenance: workerProvenance(provenance, worker),
+        residentWorker: .init(
+            processIdentifier: 43,
+            provenance: workerProvenance(provenance, workerIdentity(provenance.identity))
+        )
     )
 
     // Complete documents require distinct worker run identities. A single selected

@@ -15,6 +15,8 @@
 #ifndef CRITERION_SUPPORT_H
 #define CRITERION_SUPPORT_H
 
+#include <stdint.h>
+
 #if !defined(__clang__)
 #error "Criterion optimizer controls require Clang"
 #endif
@@ -37,5 +39,9 @@ void criterion_observe(const void * _Nonnull value) {
 // The number of OS threads in this process, or -1 where the platform does not
 // report it. The read does not allocate from the process heap.
 long criterion_process_thread_count(void);
+
+// Process RSS high-water mark in bytes, or 0 return status on failure.
+int criterion_process_peak_rss(uint64_t * _Nonnull bytes);
+const char * _Nonnull criterion_process_rss_source(void);
 
 #endif

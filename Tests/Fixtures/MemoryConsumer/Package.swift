@@ -22,20 +22,26 @@ let package = Package(
     dependencies: [.package(name: "swift-criterion", path: "../../..")],
     targets: [
         .executableTarget(
-            name: "TimingConsumer",
+            name: "TimingBenchmarks",
             dependencies: [
-                .product(name: "Criterion", package: "swift-criterion"),
+                "MemoryFixture",
                 .product(name: "CriterionTimingCLI", package: "swift-criterion"),
-            ]
+            ],
+            path: "Sources/TimingConsumer"
         ),
         .target(
             name: "CMemoryFixture",
             cSettings: [.unsafeFlags(["-fno-builtin"])]
         ),
+        .target(
+            name: "MemoryFixture",
+            dependencies: ["CMemoryFixture", .product(name: "Criterion", package: "swift-criterion")]
+        ),
         .executableTarget(
             name: "MemoryConsumer",
             dependencies: [
                 "CMemoryFixture",
+                "MemoryFixture",
                 .product(name: "Criterion", package: "swift-criterion"),
                 .product(name: "CriterionMemory", package: "swift-criterion"),
                 .product(name: "CriterionMemoryCLI", package: "swift-criterion"),

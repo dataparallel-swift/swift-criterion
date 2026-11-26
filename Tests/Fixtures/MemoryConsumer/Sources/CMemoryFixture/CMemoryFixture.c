@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#define _GNU_SOURCE
 #include "CMemoryFixture.h"
+#include <dlfcn.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <sys/resource.h>
 #include <stdio.h>
@@ -98,4 +101,29 @@ void memory_fixture_wait(const char *ready_path, const char *request_path) {
     fprintf(file, "%d\n%s", (int)getpid(), request_path);
     fclose(file);
     sleep(10);
+}
+
+void memory_fixture_record(const char *path, const char *event) {
+    FILE *file = fopen(path, "a");
+    if (!file) abort();
+#if defined(__linux__)
+    int main_thread = getpid() == gettid();
+#else
+    int main_thread = pthread_main_np() != 0;
+#endif
+    fprintf(file, "%d %s %d\n", (int)getpid(), event, main_thread);
+    fclose(file);
+}
+
+int memory_fixture_has_plain_allocator(void) {
+#if defined(__linux__)
+    Dl_info glibc;
+    if (!dladdr(dlsym(RTLD_DEFAULT, "__libc_malloc"), &glibc)) return 0;
+    const char *names[] = {"malloc", "free", "calloc", "realloc", "memalign", "aligned_alloc", "posix_memalign"};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i) {
+        Dl_info provider;
+        if (!dladdr(dlsym(RTLD_DEFAULT, names[i]), &provider) || provider.dli_fbase != glibc.dli_fbase) return 0;
+    }
+#endif
+    return dlsym(RTLD_DEFAULT, "criterion_memory_install") == NULL;
 }

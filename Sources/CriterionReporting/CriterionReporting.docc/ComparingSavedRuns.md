@@ -55,10 +55,11 @@ criterion-report --compare baseline-memory.json candidate-memory.json -o memory-
 ```
 
 Each row reports exact observed counts or bytes and the change from baseline to
-candidate. One worker measurement per case supplies each side. Peak RSS is the
-high-water mark for the whole worker, including setup and warmup. The tools
-withhold changes when the operation count, warmup, execution mode or allocator
-backend differs. Peak RSS also requires the same RSS source. Heap metrics
+candidate. Each side pairs an allocation worker with a separate RSS worker.
+Peak RSS includes startup, setup and warmup of the RSS worker. Changes require
+matching operation counts, warmup and execution mode. Allocation and heap
+changes require matching allocator backends. RSS changes require matching RSS
+sources. Heap metrics
 appear where the collector recorded them. Completed cases from an incomplete
 run are available alongside the failed and unattempted cases.
 

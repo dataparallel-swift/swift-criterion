@@ -32,6 +32,7 @@ The repository's Standalone and Comparisons examples include both executables.
 ## Select and collect
 
 ```sh
+swift build -c release --product TimingBenchmarks
 swift build -c release --product MemoryBenchmarks
 .build/release/MemoryBenchmarks --list
 .build/release/MemoryBenchmarks --filter sum --operations=100 -o memory.json
@@ -44,9 +45,13 @@ select names matching any requested substring. Usage errors exit with status
 
 Filters can select several occurrences. For one specific declaration use
 `--occurrence N`, taking its number from `--list`. Numbers refer to the whole
-suite and do not change when filtering. The parent launches itself in internal
-worker mode; definitions and declaration order must be deterministic across
-launches. Setup remains deferred until the selected worker executes it.
+suite and do not change when filtering. For each occurrence the command launches
+itself for allocation counts and the sibling `TimingBenchmarks` executable
+for peak RSS. Use `--rss-executable PATH` if the timing executable has another
+name or location. Build both from the same suite and with the same settings.
+Use the same actor isolation in both entry points. Both workers recreate the
+selected fixture and use the same counts. Warmup defaults to one; use
+`--warmup 0` to skip it in both workers.
 
 Allocation collection covers complete operations, including output observation
 and destruction. Setup, explicit warmup and teardown are outside. See
@@ -61,12 +66,12 @@ sent to the command terminates the active worker and removes its temporary
 files. A signal ignored when the command starts, such as SIGHUP under `nohup`,
 stays ignored. Pass `--timeout SECONDS` to terminate a worker that runs longer.
 There is no timeout by default. After a worker failure or interruption, the
-requested output file contains an incomplete document with the earlier results,
-selected occurrences and the failed occurrence. It contains no partial
-measurement from the failed worker. Unsupported definitions produce declared
-unsupported records rather than measurements.
+requested output file contains an incomplete document with the earlier
+completed pairs, selected occurrences and the failed occurrence. Each row
+requires both workers to succeed. Unsupported definitions produce declared
+unsupported records without starting workers.
 
-A detected change to the executable aborts collection without writing or
+A detected change to either worker executable aborts collection without writing or
 recovering JSON. Completed rows already printed to the terminal remain visible.
 
 Without `--force`, publication never replaces an existing destination; with it,
@@ -82,8 +87,9 @@ worker result channel.
 
 Use `BenchmarkCommand.run` for explicit arguments and separate `publish()`;
 inspect `succeeded` because worker failure returns an incomplete document.
-Provide the path of an executable whose entry point calls this module's `main`
-with the same definitions and metadata. For current-process library execution,
+Pass the path of the allocation executable. Its entry point calls this
+module's `main`. The RSS executable calls `CriterionTimingCLI.BenchmarkCommand.main`
+with the same definitions. For current-process library execution,
 use `MemoryBenchmarkRunner.measure` or caller-isolated `measureAsync` from
 `CriterionMemory`; that caller owns process isolation.
 

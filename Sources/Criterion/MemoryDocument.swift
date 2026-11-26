@@ -83,25 +83,42 @@ public struct MemoryBenchmarkDescriptor: Sendable, Equatable, Codable {
     }
 }
 
-/// One complete worker measurement, or a declared unsupported occurrence.
+/// The process without allocator instrumentation that supplied a record's peak RSS.
+public struct MemoryResidentWorker: Sendable, Equatable, Codable {
+    /// Native OS process identifier.
+    public let processIdentifier: Int
+    /// Provenance of the separate RSS worker.
+    public let provenance: BenchmarkProvenance
+
+    package init(processIdentifier: Int, provenance: BenchmarkProvenance) {
+        self.processIdentifier = processIdentifier
+        self.provenance = provenance
+    }
+}
+
+/// One pair of completed worker measurements, or a declared unsupported occurrence.
 public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
     /// The selected occurrence represented by this record.
     public let descriptor: MemoryBenchmarkDescriptor
     /// Nil only for a declared unsupported definition.
     public let result: MemoryBenchmarkResult?
-    /// Worker provenance, with the same identity as its result; nil if unsupported.
+    /// Allocation worker provenance, with the same identity as its result.
     public let provenance: BenchmarkProvenance?
+    /// Separate RSS worker provenance; nil only for unsupported definitions.
+    public let residentWorker: MemoryResidentWorker?
 
     /// Associates a selected occurrence with completed evidence. Unsupported
-    /// definitions require nil result/provenance; executable definitions require both.
+    /// definitions have no measured evidence.
     package init(
         descriptor: MemoryBenchmarkDescriptor,
         result: MemoryBenchmarkResult?,
-        provenance: BenchmarkProvenance?
+        provenance: BenchmarkProvenance?,
+        residentWorker: MemoryResidentWorker?
     ) throws {
         self.descriptor = descriptor
         self.result = result
         self.provenance = provenance
+        self.residentWorker = residentWorker
         try validate()
     }
 
@@ -109,19 +126,28 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
         let descriptor: MemoryBenchmarkDescriptor
         let result: MemoryBenchmarkResult?
         let provenance: BenchmarkProvenance?
+        let residentWorker: MemoryResidentWorker?
     }
 
     public init(from decoder: any Decoder) throws {
         let p = try Payload(from: decoder)
-        try self.init(descriptor: p.descriptor, result: p.result, provenance: p.provenance)
+        try self.init(
+            descriptor: p.descriptor,
+            result: p.result,
+            provenance: p.provenance,
+            residentWorker: p.residentWorker
+        )
     }
 
     package func validate() throws {
         try descriptor.validate()
         if descriptor.unsupportedReason != nil {
-            try memoryRequire(result == nil && provenance == nil, "unsupported occurrence contains measured evidence")
+            try memoryRequire(
+                result == nil && provenance == nil && residentWorker == nil,
+                "unsupported occurrence contains measured evidence"
+            )
         } else {
-            guard let result, let provenance else {
+            guard let result, let provenance, let residentWorker else {
                 throw MemoryBenchmarkError("missing worker result/provenance")
             }
             try result.validate()
@@ -132,6 +158,10 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
                 "worker result does not match occurrence"
             )
             try memoryRequire(result.identity == provenance.identity, "worker provenance identity mismatch")
+            try memoryRequire(
+                (1 ... 9_007_199_254_740_991).contains(residentWorker.processIdentifier),
+                "invalid RSS worker process identifier"
+            )
         }
     }
 }
@@ -161,7 +191,7 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
     public let schemaVersion: Int
     /// The `criterion-memory` document discriminator.
     public let kind: String
-    /// Fixed-count, all-process-threads collection and output-lifetime policy.
+    /// Fixed-count allocation and RSS collection in separate workers.
     public let method: String
     /// Complete or explicitly incomplete evidence.
     public let status: Status
@@ -187,7 +217,7 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
     ) throws {
         schemaVersion = 1
         kind = "criterion-memory"
-        method = "fixedCount-allProcessThreads-observeRelease-v1"
+        method = "fixedCount-allProcessThreads-observeRelease-splitRSS-v1"
         status = failure == nil ? .complete : .incomplete
         self.configuration = configuration
         self.selected = selected
@@ -215,7 +245,7 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
         try memoryRequire(
             p.schemaVersion == 1
                 && p.kind == "criterion-memory"
-                && p.method == "fixedCount-allProcessThreads-observeRelease-v1",
+                && p.method == "fixedCount-allProcessThreads-observeRelease-splitRSS-v1",
             "unsupported memory schema or collection method"
         )
 
@@ -276,20 +306,23 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
             last = descriptor.occurrence
         }
 
-        var runs: Set<UUID> = []
+        var runs: Set<UUID> = [provenance.identity.runID]
         var processes: Set<UUID> = [provenance.identity.processID]
         for (index, record) in records.enumerated() {
             try record.validate()
             try memoryRequire(record.descriptor == selected[index], "records are not a completed selection prefix")
-            if let result = record.result {
+            if let result = record.result, let residentWorker = record.residentWorker {
                 try memoryRequire(
-                    result.configuration == configuration && runs.insert(result.identity.runID).inserted,
-                    "inconsistent worker configuration or duplicate run"
+                    result.configuration == configuration,
+                    "inconsistent worker configuration"
                 )
-                try memoryRequire(
-                    processes.insert(result.identity.processID).inserted,
-                    "worker evidence must come from a fresh process distinct from the parent and other workers"
-                )
+                for identity in [result.identity, residentWorker.provenance.identity] {
+                    try memoryRequire(runs.insert(identity.runID).inserted, "duplicate worker run")
+                    try memoryRequire(
+                        processes.insert(identity.processID).inserted,
+                        "worker evidence must come from a fresh process distinct from the parent and other workers"
+                    )
+                }
             }
         }
 

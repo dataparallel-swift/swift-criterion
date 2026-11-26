@@ -48,11 +48,7 @@ int criterion_memory_install(void);
 int criterion_memory_begin(void);
 criterion_memory_snapshot criterion_memory_end(void);
 
-// Process RSS high-water mark converted to bytes; 0 on failure/unsupported.
-int criterion_memory_peak_rss(uint64_t *bytes);
-
 const char *criterion_memory_backend(void);
-const char *criterion_memory_rss_source(void);
 uint32_t criterion_memory_capacity(void);
 
 #endif

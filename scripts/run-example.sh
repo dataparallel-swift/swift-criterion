@@ -17,5 +17,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-exec swift run --package-path "${ROOT_DIR}/Examples/${example}" \
-  --configuration release --scratch-path "${ROOT_DIR}/.build/example-${example}" "${product}" "$@"
+build_options=(--package-path "${ROOT_DIR}/Examples/${example}" \
+  --configuration release --scratch-path "${ROOT_DIR}/.build/example-${example}")
+if [[ "${product}" == MemoryBenchmarks ]]; then
+  swift build "${build_options[@]}" --product TimingBenchmarks
+fi
+exec swift run "${build_options[@]}" "${product}" "$@"

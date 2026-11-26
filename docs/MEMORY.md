@@ -12,26 +12,20 @@ memory executables link allocator instrumentation. Instrumentation changes
 allocator behavior and scheduling even when collection is inactive, so a flag in
 a timing executable is not sufficient isolation.
 
-The memory command orchestrates selected benchmark occurrences, launching a
-fresh executable image for each occurrence. Filters may select multiple
-benchmarks. Selection and listing must not construct fixtures. Duplicate names
-remain separate occurrences, with explicit occurrence selectors available.
-The internal worker invocation must resolve exactly one occurrence before setup.
-Each memory measurement runs in its own worker. Report composition can present
-timing and memory documents together. Saved memory comparison uses two runs as
+The memory command launches two fresh workers for each supported occurrence.
+The memory executable supplies the allocation worker. The timing executable
+supplies a fixed-count RSS worker without allocator hooks. Filters may select
+multiple benchmarks. Duplicate names remain separate occurrences. A manifest
+check resolves exactly one occurrence in each worker before setup.
+Report composition can present timing and memory documents together. Saved memory comparison uses two runs as
 described in [result methods](RESULTS.md#comparing-saved-memory-runs).
 
 The parent collects separate worker results; its allocations and RSS are not
 worker measurements. Worker result transport must be separate from benchmark
 stdout/stderr. Workers run sequentially. Failure stops scheduling and produces
-an explicitly
-incomplete aggregate containing only complete earlier records and the failed
-occurrence. Publication follows timing's preflight/recovery policy, with new-only output by
-default and `--force` for atomic replacement after complete collection. Incomplete
-evidence cannot use replacement; it is recovered to a separate file.
-The aggregate is memory-only; no ratios or cross-worker statistical analysis are
-performed. Comparison declaration index and baseline/contender roles are retained.
-A manifest check rejects changed definitions before worker setup.
+an incomplete document containing earlier complete pairs and the failed
+occurrence. Publication follows timing's preflight and recovery policy.
+Comparison declaration index and baseline/contender roles are retained.
 
 Benchmark definitions remain shared with timing. The memory runner reuses
 operation repetition and fixture lifecycle, without timing calibration,
@@ -41,21 +35,17 @@ first-use allocations are excluded, and zero disables it. There is no hidden
 warmup. Counts describe complete user operations, not iterations inside the
 user's operation.
 
-Each worker uses this collection sequence:
+Both workers prepare the same definition, run the shared fixed-count lifecycle,
+and return evidence after successful teardown. They recreate the fixture and
+use the same operation count, warmup count and caller isolation supplied by their
+respective entry points. The allocation worker installs the backend before setup
+and brackets only the operations in one scope. It closes the scope on success
+or failure. The RSS worker reads the high-water mark after operations and before
+teardown, with the fixture still live. The command joins the two replies before
+display or publication. Backend invalidity rejects the allocation result.
 
-1. Validate options and output destination, then resolve one occurrence.
-2. Install the allocator backend before constructing the selected input.
-3. Run setup and any explicitly requested warmup outside collection.
-4. Begin one allocation scope and execute the requested operation count.
-5. End the scope on success, operation failure or cancellation.
-6. Read process peak RSS before teardown, result encoding or publication.
-7. Run teardown, then construct and publish the completed result.
-
-Failure aborts the worker after cleanup; an incomplete collection is not a
-usable measurement. Earlier complete workers remain valid evidence. Failure to
-publish leaves completed evidence recoverable, as with
-the timing command. The backend itself returns invalidity flags; integration
-converts them into failure rather than publishing suspect numbers.
+The direct current-process memory library measures allocation traffic and reads
+RSS from the caller's instrumented process. That RSS includes the instrumentation.
 
 ## Meaning of the measurements
 
@@ -66,7 +56,7 @@ converts them into failure rather than publishing suspect numbers.
 | Baseline tracked usable heap | Allocator-usable bytes belonging to still-live allocations observed since backend installation, at scope entry. It is not an inventory of the entire process heap. |
 | Peak additional tracked usable heap | Maximum observed tracked live heap above its entry value, bounded below by zero. |
 | Exit tracked usable heap delta | Signed change from the entry value. Frees of pre-scope tracked allocations can make this negative. |
-| Process peak RSS | Whole-process resident high-water mark through the point it is read, including process startup, fixtures, warmup and instrumentation. It is not an operation-only peak or a baseline-subtractable quantity. |
+| Process peak RSS | Whole-process resident high-water mark of the RSS worker, including startup, fixtures and warmup through the end of the operation batch. The direct library reads it in the instrumented process. |
 | Logical payload (not collected) | A caller-defined count of useful data. It cannot be inferred from allocator traffic, usable sizes or RSS. |
 
 Allocation totals are primary evidence. Per-operation event and requested-byte
@@ -134,8 +124,8 @@ into `mmap`'d storage whenever it would exceed half full, so it never calls the
 allocator it instruments and probes stay short. Rehashing is linear in live
 entries but happens only on doubling; one million live allocations cost about
 0.07 µs per malloc or free in the validated container. The table holds up to
-2^30 slots. Its pages count toward process RSS, at roughly 32 bytes per live
-allocation, even though they are not part of the tracked application heap. The
+2^30 slots. Its pages count toward the allocation worker’s RSS, at roughly 32 bytes per live
+allocation, even though they are outside the tracked application heap. The
 result records the final slot count.
 
 If the ledger cannot grow, or a counter overflows, evidence is permanently
@@ -177,7 +167,7 @@ inherited from its launcher. VmHWM uses the current mm's high-water accounting;
 see [Linux task memory reporting](https://github.com/torvalds/linux/blob/v6.12/fs/proc/task_mmu.c).
 Linux RSS counters are approximate; see the [Linux manual](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html).
 These are platform/kernel resident-accounting metrics, not exact physical-memory
-attribution. The read happens after scope exit and before teardown.
+attribution. The read happens after operations and before teardown.
 See [the contributor validation guide](DEVELOPMENT.md#check-the-memory-backend)
 for commands and [extraction provenance](EXTRACTION.md#memory-backend-provenance)
 for source revisions.
@@ -185,26 +175,25 @@ for source revisions.
 ## Execution and persistence boundaries
 
 The prepared benchmark already captures an untimed repetition closure and its
-teardown. Package-only `withOperations` / `withOperationsAsync` keep that fixture
-alive while CriterionMemory controls scope boundaries, and reuse BenchmarkLifecycle
-for cleanup/error aggregation. Timing code has no memory hooks or backend imports.
+teardown. Package-only `withFixedOperations` and `withFixedOperationsAsync` keep
+that fixture alive and share warmup, repetition and cleanup between both memory
+passes. The RSS read lives in the uninstrumented C support target.
 The async interface inherits caller isolation; current-process calls do not spawn
 a task per operation. Cancellation checks happen at phase boundaries.
 
 The command writes a private request file containing a versioned protocol,
 full declaration manifest, global occurrence selector, effective counts and result
-path. Each child validates that manifest before setup, then writes a complete
-record after cleanup. Parent and benchmark stdout/stderr do not carry protocol
-JSON. Child crashes, missing/malformed records, cancellation and an exceeded
-optional `--timeout` abort scheduling. The parent terminates a cancelled or
-timed-out child, escalating to SIGKILL after a bounded SIGTERM grace period. Worker records remain on disk until the aggregate has been
-constructed; publication failure preserves that aggregate through recovery.
+path. Each child validates the manifest before setup and writes only its own
+evidence after cleanup. Parent and benchmark stdout/stderr stay separate from
+protocol JSON. Child crashes, invalid replies, cancellation and a worker
+exceeding `--timeout` abort scheduling. The parent terminates a cancelled or
+timed-out child, escalating to SIGKILL after a bounded SIGTERM grace period.
+The temporary transport survives until the aggregate is assembled.
 
 Memory schema 1 has kind `criterion-memory` and method
-`fixedCount-allProcessThreads-observeRelease-v1`. It stores selection order,
-completed records, explicit completion status, optional failed occurrence, parent
-provenance and individual worker provenance. Full-width unsigned metrics and signed
-heap deltas are canonical decimal strings; bounded counts/selectors are JSON-safe
-numbers. Readers validate the schema/method, backend/capabilities, selection prefix,
-counts, grouping, identity consistency and heap constraints. They do not authenticate
-caller-supplied provenance. Timing uses its own [document schema](RESULTS.md).
+`fixedCount-allProcessThreads-observeRelease-splitRSS-v1`. Completed records
+carry allocation provenance and a separate `residentWorker` identity and
+provenance for peak RSS. The reader requires two fresh process and run
+identities for every measured occurrence. Full-width unsigned metrics and
+signed heap deltas are canonical decimal strings. Bounded counts and selectors
+are JSON-safe numbers. Timing uses its own [document schema](RESULTS.md).

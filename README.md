@@ -46,8 +46,9 @@ scripts/run-example.sh --samples=10 --target-ms=10 --resamples 200 -o results.js
 For shared definitions, concrete operations and matched comparisons, see
 `Examples/Comparisons` or run `scripts/run-example.sh --advanced --list`.
 
-Memory uses separate executables with shared definitions and sequential fresh
-workers. Try:
+Memory uses shared definitions and two fresh workers per benchmark. The memory
+executable measures allocation traffic, and the timing executable measures
+peak RSS without allocator hooks.
 
 ```sh
 scripts/run-example.sh --memory --list

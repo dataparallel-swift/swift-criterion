@@ -35,68 +35,76 @@ public enum MemoryBenchmarkRunner {
         let identity = BenchmarkRunIdentity()
         try install()
 
-        let evidence = try benchmark.withOperations { repeatOperations in
-            try Task.checkCancellation()
-            if configuration.warmup > 0 {
-                try repeatOperations(configuration.warmup)
-            }
-
-            try Task.checkCancellation()
+        let (snapshot, capacity, rss) = try benchmark.withFixedOperations(configuration) { operations in
             let snapshot: criterion_memory_snapshot
             try begin()
             do {
-                try repeatOperations(configuration.operations)
+                try operations()
                 snapshot = criterion_memory_end()
             } catch {
                 _ = criterion_memory_end()
                 throw error
             }
-
-            let rss = try residentBytes()
+            let rss = try ProcessResidentMemory.peak()
             try validate(snapshot)
-            try Task.checkCancellation()
-            return (snapshot, rss)
+            return (snapshot, criterion_memory_capacity(), rss)
         }
-
-        return try finish(benchmark, configuration, identity, evidence)
+        let allocation = Allocation(identity: identity, snapshot: snapshot, capacity: capacity)
+        return try allocation.result(for: benchmark, configuration: configuration, resident: rss)
     }
 
     /// Collects a synchronous or native async definition on the caller's isolation.
     /// Outputs are observed and released inside allocation collection. Setup,
-    /// warmup and teardown are outside; RSS includes them through scope exit.
+    /// warmup and teardown are outside allocation collection. Current-process RSS
+    /// includes instrumentation and is read before teardown.
     public static func measureAsync(
         _ benchmark: Benchmark,
         configuration: MemoryConfiguration = .standard,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> MemoryBenchmarkResult {
+        let (allocation, rss) = try await collectAsync(benchmark, configuration: configuration, isolation: isolation) {
+            try ProcessResidentMemory.peak()
+        }
+        return try allocation.result(for: benchmark, configuration: configuration, resident: rss)
+    }
+
+    package static func measureAllocations(
+        _ benchmark: Benchmark,
+        configuration: MemoryConfiguration,
+        isolation: isolated (any Actor)?
+    ) async throws -> Allocation {
+        let (allocation, ()) = try await collectAsync(benchmark, configuration: configuration, isolation: isolation) {}
+        return allocation
+    }
+
+    private static func collectAsync<T>(
+        _ benchmark: Benchmark,
+        configuration: MemoryConfiguration,
+        isolation: isolated (any Actor)?,
+        afterScope: () throws -> T
+    ) async throws -> (Allocation, T) {
         try memoryRequire(benchmark.execution != nil, "executable benchmark required")
         let identity = BenchmarkRunIdentity()
         try install()
 
-        let evidence = try await benchmark.withOperationsAsync(isolation: isolation) { repeatOperations in
-            try Task.checkCancellation()
-            if configuration.warmup > 0 {
-                try await repeatOperations(configuration.warmup)
-            }
-
-            try Task.checkCancellation()
+        let (snapshot, capacity, extra) = try await benchmark.withFixedOperationsAsync(
+            configuration,
+            isolation: isolation
+        ) { operations in
             let snapshot: criterion_memory_snapshot
             try begin()
             do {
-                try await repeatOperations(configuration.operations)
+                try await operations()
                 snapshot = criterion_memory_end()
             } catch {
                 _ = criterion_memory_end()
                 throw error
             }
-
-            let rss = try residentBytes()
+            let extra = try afterScope()
             try validate(snapshot)
-            try Task.checkCancellation()
-            return (snapshot, rss)
+            return (snapshot, criterion_memory_capacity(), extra)
         }
-
-        return try finish(benchmark, configuration, identity, evidence)
+        return (Allocation(identity: identity, snapshot: snapshot, capacity: capacity), extra)
     }
 
     private static func install() throws {
@@ -124,43 +132,70 @@ public enum MemoryBenchmarkRunner {
         )
     }
 
-    private static func residentBytes() throws -> UInt64 {
-        var bytes: UInt64 = 0
-        try memoryRequire(criterion_memory_peak_rss(&bytes) == 1, "cannot read process peak RSS")
-        return bytes
-    }
+    /// Worker transport for the instrumented pass, before pairing with an RSS result.
+    package struct Allocation: Codable, Sendable {
+        package let identity: BenchmarkRunIdentity
+        let processIdentifier: Int
+        let backend: String
+        let ledgerCapacity: Int?
+        let allocationEvents: UInt64
+        let requestedBytes: UInt64
+        let heap: MemoryHeapEvidence
 
-    private static func finish(
-        _ benchmark: Benchmark,
-        _ configuration: MemoryConfiguration,
-        _ identity: BenchmarkRunIdentity,
-        _ evidence: (criterion_memory_snapshot, UInt64)
-    ) throws -> MemoryBenchmarkResult {
-        let (snapshot, rss) = evidence
-        let heap: MemoryHeapEvidence = snapshot.has_live_usable_bytes == 1
-            ? .available(.init(
-                baselineBytes: snapshot.baseline_live_usable_bytes,
-                peakAdditionalBytes: snapshot.peak_additional_usable_bytes,
-                exitDeltaBytes: snapshot.exit_live_usable_delta
-            ))
-            : .unavailable(reason: "live-heap accounting is not implemented by this backend")
+        fileprivate init(identity: BenchmarkRunIdentity, snapshot: criterion_memory_snapshot, capacity: UInt32) {
+            self.identity = identity
+            processIdentifier = Int(ProcessInfo.processInfo.processIdentifier)
+            backend = String(cString: criterion_memory_backend())
+            ledgerCapacity = capacity == 0 ? nil : Int(capacity)
+            allocationEvents = snapshot.events
+            requestedBytes = snapshot.requested_bytes
+            heap = snapshot.has_live_usable_bytes == 1
+                ? .available(.init(
+                    baselineBytes: snapshot.baseline_live_usable_bytes,
+                    peakAdditionalBytes: snapshot.peak_additional_usable_bytes,
+                    exitDeltaBytes: snapshot.exit_live_usable_delta
+                ))
+                : .unavailable(reason: "live-heap accounting is not implemented by this backend")
+        }
 
-        let result = MemoryBenchmarkResult(
-            identity: identity,
-            name: benchmark.name,
-            description: benchmark.description,
-            execution: benchmark.execution!,
-            configuration: configuration,
-            backend: String(cString: criterion_memory_backend()),
-            ledgerCapacity: criterion_memory_capacity() == 0 ? nil : Int(criterion_memory_capacity()),
-            processIdentifier: Int(ProcessInfo.processInfo.processIdentifier),
-            allocationEvents: snapshot.events,
-            requestedBytes: snapshot.requested_bytes,
-            heap: heap,
-            processPeakResidentBytes: rss,
-            residentSource: String(cString: criterion_memory_rss_source())
-        )
-        try result.validate()
-        return result
+        fileprivate func result(
+            for benchmark: Benchmark,
+            configuration: MemoryConfiguration,
+            resident: ProcessResidentMemory
+        ) throws -> MemoryBenchmarkResult {
+            try result(
+                name: benchmark.name,
+                description: benchmark.description,
+                execution: benchmark.execution!,
+                configuration: configuration,
+                resident: resident
+            )
+        }
+
+        package func result(
+            name: String,
+            description: String?,
+            execution: BenchmarkExecution,
+            configuration: MemoryConfiguration,
+            resident: ProcessResidentMemory
+        ) throws -> MemoryBenchmarkResult {
+            let result = MemoryBenchmarkResult(
+                identity: identity,
+                name: name,
+                description: description,
+                execution: execution,
+                configuration: configuration,
+                backend: backend,
+                ledgerCapacity: ledgerCapacity,
+                processIdentifier: processIdentifier,
+                allocationEvents: allocationEvents,
+                requestedBytes: requestedBytes,
+                heap: heap,
+                processPeakResidentBytes: resident.bytes,
+                residentSource: resident.source
+            )
+            try result.validate()
+            return result
+        }
     }
 }

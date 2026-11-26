@@ -143,10 +143,11 @@ public enum MemoryHeapEvidence: Sendable, Equatable, Codable {
     }
 }
 
-/// A completed current-process collection. Setup, warmup and teardown are excluded
+/// A completed memory measurement. Setup, warmup and teardown are excluded
 /// from allocation traffic; process peak RSS includes startup, setup and warmup.
+/// In a `MemoryBenchmarkRecord`, RSS comes from the separate `residentWorker`.
 public struct MemoryBenchmarkResult: Sendable, Equatable, Codable {
-    /// Identity of this collection and loaded process instance.
+    /// Allocation collection and process identity.
     public let identity: BenchmarkRunIdentity
     /// The selected definition name.
     public let name: String
@@ -161,7 +162,7 @@ public struct MemoryBenchmarkResult: Sendable, Equatable, Codable {
     /// Linux ledger slots at collection end: a power of two that grows with live
     /// allocations. Nil when no ledger is used.
     public let ledgerCapacity: Int?
-    /// Native OS process identifier; identity.processID is the stronger process token.
+    /// Native OS process identifier of the allocation worker.
     public let processIdentifier: Int
     /// Successful covered allocations, counting each successful realloc once.
     public let allocationEvents: UInt64

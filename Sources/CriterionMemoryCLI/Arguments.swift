@@ -13,8 +13,8 @@
 // limitations under the License.
 
 import ArgumentParser
+import Criterion
 import CriterionCommandSupport
-import CriterionMemory
 
 /// Invalid command arguments or failed worker protocol.
 public struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
@@ -37,14 +37,14 @@ struct Arguments: ParsableCommand {
     static var configuration: CommandConfiguration {
         CommandConfiguration(
             commandName: EmbeddedCommandName.current ?? "memory-benchmarks",
-            abstract: "Measure allocations in fresh processes.",
+            abstract: "Measure allocation traffic and peak RSS in separate fresh workers.",
             discussion: """
             Workers run sequentially, each in a fresh process. Failure, including a worker
             exceeding --timeout, stops scheduling, exits nonzero and preserves completed
             evidence as an incomplete document.
             Allocation totals include output destruction and all observed process threads.
-            Process peak RSS covers the entire worker lifetime, including startup, setup,
-            warmup and instrumentation.
+            Peak RSS includes startup, setup and warmup of the clean RSS worker and
+            is read before teardown. Both workers use the same workload and counts.
             Tracked usable heap is unavailable on macOS.
             """
         )
@@ -67,6 +67,12 @@ struct Arguments: ParsableCommand {
 
     @Option(help: "Terminate a worker after this many seconds (default: no limit).", transform: parseCount)
     var timeout: Int?
+
+    @Option(
+        help: "Matching timing executable for RSS (default: sibling TimingBenchmarks).",
+        completion: .file()
+    )
+    var rssExecutable: String?
 
     @Flag(name: "-f --force", help: "Atomically replace complete JSON (requires --output).")
     var overwrite = false

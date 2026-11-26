@@ -612,7 +612,8 @@ private struct ReportBuilder {
         var lede = "\(grouped(UInt64(document.configuration.operations))) operations per fresh worker after "
         lede += "\(grouped(UInt64(document.configuration.warmup))) warmup. "
             + "Requested bytes are allocation traffic, not net heap growth. "
-        lede += "Peak RSS is the whole-process high-water mark, including startup, setup and warmup."
+        lede += "Peak RSS is the high-water mark of a separate worker without allocator instrumentation. "
+            + "It includes startup, setup and warmup."
         if !heapAvailable, let reason = results.lazy.compactMap({
             if case let .unavailable(reason) = $0.heap {
                 reason

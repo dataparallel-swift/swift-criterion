@@ -20,6 +20,7 @@ import Foundation
 #endif
 
 let binary = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL.path
+let rssBinary = URL(fileURLWithPath: binary).deletingLastPathComponent().appendingPathComponent("TimingBenchmarks").path
 var checks = 0
 struct CheckFailure: Error, CustomStringConvertible {
     let description: String
@@ -220,8 +221,15 @@ func runChecks() throws {
     let selectors = records(document).map { ($0["descriptor"] as! [String: Any])["occurrence"] as! Int }
     try require(selectors == [1, 2, 6, 10, 11], "selection and duplicate retention")
     let measured = results(document)
-    let processes = measured.map { ($0["identity"] as! [String: Any])["processID"] as! String }
-    try require(Set(processes).count == 4, "workers reused a process")
+    var processes = measured.map { ($0["identity"] as! [String: Any])["processID"] as! String }
+    for row in records(document) where row["result"] != nil {
+        let resident = row["residentWorker"] as! [String: Any]
+        let provenance = resident["provenance"] as! [String: Any]
+        let command = provenance["commandLine"] as! [String]
+        try require(command.contains("--criterion-rss-worker"), "missing RSS worker command")
+        processes.append((provenance["identity"] as! [String: Any])["processID"] as! String)
+    }
+    try require(Set(processes).count == 8, "workers reused a process")
     let parentProcess = ((document["provenance"] as! [String: Any])["identity"] as! [String: Any])["processID"] as! String
     try require(!processes.contains(parentProcess), "parent measured itself")
 
@@ -254,7 +262,9 @@ func runChecks() throws {
     }
 
     try require(
-        setupLog().split(separator: "\n").map(String.init) == ["allocate", "async", "allocate", "allocate"],
+        setupLog().split(separator: "\n").map(String.init) == [
+            "allocate", "allocate", "async", "async", "allocate", "allocate", "allocate", "allocate",
+        ],
         "unselected/parent setup or deduplication"
     )
     try require(
@@ -262,6 +272,43 @@ func runChecks() throws {
         "repeated output row"
     )
     try require(!completed.output.contains("Running") && completed.errors.contains("Running"), "status channel")
+
+    let missingRSS = root.appendingPathComponent("missing-timing")
+    let beforeMissingRSS = try setupLog()
+    let missing = try invoke(
+        ["--occurrence", "1", "--rss-executable", missingRSS.path], environment: environment, status: 1
+    )
+    try require(missing.errors.contains("cannot run RSS executable") && setupLog() == beforeMissingRSS, "RSS preflight")
+    _ = try invoke(["--occurrence", "6", "--rss-executable", missingRSS.path], environment: environment)
+
+    // The same fixture must be set up, run and torn down exactly once in each
+    // worker. Exercise sync and awaited work with default and zero warmup.
+    for occurrence in [1, 2] {
+        for warmup in [0, 1] {
+            let trace = root.appendingPathComponent("trace-\(occurrence)-\(warmup).txt")
+            let path = root.appendingPathComponent("trace-\(occurrence)-\(warmup).json")
+            let flags = warmup == 0 ? ["--warmup", "0"] : []
+            _ = try invoke(
+                ["--occurrence", "\(occurrence)", "--operations", "3", "--rss-executable", rssBinary, "-o", path.path] + flags,
+                environment: ["MEMORY_LIFECYCLE_LOG": trace.path]
+            )
+            let row = try records(object(path))[0]
+            let allocation = row["result"] as! [String: Any]
+            let rss = row["residentWorker"] as! [String: Any]
+            let expected = [allocation, rss].flatMap { evidence in
+                let pid = evidence["processIdentifier"] as! Int
+                return (["setup"] + Array(repeating: "operation", count: 3 + warmup) + ["teardown"])
+                    .map { "\(pid) \($0)" }
+            }
+            let observed = try String(contentsOf: trace, encoding: .utf8).split(separator: "\n")
+            let roles = observed.map { $0.suffix(1) }
+            try require(
+                observed.map { String($0.dropLast(2)) } == expected
+                    && Array(roles.prefix(5 + warmup)) == Array(roles.suffix(5 + warmup)),
+                "allocation and RSS lifecycle or thread role mismatch"
+            )
+        }
+    }
 
     let decoded = try invoke(["--decode", output.path])
     try require(
@@ -291,6 +338,18 @@ func runChecks() throws {
         { mutateResult(&$0, key: "backend", value: "unknown") },
         { mutateResult(&$0, key: "configuration", value: ["operations": 0, "warmup": 0]) },
         { mutateResult(&$0, key: "allocationEvents", value: "0") },
+        { document in
+            var rows = records(document)
+            rows[0].removeValue(forKey: "residentWorker")
+            document["records"] = rows
+        },
+        { document in
+            var rows = records(document)
+            var resident = rows[0]["residentWorker"] as! [String: Any]
+            resident["provenance"] = rows[0]["provenance"]
+            rows[0]["residentWorker"] = resident
+            document["records"] = rows
+        },
         { document in // a worker cannot share the parent's process token
             var rows = records(document)
             let parent = ((document["provenance"] as! [String: Any])["identity"] as! [String: Any])["processID"]!
@@ -357,7 +416,7 @@ func runChecks() throws {
     )
     let partialDocument = try object(partial)
     try require(
-        (partialDocument["failure"] as! [String: Any])["message"] as? String == "operation",
+        (partialDocument["failure"] as! [String: Any])["message"] as? String == "allocation worker 4: operation",
         "worker diagnostic missing from evidence"
     )
     try require(
@@ -367,6 +426,21 @@ func runChecks() throws {
         "completed prefix preservation"
     )
     try require(!setupLog().split(separator: "\n").contains("after"), "continued after failure")
+
+    let partialRSS = root.appendingPathComponent("partial-rss.json")
+    let failedRSS = try invoke(
+        ["--filter", "allocate", "--filter", "async", "--filter", "after", "--output", partialRSS.path],
+        environment: ["MEMORY_FAIL_RSS": "1"],
+        status: 1
+    )
+    let partialRSSDocument = try object(partialRSS)
+    try require(
+        records(partialRSSDocument).count == 1
+            && (partialRSSDocument["failure"] as! [String: Any])["occurrence"] as? Int == 2
+            && failedRSS.errors.contains("RSS worker 2:")
+            && failedRSS.errors.contains("teardown"),
+        "RSS failure published half a measurement or lost completed evidence"
+    )
 
     let blank = root.appendingPathComponent("blank.json")
     _ = try invoke(
@@ -414,6 +488,17 @@ func runChecks() throws {
     try require(
         setupLog() == beforeMismatch && object(mismatch)["status"] as? String == "incomplete",
         "manifest mismatch reached setup"
+    )
+    let rssMismatch = root.appendingPathComponent("rss-mismatch.json")
+    let beforeRSSMismatch = try setupLog()
+    _ = try invoke(
+        ["--occurrence", "1", "--output", rssMismatch.path],
+        environment: environment.merging(["MEMORY_CHANGE_RSS_MANIFEST": "1"]) { _, value in value },
+        status: 1
+    )
+    try require(
+        setupLog() == beforeRSSMismatch + "allocate\n" && records(object(rssMismatch)).isEmpty,
+        "RSS manifest mismatch reached RSS setup or published a half-result"
     )
 
     let noisy = root.appendingPathComponent("noisy.json")
@@ -510,9 +595,9 @@ func runChecks() throws {
     let destination = ["--output", replacementOutput.path]
     let duringWorker = ["MEMORY_REPLACEMENT_EXECUTABLE": replacement.path, "MEMORY_SETUP_LOG": rebuildLog.path]
     for (prefix, destination, environment, expectedSetup) in [
-        ([], [], duringWorker, "allocate\nasync\n"),
-        ([], destination, duringWorker, "allocate\nasync\n"),
-        (["--replace-between-workers", replacement.path], destination, ["MEMORY_SETUP_LOG": rebuildLog.path], "allocate\n"),
+        ([], [], duringWorker, "allocate\nallocate\nasync\n"),
+        ([], destination, duringWorker, "allocate\nallocate\nasync\n"),
+        (["--replace-between-workers", replacement.path], destination, ["MEMORY_SETUP_LOG": rebuildLog.path], "allocate\nallocate\n"),
     ] {
         try FileManager.default.copyItem(atPath: binary, toPath: replacedBinary.path)
         try FileManager.default.copyItem(atPath: binary, toPath: replacement.path)
@@ -520,6 +605,7 @@ func runChecks() throws {
         let rebuilt = try invoke(
             prefix
                 + ["--filter", "allocate", "--filter", "async", "--filter", "after", "--operations", "1"]
+                + ["--rss-executable", rssBinary]
                 + destination,
             executable: replacedBinary.path,
             environment: environment,
@@ -540,6 +626,43 @@ func runChecks() throws {
         )
         try FileManager.default.removeItem(at: replacedBinary)
     }
+
+    let rssReplacement = root.appendingPathComponent("rss-replacement")
+    let replacedRSS = root.appendingPathComponent("replaced-rss")
+    try FileManager.default.copyItem(atPath: rssBinary, toPath: rssReplacement.path)
+    try FileManager.default.copyItem(atPath: rssBinary, toPath: replacedRSS.path)
+    let rssRebuilt = try invoke(
+        ["--occurrence", "2", "--rss-executable", replacedRSS.path, "--output", replacementOutput.path],
+        environment: ["MEMORY_REPLACE_RSS": "1", "MEMORY_REPLACEMENT_EXECUTABLE": rssReplacement.path],
+        status: 1
+    )
+    try require(
+        rssRebuilt.errors.contains("error: async [occurrence 2]: worker executable changed during collection")
+            && !FileManager.default.fileExists(atPath: replacementOutput.path)
+            && !rssRebuilt.errors.contains("Memory JSON"),
+        "RSS executable change published evidence"
+    )
+
+    let rssReady = root.appendingPathComponent("rss-ready.pid")
+    let cancelledRSSURL = root.appendingPathComponent("cancelled-rss.json")
+    _ = try invoke(
+        ["--filter", "allocate", "--filter", "async", "--warmup", "0", "-o", cancelledRSSURL.path],
+        environment: ["MEMORY_WAIT_READY": rssReady.path, "MEMORY_WAIT_RSS": "1"],
+        status: 1,
+        interruptWhenReady: rssReady,
+        interruptSignal: SIGHUP
+    )
+    let cancelledRSS = try object(cancelledRSSURL)
+    let cancelledRSSWorker = try readWorkerMarker(at: rssReady)
+    try require(
+        records(cancelledRSS).count == 1 && (cancelledRSS["failure"] as! [String: Any])["occurrence"] as? Int == 2,
+        "RSS cancellation published half a record or lost the completed prefix"
+    )
+    try require(kill(cancelledRSSWorker.pid, 0) == -1 && errno == ESRCH, "cancelled RSS worker still exists")
+    try require(
+        !FileManager.default.fileExists(atPath: cancelledRSSWorker.transport.path),
+        "cancelled RSS worker transport remained"
+    )
 
     // A signal to the worker alone fails that worker with its signal; the parent was not interrupted.
     for number in [SIGINT, SIGHUP] {

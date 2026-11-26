@@ -17,15 +17,6 @@ import CriterionCommandSupport
 import CriterionMemory
 import Foundation
 
-struct WorkerRequest: Codable {
-    let protocolVersion: Int
-    let manifest: [MemoryBenchmarkDescriptor]
-    let occurrence: Int
-    let configuration: MemoryConfiguration
-    let resultURL: URL
-    let commandLine: [String]
-}
-
 extension BenchmarkCommand {
     static let workerFlag = "--criterion-memory-worker"
 
@@ -35,80 +26,75 @@ extension BenchmarkCommand {
         metadata: BenchmarkCommandMetadata,
         isolation: isolated (any Actor)?
     ) async throws {
-        let request = try JSONDecoder().decode(WorkerRequest.self, from: Data(contentsOf: requestURL))
+        let request = try JSONDecoder().decode(MemoryWorkerRequest.self, from: Data(contentsOf: requestURL))
         do {
-            let manifest = MemoryBenchmarkDescriptor.manifest(suite)
-            guard request.protocolVersion == 1,
-                  manifest == request.manifest,
-                  request.occurrence > 0,
-                  manifest.indices.contains(request.occurrence - 1)
-            else {
-                throw BenchmarkCommandError(
-                    "parent/worker benchmark manifest mismatch; definitions must be deterministic"
-                )
-            }
-
-            let descriptor = manifest[request.occurrence - 1]
-            let record: MemoryBenchmarkRecord
-            if descriptor.unsupportedReason != nil {
-                record = try .init(descriptor: descriptor, result: nil, provenance: nil)
-            } else {
-                let result = try await MemoryBenchmarkRunner.measureAsync(
-                    suite.definitions[request.occurrence - 1],
-                    configuration: request.configuration,
-                    isolation: isolation
-                )
-                record = try .init(
-                    descriptor: descriptor,
-                    result: result,
-                    provenance: metadata.provenance(result.identity, commandLine: request.commandLine)
-                )
-            }
-
-            // Encoding and filesystem allocation occur after scope exit, RSS and cleanup.
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(record).write(to: request.resultURL, options: .withoutOverwriting)
+            let (descriptor, benchmark) = try request.select(in: suite)
+            let result = try await MemoryBenchmarkRunner.measureAllocations(
+                benchmark,
+                configuration: request.configuration,
+                isolation: isolation
+            )
+            try request.respond(
+                result,
+                for: descriptor,
+                provenance: metadata.provenance(result.identity, commandLine: CommandLine.arguments)
+            )
         } catch {
             WorkerProcess.recordFailure(error, resultURL: request.resultURL)
             throw error
         }
     }
 
-    static func launch(
+    static func launch<Value: Codable>(
+        _: Value.Type,
         executable: WorkerProcess.Executable,
-        request: WorkerRequest,
-        requestURL: URL,
-        timeout: Int? = nil
-    ) async throws -> MemoryBenchmarkRecord {
-        let record: MemoryBenchmarkRecord
+        flag: String,
+        pass: String,
+        descriptor: MemoryBenchmarkDescriptor,
+        manifest: [MemoryBenchmarkDescriptor],
+        configuration: MemoryConfiguration,
+        directory: URL,
+        timeout: Int?
+    ) async throws -> MemoryWorkerResponse<Value> {
+        let fileStem = "\(descriptor.occurrence)-\(pass)"
+        let request = MemoryWorkerRequest(
+            manifest: manifest,
+            occurrence: descriptor.occurrence,
+            configuration: configuration,
+            resultURL: directory.appendingPathComponent("\(fileStem).result.json")
+        )
+        let response: MemoryWorkerResponse<Value>
         do {
-            record = try await WorkerProcess.exchange(
+            response = try await WorkerProcess.exchange(
                 request,
-                as: MemoryBenchmarkRecord.self,
+                as: MemoryWorkerResponse<Value>.self,
                 executable: executable,
-                flag: workerFlag,
-                requestURL: requestURL,
+                flag: flag,
+                requestURL: directory.appendingPathComponent("\(fileStem).request.json"),
                 resultURL: request.resultURL,
                 timeout: timeout
             )
+        } catch let error as WorkerProcess.ExecutableChanged {
+            throw error
         } catch let WorkerProcess.Error.timeout(seconds) {
             throw BenchmarkCommandError(
-                "worker \(request.occurrence) exceeded --timeout \(seconds) s and was terminated"
+                "\(pass) worker \(descriptor.occurrence) exceeded --timeout \(seconds) s and was terminated"
             )
-        } catch let WorkerProcess.Error.failed(message) {
-            throw BenchmarkCommandError(message)
         } catch let WorkerProcess.Error.exited(status, signaled) {
             throw BenchmarkCommandError(
-                "worker \(request.occurrence) exited with \(signaled ? "signal" : "status") \(status)"
+                "\(pass) worker \(descriptor.occurrence) exited with \(signaled ? "signal" : "status") \(status)"
             )
+        } catch WorkerProcess.Error.interrupted {
+            throw WorkerProcess.Error.interrupted
+        } catch {
+            let message = String(describing: error)
+            if message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw error }
+            throw BenchmarkCommandError("\(pass) worker \(descriptor.occurrence): \(message)")
         }
 
-        guard record.descriptor == request.manifest[request.occurrence - 1],
-              record.result == nil || record.result?.configuration == request.configuration
-        else {
-            throw BenchmarkCommandError("worker result does not match request")
+        guard response.descriptor == descriptor, response.configuration == configuration else {
+            throw BenchmarkCommandError("\(pass) worker result does not match request")
         }
-        return record
+        return response
     }
 }

@@ -51,12 +51,14 @@ public struct BenchmarkCommandResult: Sendable {
     }
 }
 
-/// Sequential fresh-process memory collection using the current executable as
-/// its worker. Definitions must be deterministic across launches. Each process
-/// constructs definitions, but only the selected worker constructs fixture input.
+/// Sequential allocation and RSS collection in separate fresh workers. The
+/// memory executable measures allocations and a matching timing executable
+/// measures RSS. Each worker reconstructs the suite and sets up one fixture.
 public enum BenchmarkCommand {
     /// Runs explicit arguments. The executable must handle internal worker mode
     /// by invoking this module's `main` with the same suite factory and metadata.
+    /// RSS uses a sibling named `TimingBenchmarks`, or the executable passed as
+    /// `--rss-executable`. It must supply the same suite through CriterionTimingCLI.
     /// Help/list never launch workers. Filters select literal substrings (OR).
     ///
     /// Configuration/selection/preflight errors throw before workers. Worker
@@ -119,6 +121,19 @@ public enum BenchmarkCommand {
         }
 
         let executable = try WorkerProcess.Executable(url: executableURL)
+        let residentExecutable: WorkerProcess.Executable?
+        if selected.contains(where: { $0.execution != nil }) {
+            let executableDirectory = executableURL.resolvingSymlinksInPath().deletingLastPathComponent()
+            let url = options.rssExecutable.map { URL(fileURLWithPath: $0) }
+                ?? executableDirectory.appendingPathComponent("TimingBenchmarks")
+            let file = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey])
+            guard file?.isRegularFile == true, FileManager.default.isExecutableFile(atPath: url.path) else {
+                throw BenchmarkCommandError("cannot run RSS executable at \(url.path); build it or use --rss-executable")
+            }
+            residentExecutable = try WorkerProcess.Executable(url: url)
+        } else {
+            residentExecutable = nil
+        }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "criterion-memory-\(UUID().uuidString)",
             isDirectory: true
@@ -132,29 +147,59 @@ public enum BenchmarkCommand {
 
         var records: [MemoryBenchmarkRecord] = []
         var failure: MemoryRunFailure?
+        var processes: Set<UUID> = [provenance.identity.processID]
+        var runs: Set<UUID> = [provenance.identity.runID]
         for descriptor in selected {
-            errorOutput?("Running \(descriptor.name) [occurrence \(descriptor.occurrence)]…")
             do {
-                let request = WorkerRequest(
-                    protocolVersion: 1,
-                    manifest: manifest,
-                    occurrence: descriptor.occurrence,
-                    configuration: options.memoryConfiguration,
-                    resultURL: directory.appendingPathComponent("\(descriptor.occurrence).result.json"),
-                    commandLine: commandLine
-                )
-                let record = try await launch(
-                    executable: executable,
-                    request: request,
-                    requestURL: directory.appendingPathComponent("\(descriptor.occurrence).request.json"),
-                    timeout: options.timeout
-                )
-                if let result = record.result {
-                    guard result.identity.processID != provenance.identity.processID,
-                          !records.contains(where: { $0.result?.identity.processID == result.identity.processID })
-                    else {
-                        throw BenchmarkCommandError("worker did not provide a fresh process identity")
+                let record: MemoryBenchmarkRecord
+                if let execution = descriptor.execution, let residentExecutable {
+                    errorOutput?("Running \(descriptor.name) [occurrence \(descriptor.occurrence)]…")
+                    try residentExecutable.validate()
+                    let allocation = try await launch(
+                        MemoryBenchmarkRunner.Allocation.self,
+                        executable: executable,
+                        flag: workerFlag,
+                        pass: "allocation",
+                        descriptor: descriptor,
+                        manifest: manifest,
+                        configuration: options.memoryConfiguration,
+                        directory: directory,
+                        timeout: options.timeout
+                    )
+                    let rss = try await launch(
+                        ResidentWorkerEvidence.self,
+                        executable: residentExecutable,
+                        flag: MemoryWorkerRequest.residentFlag,
+                        pass: "RSS",
+                        descriptor: descriptor,
+                        manifest: manifest,
+                        configuration: options.memoryConfiguration,
+                        directory: directory,
+                        timeout: options.timeout
+                    )
+                    try executable.validate()
+                    for identity in [allocation.provenance.identity, rss.provenance.identity] {
+                        guard processes.insert(identity.processID).inserted, runs.insert(identity.runID).inserted else {
+                            throw BenchmarkCommandError("worker did not provide a fresh process identity and run")
+                        }
                     }
+                    record = try .init(
+                        descriptor: descriptor,
+                        result: allocation.evidence.result(
+                            name: descriptor.name,
+                            description: descriptor.description,
+                            execution: execution,
+                            configuration: options.memoryConfiguration,
+                            resident: rss.evidence.memory
+                        ),
+                        provenance: allocation.provenance,
+                        residentWorker: .init(
+                            processIdentifier: rss.evidence.processIdentifier,
+                            provenance: rss.provenance
+                        )
+                    )
+                } else {
+                    record = try .init(descriptor: descriptor, result: nil, provenance: nil, residentWorker: nil)
                 }
                 records.append(record)
                 output?(render(record))
@@ -285,7 +330,7 @@ public enum BenchmarkCommand {
             + "\(result.configuration.operations) operations"
         text += "\n  \(result.eventsPerOperation) events/op; "
             + "\(result.requestedBytesPerOperation) requested bytes/op; "
-            + "process peak RSS \(result.processPeakResidentBytes) bytes"
+            + "process peak RSS \(result.processPeakResidentBytes) bytes (separate worker)"
         switch result.heap {
         case let .available(heap):
             text += "\n  tracked heap: baseline \(heap.baselineBytes), "

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "CCriterionMemory.h"
+#include "CCriterionSupport.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -262,19 +263,19 @@ int main(int argc, char **argv) {
         CHECK(result.baseline_live_usable_bytes == after.baseline_live_usable_bytes);
     } else if (!strcmp(test, "rss")) {
         uint64_t before = 0, after = 0;
-        CHECK(criterion_memory_peak_rss(&before));
+        CHECK(criterion_process_peak_rss(&before));
         CHECK(before > 0);
         const size_t size = 64 * 1024 * 1024;
         volatile unsigned char *p = allocate(size);
         for (size_t i = 0; i < size; i += 4096) p[i] = 1;
         p[size - 1] = 1;
-        CHECK(criterion_memory_peak_rss(&after));
+        CHECK(criterion_process_peak_rss(&after));
         CHECK(after >= size && after >= before && after < before + 2 * size);
 #if defined(__APPLE__)
-        CHECK(!strcmp(criterion_memory_rss_source(), "getrusage.ru_maxrss-bytes-v1"));
+        CHECK(!strcmp(criterion_process_rss_source(), "getrusage.ru_maxrss-bytes-v1"));
         CHECK(criterion_memory_capacity() == 0);
 #else
-        CHECK(!strcmp(criterion_memory_rss_source(), "proc-self-status.VmHWM-kibibytes-v1"));
+        CHECK(!strcmp(criterion_process_rss_source(), "proc-self-status.VmHWM-kibibytes-v1"));
         uint32_t slots = criterion_memory_capacity();
         CHECK(slots >= 8 && (slots & (slots - 1)) == 0);
 #endif
