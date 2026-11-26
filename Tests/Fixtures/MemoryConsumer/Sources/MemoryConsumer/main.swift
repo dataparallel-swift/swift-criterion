@@ -61,14 +61,12 @@ func setup(_ name: String) throws -> UnsafeMutableRawPointer {
 func definitions() throws -> BenchmarkSuite {
     // Read the environment outside operations: building it allocates during collection.
     let waitReady = ProcessInfo.processInfo.environment["MEMORY_WAIT_READY"]
+    let requestPath = CommandLine.arguments.last!
     let blank = ProcessInfo.processInfo.environment["MEMORY_BLANK_FAILURE"] != nil
     let replacement = ProcessInfo.processInfo.environment["MEMORY_REPLACEMENT_EXECUTABLE"]
 
     let allocate = Benchmark("allocate", setup: { try setup("allocate") }, teardown: { memory_fixture_free($0) }) { _ in
-        if let path = waitReady {
-            path.withCString { memory_fixture_wait($0) }
-        }
-        return memory_fixture_allocate(128)
+        memory_fixture_allocate(128)
     }
     let asynchronous = Benchmark(
         "async",
@@ -80,6 +78,9 @@ func definitions() throws -> BenchmarkSuite {
             }
         }
     ) { _ async in
+        if let path = waitReady {
+            path.withCString { ready in requestPath.withCString { memory_fixture_wait(ready, $0) } }
+        }
         await Task.yield()
         return memory_fixture_allocate(256)
     }

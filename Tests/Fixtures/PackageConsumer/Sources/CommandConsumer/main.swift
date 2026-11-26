@@ -44,6 +44,7 @@ let failLater = ProcessInfo.processInfo.environment["CRITERION_FAIL_LATER"] == "
 let changeManifest = ProcessInfo.processInfo.environment["CRITERION_CHANGE_MANIFEST"] == "1"
     && CommandLine.arguments.dropFirst().first == "--criterion-timing-worker"
 let terminateWorker = ProcessInfo.processInfo.environment["CRITERION_TERMINATE_WORKER"] == "1"
+let waitReady = ProcessInfo.processInfo.environment["CRITERION_WAIT_READY"]
 let replacement = ProcessInfo.processInfo.environment["CRITERION_REPLACEMENT_EXECUTABLE"]
 let first = Benchmark(changeManifest ? "changed" : "first", setup: {
     precondition(!forbidSetup, "setup must not run")
@@ -79,6 +80,12 @@ let later = Benchmark("later", setup: {
     }
     return 10
 }) { value throws(DeliberateFailure) in
+    if let waitReady {
+        let marker = "\(getpid())\n\(CommandLine.arguments[2])"
+        try! Data(marker.utf8).write(to: URL(fileURLWithPath: waitReady), options: .atomic)
+        sleep(10)
+        throw .rejected
+    }
     if failLater { throw .rejected }
     return value + 1
 }

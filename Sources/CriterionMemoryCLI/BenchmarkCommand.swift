@@ -236,15 +236,15 @@ public enum BenchmarkCommand {
                     arguments: arguments,
                     executableURL: WorkerProcess.currentExecutable(),
                     metadata: metadata,
-                    output: writeOutput,
-                    errorOutput: writeError,
+                    output: CommandOutput.standardOutput,
+                    errorOutput: CommandOutput.standardError,
                     isolation: isolation
                 )
             }
 
             let result = try await WorkerProcess.waitForCommand(command)
             if result.document == nil {
-                writeOutput(result.text)
+                CommandOutput.standardOutput(result.text)
             }
             let published = publish(result)
             if !result.succeeded || !published {
@@ -252,10 +252,10 @@ public enum BenchmarkCommand {
             }
         } catch {
             if let diagnostic = (error as? BenchmarkCommandError)?.diagnostic {
-                writeError(diagnostic.text)
+                CommandOutput.standardError(diagnostic.text)
                 exit(diagnostic.status)
             }
-            writeError("error: \(error)")
+            CommandOutput.standardError("error: \(error)")
             exit(1)
         }
     }
@@ -269,7 +269,7 @@ public enum BenchmarkCommand {
         do {
             try await main(BenchmarkSuite(benchmarks: benchmarks), metadata: metadata, isolation: isolation)
         } catch {
-            writeError("error: \(error)")
+            CommandOutput.standardError("error: \(error)")
             exit(1)
         }
     }
@@ -296,25 +296,17 @@ public enum BenchmarkCommand {
         return text
     }
 
-    static func writeOutput(_ text: String) {
-        FileHandle.standardOutput.write(Data((text + "\n").utf8))
-    }
-
-    static func writeError(_ text: String) {
-        FileHandle.standardError.write(Data((text + "\n").utf8))
-    }
-
     static func publish(_ result: BenchmarkCommandResult) -> Bool {
         do {
             if let destination = try result.publish() {
-                writeOutput("JSON: \(destination.path)")
+                CommandOutput.standardOutput("JSON: \(destination.path)")
                 return true
             }
             if result.succeeded {
                 return true
             }
         } catch {
-            writeError("error: \(error)")
+            CommandOutput.standardError("error: \(error)")
         }
 
         guard let document = result.document else { return false }
@@ -323,17 +315,17 @@ public enum BenchmarkCommand {
         )
         do {
             try document.write(to: recovery)
-            writeError("Memory JSON recovered to: \(recovery.path)")
+            CommandOutput.standardError("Memory JSON recovered to: \(recovery.path)")
         } catch {
-            writeError("error: recovery file could not be saved: \(error)")
+            CommandOutput.standardError("error: recovery file could not be saved: \(error)")
             do {
-                try writeError(
+                try CommandOutput.standardError(
                     "----- BEGIN CRITERION MEMORY JSON -----\n"
                         + "\(String(decoding: document.json(), as: UTF8.self))\n"
                         + "----- END CRITERION MEMORY JSON -----"
                 )
             } catch {
-                writeError("error: memory JSON could not be encoded: \(error)")
+                CommandOutput.standardError("error: memory JSON could not be encoded: \(error)")
             }
         }
         return false

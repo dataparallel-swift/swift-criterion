@@ -205,39 +205,43 @@ package enum WorkerProcess {
         return url
     }
 
+    private static let cancellationSignals = [SIGINT, SIGTERM, SIGHUP]
+
     /// Use only at an executable entry point. Workers call `resetSignals` before
-    /// measuring, so a parent can terminate them on cancel.
+    /// measuring, so a parent can terminate them on cancel. A signal ignored at
+    /// launch, such as SIGHUP under `nohup`, stays ignored.
     package static func waitForCommand<T: Sendable>(_ task: Task<T, any Swift.Error>) async throws -> T {
-        let oldInterrupt = signal(SIGINT, SIG_IGN)
-        let oldTerminate = signal(SIGTERM, SIG_IGN)
-        let interrupts = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
-        let terminations = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
-        interrupts.setEventHandler { task.cancel() }
-        terminations.setEventHandler { task.cancel() }
-        interrupts.resume()
-        terminations.resume()
+        let handlers = cancellationSignals.map { number in
+            let previous = signal(number, SIG_IGN)
+            // Signal sources fire even for ignored signals, so skip them entirely.
+            let ignored = unsafeBitCast(previous, to: Int.self) == unsafeBitCast(SIG_IGN, to: Int.self)
+            let source = ignored ? nil : DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source?.setEventHandler { task.cancel() }
+            source?.resume()
+            return (number: number, previous: previous, source: source)
+        }
         defer {
-            interrupts.cancel()
-            terminations.cancel()
-            signal(SIGINT, oldInterrupt)
-            signal(SIGTERM, oldTerminate)
+            for handler in handlers {
+                handler.source?.cancel()
+                signal(handler.number, handler.previous)
+            }
         }
         return try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
     }
 
     /// Use only at a worker's entry point, before measuring. Restores default
-    /// SIGINT and SIGTERM handling and unblocks both, so that the parent's
+    /// handling of cancellation signals and unblocks them, so that the parent's
     /// termination or a signal to the worker alone stops it. Other signals keep the
     /// executable's own settings and, on Linux, the blocks of the Dispatch thread
     /// that launched the worker. Unblocking on the calling thread suffices: a
     /// process-directed signal reaches any thread that does not block it.
     package static func resetSignals() {
-        signal(SIGINT, SIG_DFL)
-        signal(SIGTERM, SIG_DFL)
         var signals = sigset_t()
         sigemptyset(&signals)
-        sigaddset(&signals, SIGINT)
-        sigaddset(&signals, SIGTERM)
+        for number in cancellationSignals {
+            signal(number, SIG_DFL)
+            sigaddset(&signals, number)
+        }
         pthread_sigmask(SIG_UNBLOCK, &signals, nil)
     }
 }

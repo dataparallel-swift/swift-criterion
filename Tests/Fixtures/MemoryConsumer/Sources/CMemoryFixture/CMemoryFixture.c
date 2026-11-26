@@ -89,13 +89,13 @@ void memory_fixture_exhaust_capacity(void) {
     free(pointers);
 }
 
-void memory_fixture_wait(const char *ready_path) {
+void memory_fixture_wait(const char *ready_path, const char *request_path) {
     signal(SIGTERM, SIG_IGN);
     FILE *file = fopen(ready_path, "w");
     if (!file) {
         abort();
     }
-    fprintf(file, "%d", (int)getpid());
+    fprintf(file, "%d\n%s", (int)getpid(), request_path);
     fclose(file);
     sleep(10);
 }

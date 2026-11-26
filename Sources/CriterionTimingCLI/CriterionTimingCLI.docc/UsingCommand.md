@@ -77,8 +77,11 @@ Fresh workers separate allocator and runtime history between independent
 measurements. A fully supported comparison shares process state across matched
 rounds. If any member is unsupported, each supported member gets its own
 worker and the comparison reports no matched ratio. Unsupported cases need
-no worker. Interruption or a detected rebuild of the running executable stops
-collection without publishing a document.
+no worker. During worker collection, SIGINT, SIGTERM or SIGHUP sent to the
+command terminates the active worker and removes its temporary files. A signal
+ignored when the command starts, such as SIGHUP under `nohup`, stays ignored.
+Interruption and detected executable rebuilds stop collection without
+publishing a document.
 
 `main` reads argv, writes “Running …” status to stderr, and streams each completed
 benchmark's result to stdout once. A comparison delivers its member timings and

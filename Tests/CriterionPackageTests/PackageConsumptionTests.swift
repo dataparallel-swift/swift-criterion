@@ -16,6 +16,11 @@ import Criterion
 import CriterionReporting
 import Foundation
 import Testing
+#if canImport(Darwin)
+    import Darwin
+#else
+    import Glibc
+#endif
 
 @Test
 func libraryProductsCanBeConsumedByAStandaloneExecutable() throws {
@@ -80,11 +85,14 @@ private func invoke(
 private func invokeStreamingCommand(
     _ arguments: [String],
     scratch: URL,
-    environment: [String: String] = [:]
+    environment: [String: String] = [:],
+    diagnostics: Diagnostics = .file,
+    readyMarker: URL? = nil,
+    whenReady: (_ parent: Int32, _ worker: Int32) -> Void = { _, _ in }
 ) throws -> (status: Int32, output: String, diagnostics: String) {
     let errorURL = scratch.appendingPathComponent("stderr.txt")
     try Data().write(to: errorURL)
-    let errors = try FileHandle(forWritingTo: errorURL)
+    let errors = try diagnostics == .readOnlyFile ? FileHandle(forReadingFrom: errorURL) : FileHandle(forWritingTo: errorURL)
     defer { try? errors.close() }
 
     let process = Process()
@@ -93,9 +101,26 @@ private func invokeStreamingCommand(
     process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, supplied in supplied }
     let pipe = Pipe()
     process.standardOutput = pipe
-    process.standardError = errors
+    let errorPipe = diagnostics == .disconnectedPipe ? Pipe() : nil
+    if let errorPipe {
+        process.standardError = errorPipe
+    } else {
+        process.standardError = errors
+    }
 
     try process.run()
+    if let readyMarker {
+        for _ in 0 ..< 500 where process.isRunning && !FileManager.default.fileExists(atPath: readyMarker.path) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        #expect(FileManager.default.fileExists(atPath: readyMarker.path), "worker did not reach the fixture")
+        if process.isRunning {
+            let marker = try readWorkerMarker(at: readyMarker)
+            #expect(FileManager.default.fileExists(atPath: marker.transport.path))
+            try errorPipe?.fileHandleForReading.close()
+            whenReady(process.processIdentifier, marker.pid)
+        }
+    }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     return try (
@@ -103,6 +128,12 @@ private func invokeStreamingCommand(
         String(decoding: data, as: UTF8.self),
         String(contentsOf: errorURL, encoding: .utf8)
     )
+}
+
+private enum Diagnostics: String, CaseIterable {
+    case file
+    case readOnlyFile
+    case disconnectedPipe
 }
 
 private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
@@ -175,6 +206,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(throughLink.status == 0, "\(throughLink.output)")
 
     try verifyTimingExecutableReplacement(executable: executable, arguments: arguments, scratch: scratch)
+    try verifyTimingHangup(executable: executable, arguments: arguments, scratch: scratch)
 
     // A worker would rebuild the changed manifest and fail; unsupported-only units need none.
     let unsupportedOnly = try invoke(
@@ -303,6 +335,61 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
             }
         }
     }
+}
+
+private func readWorkerMarker(at ready: URL) throws -> (pid: Int32, transport: URL) {
+    let fields = try String(contentsOf: ready, encoding: .utf8).split(separator: "\n", maxSplits: 1)
+    try #require(fields.count == 2)
+    let pid = try #require(Int32(fields[0]))
+    return (pid, URL(fileURLWithPath: String(fields[1])).deletingLastPathComponent())
+}
+
+private func verifyTimingHangup(executable: String, arguments: [String], scratch: URL) throws {
+    // A read-only stderr models write failure. A pipe can also lose its reader mid-run.
+    for diagnostics in Diagnostics.allCases {
+        let name = "hangup-\(diagnostics.rawValue)"
+        let ready = scratch.appendingPathComponent("\(name)-ready.pid")
+        let output = scratch.appendingPathComponent("\(name).json")
+
+        let started = ContinuousClock.now
+        let interrupted = try invokeStreamingCommand(
+            [executable] + arguments + ["--output", output.path],
+            scratch: scratch,
+            environment: ["CRITERION_WAIT_READY": ready.path],
+            diagnostics: diagnostics,
+            readyMarker: ready
+        ) { parent, _ in
+            #expect(kill(parent, SIGHUP) == 0, "could not signal the parent")
+        }
+        #expect(ContinuousClock.now - started < .seconds(10), "worker ran to the end of the fixture")
+        #expect(interrupted.status == 1, "\(interrupted.diagnostics)")
+        if diagnostics == .file {
+            #expect(interrupted.diagnostics.split(separator: "\n").last == "error: interrupted")
+            #expect(!interrupted.diagnostics.contains("Running gpu"))
+        }
+        let rows = interrupted.output.split(separator: "\n")
+        #expect(rows.count == 1 && rows[0].hasPrefix("first "))
+        let worker = try readWorkerMarker(at: ready)
+        #expect(kill(worker.pid, 0) == -1 && errno == ESRCH, "interrupted worker still exists")
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+        #expect(!FileManager.default.fileExists(atPath: worker.transport.path))
+    }
+
+    // nohup ignores SIGHUP before exec; other cancellation signals still apply.
+    let ready = scratch.appendingPathComponent("nohup-ready.pid")
+    let ignored = try invokeStreamingCommand(
+        ["nohup", executable] + arguments,
+        scratch: scratch,
+        environment: ["CRITERION_WAIT_READY": ready.path],
+        readyMarker: ready
+    ) { parent, worker in
+        #expect(kill(parent, SIGHUP) == 0, "could not signal the parent")
+        Thread.sleep(forTimeInterval: 0.2)
+        #expect(kill(worker, 0) == 0, "SIGHUP under nohup stopped the worker")
+        #expect(kill(parent, SIGTERM) == 0, "could not terminate the parent")
+    }
+    #expect(ignored.status == 1, "\(ignored.diagnostics)")
+    #expect(ignored.diagnostics.split(separator: "\n").last == "error: interrupted")
 }
 
 private func verifyTimingExecutableReplacement(executable: String, arguments: [String], scratch: URL) throws {

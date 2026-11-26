@@ -30,13 +30,29 @@ func require(_ value: Bool, _ message: String) throws {
     checks += 1
 }
 
+func readWorkerMarker(at ready: URL) throws -> (pid: Int32, transport: URL) {
+    let fields = try String(contentsOf: ready, encoding: .utf8).split(separator: "\n", maxSplits: 1)
+    guard fields.count == 2, let pid = Int32(fields[0]), pid > 0 else {
+        throw CheckFailure(description: "invalid worker readiness marker")
+    }
+    return (pid, URL(fileURLWithPath: String(fields[1])).deletingLastPathComponent())
+}
+
+enum Diagnostics: String, CaseIterable {
+    case file
+    case readOnlyFile
+    case disconnectedPipe
+}
+
 func invoke(
     _ arguments: [String],
     executable: String = binary,
     environment: [String: String] = [:],
     status: Int32 = 0,
     interruptWhenReady: URL? = nil,
-    interruptWorker: Bool = false
+    interruptWorker: Bool = false,
+    interruptSignal: Int32 = SIGINT,
+    diagnostics: Diagnostics = .file
 ) throws -> (output: String, errors: String) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
@@ -46,33 +62,43 @@ func invoke(
     let errorURL = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-errors-\(UUID()).txt")
     defer { try? FileManager.default.removeItem(at: errorURL) }
     try Data().write(to: errorURL)
-    let errors = try FileHandle(forWritingTo: errorURL)
+    let errors = try diagnostics == .readOnlyFile ? FileHandle(forReadingFrom: errorURL) : FileHandle(forWritingTo: errorURL)
     defer { try? errors.close() }
     process.standardOutput = pipe
-    process.standardError = errors
+    let errorPipe = diagnostics == .disconnectedPipe ? Pipe() : nil
+    if let errorPipe {
+        process.standardError = errorPipe
+    } else {
+        process.standardError = errors
+    }
 
     try process.run()
     if let ready = interruptWhenReady {
-        // The worker writes its process ID once it reaches the fixture.
-        var worker: Int32?
-        for _ in 0 ..< 500 where worker == nil {
-            worker = (try? String(contentsOf: ready, encoding: .utf8)).flatMap { Int32($0) }
+        // The worker writes its process ID and request path once it reaches the fixture.
+        var worker: (pid: Int32, transport: URL)?
+        for _ in 0 ..< 500 where process.isRunning && worker == nil {
+            worker = try? readWorkerMarker(at: ready)
             if worker == nil {
                 Thread.sleep(forTimeInterval: 0.01)
             }
         }
-        try require(worker != nil, "worker did not reach cancellation fixture")
-        _ = kill(interruptWorker ? worker! : process.processIdentifier, SIGINT)
+        guard let worker else { throw CheckFailure(description: "worker did not reach cancellation fixture") }
+        try require(FileManager.default.fileExists(atPath: worker.transport.path), "worker transport missing at readiness")
+        try errorPipe?.fileHandleForReading.close()
+        try require(
+            kill(interruptWorker ? worker.pid : process.processIdentifier, interruptSignal) == 0,
+            "could not signal the cancellation fixture"
+        )
     }
     let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
-    let diagnostics = try String(contentsOf: errorURL, encoding: .utf8)
+    let errorText = try String(contentsOf: errorURL, encoding: .utf8)
 
     try require(
-        process.terminationStatus == status,
-        "\(arguments): status \(process.terminationStatus)\n\(output)\n\(diagnostics)"
+        process.terminationReason == .exit && process.terminationStatus == status,
+        "\(arguments): \(process.terminationReason) \(process.terminationStatus)\n\(output)\n\(errorText)"
     )
-    return (output, diagnostics)
+    return (output, errorText)
 }
 
 func object(_ url: URL) throws -> [String: Any] {
@@ -423,7 +449,7 @@ func runChecks() throws {
 
     let ready = root.appendingPathComponent("ready.pid")
     let interrupted = try invoke(
-        ["--occurrence", "1"],
+        ["--occurrence", "2", "--operations", "1", "--warmup", "0"],
         environment: environment.merging(["MEMORY_WAIT_READY": ready.path]) { _, value in value },
         status: 1,
         interruptWhenReady: ready
@@ -434,9 +460,48 @@ func runChecks() throws {
             && records(object(interruptedRecovery)).isEmpty,
         "cancelled worker produced a measurement"
     )
-    let childPID = try Int32(String(contentsOf: ready, encoding: .utf8))!
+    let childPID = try readWorkerMarker(at: ready).pid
     try require(kill(childPID, 0) == -1 && errno == ESRCH, "cancelled worker still exists")
     try FileManager.default.removeItem(at: interruptedRecovery)
+
+    // A read-only stderr models write failure. A pipe can also lose its reader mid-run.
+    for diagnostics in Diagnostics.allCases {
+        let name = "hangup-\(diagnostics.rawValue)"
+        let hangupReady = root.appendingPathComponent("\(name)-ready.pid")
+        let hangupOutput = root.appendingPathComponent("\(name).json")
+        let hangupArguments = ["--filter", "allocate", "--filter", "async", "--filter", "after"]
+            + ["--operations", "1", "--warmup", "0", "--output", hangupOutput.path]
+        let hangupStarted = ContinuousClock.now
+        let hungUp = try invoke(
+            hangupArguments,
+            environment: ["MEMORY_WAIT_READY": hangupReady.path],
+            status: 1,
+            interruptWhenReady: hangupReady,
+            interruptSignal: SIGHUP,
+            diagnostics: diagnostics
+        )
+        try require(ContinuousClock.now - hangupStarted < .seconds(10), "worker ran to the end of the fixture")
+        try require(
+            diagnostics != .file || (
+                hungUp.errors.contains("error: async [occurrence 2]: interrupted")
+                    && !hungUp.errors.contains("Running after")
+            ),
+            "SIGHUP diagnostic or scheduling: \(hungUp.errors)"
+        )
+        let hangupDocument = try object(hangupOutput)
+        let hangupFailure = hangupDocument["failure"] as? [String: Any]
+        try require(
+            hangupDocument["status"] as? String == "incomplete"
+                && records(hangupDocument).count == 1
+                && results(hangupDocument).count == 1
+                && hangupFailure?["occurrence"] as? Int == 2
+                && hangupFailure?["message"] as? String == "interrupted",
+            "SIGHUP did not preserve only the completed measurement"
+        )
+        let hangupWorker = try readWorkerMarker(at: hangupReady)
+        try require(kill(hangupWorker.pid, 0) == -1 && errno == ESRCH, "worker still exists after SIGHUP")
+        try require(!FileManager.default.fileExists(atPath: hangupWorker.transport.path), "transport survived SIGHUP")
+    }
 
     let replacedBinary = root.appendingPathComponent("ReplacedMemoryConsumer")
     let replacement = root.appendingPathComponent("replacement-memory")
@@ -477,16 +542,19 @@ func runChecks() throws {
     }
 
     // A signal to the worker alone fails that worker with its signal; the parent was not interrupted.
-    let workerReady = root.appendingPathComponent("worker-ready.pid")
-    let signalled = try invoke(
-        ["--occurrence", "1"],
-        environment: environment.merging(["MEMORY_WAIT_READY": workerReady.path]) { _, value in value },
-        status: 1,
-        interruptWhenReady: workerReady,
-        interruptWorker: true
-    )
-    try require(signalled.errors.contains("worker 1 exited with signal 2"), "worker signal: \(signalled.errors)")
-    try FileManager.default.removeItem(at: recoveryURL(signalled.errors))
+    for number in [SIGINT, SIGHUP] {
+        let workerReady = root.appendingPathComponent("worker-ready-\(number).pid")
+        let signalled = try invoke(
+            ["--occurrence", "2", "--operations", "1", "--warmup", "0"],
+            environment: environment.merging(["MEMORY_WAIT_READY": workerReady.path]) { _, value in value },
+            status: 1,
+            interruptWhenReady: workerReady,
+            interruptWorker: true,
+            interruptSignal: number
+        )
+        try require(signalled.errors.contains("worker 2 exited with signal \(number)"), "worker signal: \(signalled.errors)")
+        try FileManager.default.removeItem(at: recoveryURL(signalled.errors))
+    }
 
     print("Memory integration passed: \(checks) checks")
 }

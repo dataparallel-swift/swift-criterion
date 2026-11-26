@@ -16,10 +16,6 @@ import Criterion
 import Foundation
 
 extension BenchmarkCommand {
-    static func writeError(_ text: String) {
-        FileHandle.standardError.write(Data((text + "\n").utf8))
-    }
-
     /// Separate from measurement and process exit so both recovery paths can be
     /// exercised with real filesystem failures and captured output in tests.
     static func publish(

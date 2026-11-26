@@ -56,10 +56,12 @@ macOS heap accounting.
 
 ## Recover an interrupted run
 
-Worker failure stops scheduling and exits nonzero. Pass `--timeout SECONDS` to
-treat a worker that runs longer as a failure; it is terminated rather than left
-running. There is no timeout by default. A requested output file
-contains an explicitly incomplete document with completed earlier workers,
+Worker failure stops scheduling and exits nonzero. SIGINT, SIGTERM or SIGHUP
+sent to the command terminates the active worker and removes its temporary
+files. A signal ignored when the command starts, such as SIGHUP under `nohup`,
+stays ignored. Pass `--timeout SECONDS` to terminate a worker that runs longer.
+There is no timeout by default. After a worker failure or interruption, the
+requested output file contains an incomplete document with the earlier results,
 selected occurrences and the failed occurrence. It contains no partial
 measurement from the failed worker. Unsupported definitions produce declared
 unsupported records rather than measurements.
@@ -72,9 +74,11 @@ complete evidence atomically replaces a regular file. Preflight catches common
 errors before any worker starts but cannot reserve future filesystem conditions.
 If publication fails, or a failed run has no requested destination, the command
 writes recoverable JSON to temporary storage and prints its path on stderr. If
-that write fails it prints the JSON itself on stderr. Completed result rows go
-to stdout once; status and diagnostics go to stderr. Benchmark stdout/stderr
-remain ordinary output and cannot corrupt the private worker result channel.
+stderr is unavailable, look for `criterion-memory-recovery-*.json` in the system
+temporary directory. If recovery to temporary storage fails, the command prints
+the JSON itself on stderr. Completed result rows go to stdout once. Status and
+diagnostics go to stderr. Output from user benchmarks cannot corrupt the private
+worker result channel.
 
 Use `BenchmarkCommand.run` for explicit arguments and separate `publish()`;
 inspect `succeeded` because worker failure returns an incomplete document.

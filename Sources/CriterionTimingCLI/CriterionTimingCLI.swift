@@ -272,25 +272,25 @@ public enum BenchmarkCommand {
                 arguments: arguments,
                 executableName: CommandLine.arguments[0],
                 metadata: metadata,
-                output: writeOutput,
-                errorOutput: writeError,
+                output: CommandOutput.standardOutput,
+                errorOutput: CommandOutput.standardError,
                 standalone: true,
                 isolation: isolation
             )
             if result.document == nil {
-                writeOutput(result.text)
+                CommandOutput.standardOutput(result.text)
             }
-            if !publish(result, output: writeOutput, errorOutput: writeError) {
+            if !publish(result, output: CommandOutput.standardOutput, errorOutput: CommandOutput.standardError) {
                 exit(1)
             }
         } catch is CancellationError {
-            writeError("error: interrupted")
+            CommandOutput.standardError("error: interrupted")
             exit(1)
         } catch let error as BenchmarkCommandError {
-            writeError(error.diagnostic.text)
+            CommandOutput.standardError(error.diagnostic.text)
             exit(error.diagnostic.status)
         } catch {
-            writeError("error: \(error)")
+            CommandOutput.standardError("error: \(error)")
             exit(1)
         }
     }
@@ -347,18 +347,13 @@ public enum BenchmarkCommand {
         do {
             try await main(BenchmarkSuite(benchmarks: benchmarks), metadata: metadata, isolation: isolation)
         } catch {
-            FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+            CommandOutput.standardError("error: \(error)")
             exit(1)
         }
     }
 
     static func debugWarning(isDebugBuild: Bool) -> String? {
         isDebugBuild ? "warning: Criterion was compiled with DEBUG enabled; benchmark timings may be affected." : nil
-    }
-
-    static func writeOutput(_ text: String) {
-        // Write immediately even when stdout is redirected to a file or pipe.
-        FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 
     /// The supported command options and their usage, generated for the default

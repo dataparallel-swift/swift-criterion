@@ -21,4 +21,4 @@ void memory_fixture_free(void *pointer);
 uint64_t memory_fixture_rss(void);
 
 void memory_fixture_exhaust_capacity(void);
-void memory_fixture_wait(const char *ready_path);
+void memory_fixture_wait(const char *ready_path, const char *request_path);
