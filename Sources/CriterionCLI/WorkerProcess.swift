@@ -20,8 +20,8 @@ import Foundation
     import Glibc
 #endif
 
-package enum WorkerProcess {
-    package enum Error: Swift.Error, CustomStringConvertible {
+enum WorkerProcess {
+    enum Error: Swift.Error, CustomStringConvertible {
         case timeout(Int)
         case executableNotFound
         case executableUnavailable(String)
@@ -32,7 +32,7 @@ package enum WorkerProcess {
         /// The worker stopped without a result or diagnostic.
         case exited(status: Int32, signaled: Bool)
 
-        package var description: String {
+        var description: String {
             switch self {
             case let .timeout(seconds): "worker exceeded \(seconds) s and was terminated"
             case .executableNotFound: "cannot locate the running executable"
@@ -45,32 +45,32 @@ package enum WorkerProcess {
     }
 
     /// A run with this failure has no publishable document, even in memory mode.
-    package struct ExecutableChanged: Swift.Error, CustomStringConvertible {
+    struct ExecutableChanged: Swift.Error, CustomStringConvertible {
         let path: String
         let label: String
 
-        package var description: String {
+        var description: String {
             "\(label) changed during collection at \(path)"
         }
     }
 
-    package struct Executable {
+    struct Executable {
         let url: URL
         private let identity: FileIdentity
         private let label: String
 
-        package init(url: URL, label: String = "worker executable") throws {
+        init(url: URL, label: String = "worker executable") throws {
             guard let identity = FileIdentity(url) else { throw Error.executableUnavailable(url.path) }
             self.url = url
             self.identity = identity
             self.label = label
         }
 
-        package func validate() throws {
+        func validate() throws {
             guard FileIdentity(url) == identity else { throw ExecutableChanged(path: url.path, label: label) }
         }
 
-        package var path: String {
+        var path: String {
             url.path
         }
     }
@@ -98,9 +98,9 @@ package enum WorkerProcess {
         }
     }
 
-    package struct Exit {
-        package let status: Int32
-        package let exited: Bool
+    struct Exit {
+        let status: Int32
+        let exited: Bool
     }
 
     private struct Failure: Codable {
@@ -109,7 +109,7 @@ package enum WorkerProcess {
 
     /// Writes a request, runs one worker and decodes the result it writes.
     /// A failed worker reports its diagnostic through `recordFailure`.
-    package static func exchange<Response: Decodable>(
+    static func exchange<Response: Decodable>(
         _ request: some Encodable,
         as _: Response.Type,
         executable: Executable,
@@ -151,7 +151,7 @@ package enum WorkerProcess {
     ///
     /// - Returns: Whether the parent can read the diagnostic.
     @discardableResult
-    package static func recordFailure(_ error: any Swift.Error, resultURL: URL) -> Bool {
+    static func recordFailure(_ error: any Swift.Error, resultURL: URL) -> Bool {
         let description = String(describing: error)
         let message = description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "worker failed without a description (\(type(of: error)))"
@@ -212,7 +212,7 @@ package enum WorkerProcess {
 
     /// The running executable's resolved path, whatever argv[0] says. On Linux it
     /// comes from `/proc/self/exe`.
-    package static func currentExecutable() throws -> URL {
+    static func currentExecutable() throws -> URL {
         guard let url = Bundle.main.executableURL else { throw Error.executableNotFound }
         return url
     }
@@ -222,7 +222,7 @@ package enum WorkerProcess {
     /// Use only at an executable entry point. Workers call `resetSignals` before
     /// measuring, so a parent can terminate them on cancel. A signal ignored at
     /// launch, such as SIGHUP under `nohup`, stays ignored.
-    package static func waitForCommand<T: Sendable>(_ task: Task<T, any Swift.Error>) async throws -> T {
+    static func waitForCommand<T: Sendable>(_ task: Task<T, any Swift.Error>) async throws -> T {
         let handlers = cancellationSignals.map { number in
             let previous = signal(number, SIG_IGN)
             // Signal sources fire even for ignored signals, so skip them entirely.
@@ -247,7 +247,7 @@ package enum WorkerProcess {
     /// executable's own settings and, on Linux, the blocks of the Dispatch thread
     /// that launched the worker. Unblocking on the calling thread suffices: a
     /// process-directed signal reaches any thread that does not block it.
-    package static func resetSignals() {
+    static func resetSignals() {
         var signals = sigset_t()
         sigemptyset(&signals)
         for number in cancellationSignals {

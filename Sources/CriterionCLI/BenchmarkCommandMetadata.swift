@@ -61,7 +61,7 @@ public struct BenchmarkCommandMetadata: Sendable {
         self.environment = environment
     }
 
-    public func provenance(
+    func provenance(
         _ identity: BenchmarkRunIdentity,
         commandLine: [String]
     ) throws -> BenchmarkProvenance {

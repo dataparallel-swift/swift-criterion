@@ -19,7 +19,7 @@ extension TimingCommand {
     /// Separate from measurement and process exit so both recovery paths can be
     /// exercised with real filesystem failures and captured output in tests.
     static func publish(
-        _ result: BenchmarkCommandResult,
+        _ result: Result,
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         output: (String) -> Void,
         errorOutput: (String) -> Void
@@ -38,7 +38,7 @@ extension TimingCommand {
         return false
     }
 
-    package static func recover(
+    static func recover(
         _ document: BenchmarkDocument,
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         errorOutput: (String) -> Void

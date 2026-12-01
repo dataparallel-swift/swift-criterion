@@ -14,7 +14,7 @@
 
 import CoreFoundation
 @testable import Criterion
-import CriterionCommandSupport
+@testable import CriterionCLI
 import Foundation
 import Testing
 

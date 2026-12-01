@@ -20,12 +20,12 @@
 
 /// Best-effort terminal output from the command parent. Failed writes must let
 /// collection, worker cleanup and JSON publication proceed.
-package enum CommandOutput {
-    package static func standardOutput(_ text: String) {
+enum CommandOutput {
+    static func standardOutput(_ text: String) {
         writeLine(text, to: STDOUT_FILENO)
     }
 
-    package static func standardError(_ text: String) {
+    static func standardError(_ text: String) {
         writeLine(text, to: STDERR_FILENO)
     }
 

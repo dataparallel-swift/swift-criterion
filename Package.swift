@@ -40,32 +40,12 @@ let package = Package(
             ]
         ),
         .target(
-            name: "CriterionTimingCommand",
-            dependencies: [
-                "Criterion",
-                "CriterionCommandSupport",
-                .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            ]
-        ),
-        .target(
             name: "CriterionCLI",
             dependencies: [
                 "Criterion",
-                "CCriterionAllocator",
-                .target(name: "CCriterionMemory", condition: .when(platforms: [.macOS])),
-                "CriterionCommandSupport",
-                "CriterionMemoryCommand",
-                "CriterionTimingCommand",
-                .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            ]
-        ),
-        .target(
-            name: "CriterionMemoryCommand",
-            dependencies: [
-                "Criterion",
+                "CCriterionSupport",
                 "CriterionAllocation",
-                "CCriterionAllocator",
-                "CriterionCommandSupport",
+                .target(name: "CCriterionMemory", condition: .when(platforms: [.macOS])),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
@@ -79,7 +59,7 @@ let package = Package(
         ),
         .target(
             name: "CriterionAllocation",
-            dependencies: ["Criterion", "CCriterionAllocator"]
+            dependencies: ["Criterion", "CCriterionSupport"]
         ),
         .target(
             name: "CriterionReporting",
@@ -88,21 +68,11 @@ let package = Package(
             ]
         ),
         .target(
-            name: "CriterionCommandSupport",
-            dependencies: [
-                "Criterion",
-                .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            ]
-        ),
-        .target(
             name: "CCriterionSupport"
         ),
         .target(
-            name: "CCriterionAllocator"
-        ),
-        .target(
             name: "CCriterionMemory",
-            dependencies: ["CCriterionAllocator"],
+            dependencies: ["CCriterionSupport"],
             cSettings: [
                 .define("_POSIX_C_SOURCE", to: "200809L"),
                 .define("_DARWIN_C_SOURCE", .when(platforms: [.macOS])),
@@ -135,9 +105,8 @@ let package = Package(
             name: "CriterionPackageTests",
             dependencies: [
                 "Criterion",
-                "CriterionCommandSupport",
+                "CriterionCLI",
                 "CriterionReporting",
-                "CriterionTimingCommand",
             ],
             resources: [.copy("Fixtures")]
         ),

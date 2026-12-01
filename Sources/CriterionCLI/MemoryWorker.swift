@@ -15,21 +15,21 @@
 import Criterion
 import Foundation
 
-package struct MemoryWorkerRequest: Codable {
-    package static let residentFlag = "--criterion-rss-worker"
+struct MemoryWorkerRequest: Codable {
+    static let residentFlag = "--criterion-rss-worker"
 
     let protocolVersion: Int
     let manifest: [MemoryBenchmarkDescriptor]
     let occurrence: Int
     let debugBuild: Bool
     let compiler: String
-    package let configuration: MemoryConfiguration
-    package let resultURL: URL
-    package let commandLine: [String]
-    package let allocatorPath: String?
-    package let inheritedPreload: String?
+    let configuration: MemoryConfiguration
+    let resultURL: URL
+    let commandLine: [String]
+    let allocatorPath: String?
+    let inheritedPreload: String?
 
-    package init(
+    init(
         manifest: [MemoryBenchmarkDescriptor],
         occurrence: Int,
         configuration: MemoryConfiguration,
@@ -50,7 +50,7 @@ package struct MemoryWorkerRequest: Codable {
         self.inheritedPreload = inheritedPreload
     }
 
-    package func select(in suite: BenchmarkSuite) throws -> (MemoryBenchmarkDescriptor, Benchmark) {
+    func select(in suite: BenchmarkSuite) throws -> (MemoryBenchmarkDescriptor, Benchmark) {
         try memoryRequire(protocolVersion == 1, "unsupported memory worker protocol")
         try memoryRequire(
             debugBuild == BenchmarkRunner.isDebugBuild && compiler == BenchmarkCommandMetadata.inferredCompiler,
@@ -66,7 +66,7 @@ package struct MemoryWorkerRequest: Codable {
         return (descriptor, suite.definitions[occurrence - 1])
     }
 
-    package func respond(
+    func respond(
         _ evidence: some Codable,
         for descriptor: MemoryBenchmarkDescriptor,
         provenance: BenchmarkProvenance
@@ -81,19 +81,19 @@ package struct MemoryWorkerRequest: Codable {
     }
 }
 
-package struct MemoryWorkerResponse<Value: Codable>: Codable {
-    package let descriptor: MemoryBenchmarkDescriptor
-    package let configuration: MemoryConfiguration
-    package let evidence: Value
-    package let provenance: BenchmarkProvenance
+struct MemoryWorkerResponse<Value: Codable>: Codable {
+    let descriptor: MemoryBenchmarkDescriptor
+    let configuration: MemoryConfiguration
+    let evidence: Value
+    let provenance: BenchmarkProvenance
 }
 
-package struct ResidentWorkerEvidence: Codable {
-    package let memory: ProcessResidentMemory
-    package let processIdentifier: Int
+struct ResidentWorkerEvidence: Codable {
+    let memory: ProcessResidentMemory
+    let processIdentifier: Int
 }
 
-package func runResidentWorker(
+func runResidentWorker(
     _ makeSuite: () throws -> BenchmarkSuite,
     arguments: [String],
     metadata: BenchmarkCommandMetadata,

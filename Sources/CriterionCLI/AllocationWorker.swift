@@ -12,16 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import CCriterionAllocator
+import CCriterionSupport
 import Criterion
 import CriterionAllocation
-import CriterionCommandSupport
 import Foundation
 #if os(Linux)
     import Glibc
 #endif
 
-package extension MemoryCommand {
+extension MemoryCommand {
     static let workerFlag = "--criterion-memory-worker"
 
     static func worker(
@@ -89,7 +88,7 @@ package extension MemoryCommand {
         throw BenchmarkCommandError("expected allocator library is missing or incompatible at \(path)")
     }
 
-    internal static func launch<Value: Codable>(
+    static func launch<Value: Codable>(
         _: Value.Type,
         executable: WorkerProcess.Executable,
         flag: String,

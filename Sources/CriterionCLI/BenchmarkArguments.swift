@@ -16,8 +16,8 @@ import ArgumentParser
 import Criterion
 import Foundation
 
-package struct BenchmarkArguments: ParsableCommand {
-    package static var configuration: CommandConfiguration {
+struct BenchmarkArguments: ParsableCommand {
+    static var configuration: CommandConfiguration {
         CommandConfiguration(
             commandName: EmbeddedCommandName.current ?? "benchmarks",
             abstract: "Measure benchmark timing and memory in separate workers.",
@@ -33,12 +33,12 @@ package struct BenchmarkArguments: ParsableCommand {
         )
     }
 
-    package enum View {
+    enum View {
         case compact
         case detailed
     }
 
-    package enum Mode {
+    enum Mode {
         case both
         case timing
         case memory
@@ -51,13 +51,13 @@ package struct BenchmarkArguments: ParsableCommand {
     private var onlyMemory = false
 
     @Flag(help: "List selected names without setup.")
-    package var list = false
+    var list = false
 
     @Option(name: .customLong("filter"), help: "Select literal name substrings (repeat for OR).")
     var filters: [String] = []
 
     @Flag(help: "Collect the full timing run in the invoking process.")
-    package var inProcess = false
+    var inProcess = false
 
     @Flag(help: "Show aligned timing rows (default).")
     var compact = false
@@ -66,10 +66,10 @@ package struct BenchmarkArguments: ParsableCommand {
     var detailed = false
 
     @Flag(help: "Execute without timing or statistical analysis.")
-    package var smoke = false
+    var smoke = false
 
     @Option(help: "Operations per smoke case (default: 1).")
-    package var smokeIterations: Int?
+    var smokeIterations: Int?
 
     @Option(help: "Statistical batches per case (default: 40, minimum: 5).")
     var samples: Int?
@@ -93,7 +93,7 @@ package struct BenchmarkArguments: ParsableCommand {
     var bootstrapSeed: UInt64?
 
     @Option(help: "Member-order seed (decimal or 0x hexadecimal UInt64).", transform: parseSeed)
-    package var roundSeed: UInt64?
+    var roundSeed: UInt64?
 
     @Option(help: "Hard operation count per batch.")
     var maxIterations: Int?
@@ -102,36 +102,36 @@ package struct BenchmarkArguments: ParsableCommand {
     var maxCalibrationBatches: Int?
 
     @Option(help: "Select one suite occurrence (requires --only-memory).", transform: parseCount)
-    package var occurrence: Int?
+    var occurrence: Int?
 
     @Option(help: "Complete operations per memory worker (default: 1).", transform: parseCount)
     var operations: Int?
 
     @Option(help: "Terminate a memory worker after this many seconds (default: no limit).", transform: parseCount)
-    package var timeout: Int?
+    var timeout: Int?
 
     @Flag(name: "-f --force", help: "Atomically replace result JSON (requires --output).")
-    package var overwrite = false
+    var overwrite = false
 
     @Option(name: .shortAndLong, help: "Publish JSON on success. Preflight checks for a new destination by default.")
-    package var output: String?
+    var output: String?
 
-    package var view: View {
+    var view: View {
         detailed ? .detailed : .compact
     }
 
-    package var mode: Mode {
+    var mode: Mode {
         if onlyTiming { return .timing }
         if onlyMemory { return .memory }
         return .both
     }
 
-    package private(set) var benchmarkConfiguration = BenchmarkConfiguration.standard
-    package private(set) var memoryConfiguration = MemoryConfiguration.standard
+    private(set) var benchmarkConfiguration = BenchmarkConfiguration.standard
+    private(set) var memoryConfiguration = MemoryConfiguration.standard
 
-    package init() {}
+    init() {}
 
-    package mutating func validate() throws {
+    mutating func validate() throws {
         guard !onlyTiming || !onlyMemory else { throw ValidationError("Choose one of --only-timing and --only-memory.") }
         guard !list || !smoke else { throw ValidationError("Choose one of --list and --smoke.") }
         guard !onlyMemory || !smoke else { throw ValidationError("--smoke requires timing selection.") }
@@ -265,7 +265,7 @@ package struct BenchmarkArguments: ParsableCommand {
         }
     }
 
-    package func matches(_ name: String) -> Bool {
+    func matches(_ name: String) -> Bool {
         filters.isEmpty || filters.contains { name.contains($0) }
     }
 }

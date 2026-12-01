@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import Criterion
-import CriterionCommandSupport
 import Foundation
 
 /// The deterministic description of a collection unit that parent and worker compare.
@@ -123,7 +122,7 @@ struct TimingWorkerError: Error, CustomStringConvertible {
     }
 }
 
-package extension TimingCommand {
+extension TimingCommand {
     static let workerFlag = "--criterion-timing-worker"
 
     static func worker(
@@ -176,7 +175,7 @@ package extension TimingCommand {
         }
     }
 
-    internal static func collectInWorkers(
+    static func collectInWorkers(
         executable: WorkerProcess.Executable,
         manifest: [TimingUnitDescriptor],
         selection: [Int],

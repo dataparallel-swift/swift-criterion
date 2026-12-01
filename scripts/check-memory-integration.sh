@@ -27,7 +27,7 @@ if [[ "$(uname -s)" == Linux ]]; then
     exit 1
   fi
   "${CC:-clang}" -fPIC -shared -pthread -DCRITERION_ALLOCATOR_REVISION=0 \
-    -I Sources/CCriterionAllocator/include Sources/CCriterionMemory/CCriterionMemory.c \
+    -I Sources/CCriterionSupport/include Sources/CCriterionMemory/CCriterionMemory.c \
     -o "${BIN_DIR}/libStaleCriterionMemoryInterposer.so"
 fi
 "${BIN_DIR}/Benchmarks" --smoke --filter allocate

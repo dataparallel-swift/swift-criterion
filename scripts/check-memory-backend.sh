@@ -17,7 +17,7 @@ mkdir -p "${BUILD_DIR}"
 uname -a >> "${BUILD_DIR}/environment.txt"
 flags=(-D_POSIX_C_SOURCE=200809L -std=c11 -O2 -fno-builtin -Wall -Wextra -Werror -pthread)
 if [[ "${PLATFORM}" == Darwin ]]; then flags+=(-D_DARWIN_C_SOURCE); fi
-flags+=(-I Sources/CCriterionSupport/include -I Sources/CCriterionAllocator/include)
+flags+=(-I Sources/CCriterionSupport/include)
 sources=(Sources/CCriterionMemory/CCriterionMemory.c Sources/CCriterionSupport/ProcessResidentMemory.c Tests/Fixtures/Memory/Probe.c)
 "${CC:-clang}" "${flags[@]}" -I Sources/CCriterionMemory/include "${sources[@]}" -o "${BUILD_DIR}/probe"
 "${CC:-clang}" "${flags[@]}" -I Sources/CCriterionMemory/include \

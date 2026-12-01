@@ -13,11 +13,8 @@
 // limitations under the License.
 
 import ArgumentParser
-import CCriterionAllocator
+import CCriterionSupport
 import Criterion
-import CriterionCommandSupport
-import CriterionMemoryCommand
-import CriterionTimingCommand
 import Foundation
 #if os(macOS)
     import CCriterionMemory
@@ -25,9 +22,6 @@ import Foundation
 #else
     import Glibc
 #endif
-
-/// Build evidence stamped by the benchmark executable.
-public typealias BenchmarkCommandMetadata = CriterionCommandSupport.BenchmarkCommandMetadata
 
 /// Standalone command that collects timing and memory from one suite.
 public enum BenchmarkCommand {
@@ -44,7 +38,7 @@ public enum BenchmarkCommand {
         let arguments = Array(commandLine.dropFirst())
         do {
             if let symbol = criterion_executable_allocator_symbol() {
-                throw CriterionMemoryCommand.BenchmarkCommandError(
+                throw BenchmarkCommandError(
                     "benchmark executable defines allocator symbol \(String(cString: symbol)). "
                         + "Remove CriterionMemory and any linked allocator overrides from the executable's dependencies. "
                         + "CriterionCLI loads allocation hooks in a separate worker."
@@ -167,7 +161,7 @@ public enum BenchmarkCommand {
         commandLine: [String],
         metadata: BenchmarkCommandMetadata,
         isolation: isolated (any Actor)?
-    ) async throws -> CriterionMemoryCommand.BenchmarkCommandResult {
+    ) async throws -> MemoryCommand.Result {
         let command = Task {
             try await MemoryCommand.collect(
                 plan,
@@ -213,7 +207,7 @@ public enum BenchmarkCommand {
         )
         // Listing and smoke exit before entering combined collection.
         let timingDocument = timing.document!
-        let memory: CriterionMemoryCommand.BenchmarkCommandResult
+        let memory: MemoryCommand.Result
         do {
             CommandOutput.standardOutput("Memory")
             memory = try await collectMemory(

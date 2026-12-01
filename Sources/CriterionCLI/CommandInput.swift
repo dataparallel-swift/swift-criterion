@@ -14,10 +14,10 @@
 
 import ArgumentParser
 
-package enum EmbeddedCommandName {
-    @TaskLocal package static var current: String?
+enum EmbeddedCommandName {
+    @TaskLocal static var current: String?
 
-    package static func withExecutable<Value>(_ path: String, _ operation: () throws -> Value) rethrows -> Value {
+    static func withExecutable<Value>(_ path: String, _ operation: () throws -> Value) rethrows -> Value {
         try $current.withValue(shellName(from: path), operation: operation)
     }
 
@@ -33,20 +33,29 @@ package enum EmbeddedCommandName {
 }
 
 /// No declaration matched the selected filters.
-package struct EmptySelection: Error {
-    package let message = "no benchmark cases selected"
+struct EmptySelection: Error {
+    let message = "no benchmark cases selected"
 
-    package init() {}
+    init() {}
 }
 
-package struct CommandArgumentDiagnostic: Error {
-    package let message: String
-    package let text: String
-    package let status: Int32
+struct CommandArgumentDiagnostic: Error {
+    let message: String
+    let text: String
+    let status: Int32
 
-    package init<Options: ParsableCommand>(_ error: any Error, for _: Options.Type) {
+    init<Options: ParsableCommand>(_ error: any Error, for _: Options.Type) {
         message = Options.message(for: error)
         text = Options.fullMessage(for: error)
         status = Options.exitCode(for: error).rawValue
+    }
+}
+
+/// Invalid command configuration or worker protocol.
+struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
+    let description: String
+
+    init(_ description: String) {
+        self.description = description
     }
 }

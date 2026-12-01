@@ -14,78 +14,62 @@
 
 import ArgumentParser
 import Criterion
-import CriterionCommandSupport
 import Foundation
-
-/// Command-line syntax, selection or configuration errors. Measurement failures
-/// retain the library's benchmark/phase context instead.
-package struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
-    /// A readable diagnostic describing the argument error.
-    package var description: String {
-        diagnostic.message
-    }
-
-    package let diagnostic: CommandArgumentDiagnostic
-
-    init(_ diagnostic: CommandArgumentDiagnostic) {
-        self.diagnostic = diagnostic
-    }
-}
-
-/// Completed command output. List/help/smoke commands have no timing document.
-package struct BenchmarkCommandResult: Sendable {
-    /// The complete human-readable output, including all completed timing rows.
-    package let text: String
-    /// The timing document, or nil for help, listing and smoke commands.
-    package let document: BenchmarkDocument?
-    /// Requested destination, preflighted before collection but not yet written.
-    package let outputURL: URL?
-
-    /// Whether publication permits atomic replacement of an existing regular file.
-    package let overwrite: Bool
-
-    init(text: String, document: BenchmarkDocument?, outputURL: URL? = nil, overwrite: Bool = false) {
-        self.text = text
-        self.document = document
-        self.outputURL = outputURL
-        self.overwrite = overwrite
-    }
-
-    /// Publishes a completed timing document at the requested destination.
-    ///
-    /// Failure leaves the complete result available for retry or recovery elsewhere.
-    /// Replacement follows the `--force` policy selected for this run.
-    ///
-    /// - Returns: The destination URL, or nil if no document output was requested.
-    /// - Throws: A Criterion `BenchmarkPublicationError` retaining the destination
-    ///   and original encoding or filesystem error.
-    @discardableResult
-    package func publish() throws -> URL? {
-        guard let outputURL, let document else { return nil }
-        try document.write(to: outputURL, overwrite: overwrite)
-        return outputURL
-    }
-}
 
 /// Timing collection for the unified command, which runs each measurement in a
 /// fresh worker unless `--in-process` is selected.
-package enum TimingCommand {
+enum TimingCommand {
+    /// Completed command output. List/help/smoke commands have no timing document.
+    struct Result: Sendable {
+        /// The complete human-readable output, including all completed timing rows.
+        let text: String
+        /// The timing document, or nil for help, listing and smoke commands.
+        let document: BenchmarkDocument?
+        /// Requested destination, preflighted before collection but not yet written.
+        let outputURL: URL?
+
+        /// Whether publication permits atomic replacement of an existing regular file.
+        let overwrite: Bool
+
+        init(text: String, document: BenchmarkDocument?, outputURL: URL? = nil, overwrite: Bool = false) {
+            self.text = text
+            self.document = document
+            self.outputURL = outputURL
+            self.overwrite = overwrite
+        }
+
+        /// Publishes a completed timing document at the requested destination.
+        ///
+        /// Failure leaves the complete result available for retry or recovery elsewhere.
+        /// Replacement follows the `--force` policy selected for this run.
+        ///
+        /// - Returns: The destination URL, or nil if no document output was requested.
+        /// - Throws: A Criterion `BenchmarkPublicationError` retaining the destination
+        ///   and original encoding or filesystem error.
+        @discardableResult
+        func publish() throws -> URL? {
+            guard let outputURL, let document else { return nil }
+            try document.write(to: outputURL, overwrite: overwrite)
+            return outputURL
+        }
+    }
+
     /// Parses explicit arguments and collects in the caller's process. Help and
     /// listing return text only. A timing document is returned unpublished.
-    package static func run(
+    static func run(
         _ suite: BenchmarkSuite,
         arguments: [String],
         metadata: BenchmarkCommandMetadata = .init(),
         output: ((String) -> Void)? = nil,
         errorOutput: ((String) -> Void)? = nil,
         isolation: isolated (any Actor)? = #isolation
-    ) async throws -> BenchmarkCommandResult {
+    ) async throws -> Result {
         let options: BenchmarkArguments
         do {
             options = try BenchmarkArguments.parse(["--only-timing"] + arguments)
         } catch {
             let diagnostic = CommandArgumentDiagnostic(error, for: BenchmarkArguments.self)
-            guard diagnostic.status == 0 else { throw BenchmarkCommandError(diagnostic) }
+            guard diagnostic.status == 0 else { throw BenchmarkCommandError(diagnostic.message) }
             return .init(text: diagnostic.text, document: nil)
         }
 
@@ -101,7 +85,7 @@ package enum TimingCommand {
         )
     }
 
-    package static func collect(
+    static func collect(
         _ suite: BenchmarkSuite,
         options: BenchmarkArguments,
         commandLine: [String],
@@ -110,7 +94,7 @@ package enum TimingCommand {
         errorOutput: ((String) -> Void)?,
         executable: WorkerProcess.Executable?,
         isolation: isolated (any Actor)?
-    ) async throws -> BenchmarkCommandResult {
+    ) async throws -> Result {
         let units = suite.collectionUnits
         let manifest = units.map(TimingUnitDescriptor.init)
         let selection = manifest.indices.filter { index in
@@ -219,7 +203,7 @@ package enum TimingCommand {
         )
     }
 
-    package static func finish(_ result: BenchmarkCommandResult) {
+    static func finish(_ result: Result) {
         if result.document == nil {
             CommandOutput.standardOutput(result.text)
         }

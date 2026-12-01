@@ -70,7 +70,7 @@ else
     mkdir -p "${OUTPUT}/symbols/${product}"
     extract_args=(-module-name "${product}" -target "${target}"
       -I "${bin_path}/Modules" -I "${bin_path}/CCriterionSupport.build" -I "${bin_path}/CCriterionMemory.build"
-      -I "${bin_path}/CCriterionAllocator.build" -Xcc "-I${ROOT_DIR}/Sources/CCriterionAllocator/include"
+      -Xcc "-I${ROOT_DIR}/Sources/CCriterionSupport/include"
       -minimum-access-level public -output-dir "${OUTPUT}/symbols/${product}")
     if [[ "$(uname -s)" == Darwin ]]; then
       extract_args+=(-sdk "$(xcrun --show-sdk-path)")

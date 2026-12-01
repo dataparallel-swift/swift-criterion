@@ -14,7 +14,6 @@
 
 import Criterion
 import CriterionAllocation
-import CriterionCommandSupport
 import Foundation
 #if canImport(Darwin)
     import Darwin
@@ -22,41 +21,32 @@ import Foundation
     import Glibc
 #endif
 
-/// Invalid memory collection or failed worker protocol.
-package struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
-    package let description: String
-
-    package init(_ description: String) {
-        self.description = description
-    }
-}
-
-/// Memory evidence, including an explicitly incomplete document after a worker failure.
-package struct BenchmarkCommandResult: Sendable {
-    package let document: MemoryDocument
-    /// Preflighted publication destination, not written by run.
-    let outputURL: URL?
-    /// Whether publication permits atomic replacement of an existing regular file.
-    let overwrite: Bool
-
-    /// False if a worker failed; completed earlier measurements remain recoverable.
-    package var succeeded: Bool {
-        document.status == .complete
-    }
-
-    /// Publishes JSON using the selected replacement policy. Failure retains evidence.
-    func publish() throws -> URL? {
-        guard let outputURL else { return nil }
-        try document.write(to: outputURL, overwrite: overwrite)
-        return outputURL
-    }
-}
-
 /// Runs one allocation worker and one RSS worker per selected occurrence.
-package enum MemoryCommand {
+enum MemoryCommand {
+    /// Memory evidence, including an explicitly incomplete document after a worker failure.
+    struct Result: Sendable {
+        let document: MemoryDocument
+        /// Preflighted publication destination, not written by run.
+        let outputURL: URL?
+        /// Whether publication permits atomic replacement of an existing regular file.
+        let overwrite: Bool
+
+        /// False if a worker failed; completed earlier measurements remain recoverable.
+        var succeeded: Bool {
+            document.status == .complete
+        }
+
+        /// Publishes JSON using the selected replacement policy. Failure retains evidence.
+        func publish() throws -> URL? {
+            guard let outputURL else { return nil }
+            try document.write(to: outputURL, overwrite: overwrite)
+            return outputURL
+        }
+    }
+
     static let interposerName = "libCriterionMemoryInterposer.so"
 
-    package struct Plan {
+    struct Plan {
         let manifest: [MemoryBenchmarkDescriptor]
         let selected: [MemoryBenchmarkDescriptor]
         let executable: WorkerProcess.Executable
@@ -76,14 +66,14 @@ package enum MemoryCommand {
         return manifest.filter { options.matches($0.name) || $0.comparisonIndex.map(groups.contains) == true }
     }
 
-    package static func list(_ suite: BenchmarkSuite, options: BenchmarkArguments) throws -> String {
+    static func list(_ suite: BenchmarkSuite, options: BenchmarkArguments) throws -> String {
         try selection(MemoryBenchmarkDescriptor.manifest(suite), options: options).map { descriptor in
             "\(descriptor.name) [occurrence \(descriptor.occurrence)] "
                 + "[\(descriptor.unsupportedReason.map { "unsupported: \($0)" } ?? descriptor.execution!.rawValue)]"
         }.joined(separator: "\n")
     }
 
-    package static func prepare(
+    static func prepare(
         _ suite: BenchmarkSuite,
         options: BenchmarkArguments,
         executable: WorkerProcess.Executable
@@ -108,7 +98,7 @@ package enum MemoryCommand {
         return Plan(manifest: manifest, selected: selected, executable: executable, allocator: allocator)
     }
 
-    package static func collect(
+    static func collect(
         _ plan: Plan,
         options: BenchmarkArguments,
         commandLine: [String],
@@ -116,7 +106,7 @@ package enum MemoryCommand {
         output: ((String) -> Void)?,
         errorOutput: ((String) -> Void)?,
         isolation _: isolated (any Actor)?
-    ) async throws -> BenchmarkCommandResult {
+    ) async throws -> Result {
         let provenance = try metadata.provenance(.init(), commandLine: commandLine)
         let outputURL = options.output.map { URL(fileURLWithPath: $0) }
         if let outputURL {
@@ -234,7 +224,7 @@ package enum MemoryCommand {
         )
     }
 
-    package static func finish(_ result: BenchmarkCommandResult) {
+    static func finish(_ result: Result) {
         let published = publish(result)
         if !result.succeeded || !published {
             exit(1)
@@ -263,7 +253,7 @@ package enum MemoryCommand {
         return text
     }
 
-    static func publish(_ result: BenchmarkCommandResult) -> Bool {
+    static func publish(_ result: Result) -> Bool {
         do {
             if let destination = try result.publish() {
                 CommandOutput.standardOutput("JSON: \(destination.path)")

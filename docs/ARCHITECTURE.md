@@ -29,15 +29,15 @@ The following layers separate workload definitions from execution and process po
 
 - `Criterion` contains benchmark definitions and groups, library execution,
   calibration and scheduling, statistics, and timing/memory evidence types.
-- `CriterionCLI` coordinates timing and memory passes and publishes their
-  combined result. `CriterionTimingCommand` selects timing units, coordinates
-  their collection and renders the results. Library calls take explicit
-  configuration and return structured results without reading process arguments
-  or requiring files or process exit.
+- `CriterionCLI` owns argument parsing, benchmark selection, worker
+  coordination, command provenance, display and publication. Timing uses
+  calibrated batches; memory uses separate allocation and RSS workers.
+  Library calls through `Criterion` take explicit configuration and return
+  structured results without reading process arguments or requiring files or
+  process exit.
 - `CriterionMemory` provides fixed-count current-process memory collection.
-  `CriterionMemoryCommand` runs allocation and RSS workers and publishes
-  completed pairs. Both reuse the backend-independent `CriterionAllocation`
-  collector.
+  It shares the backend-independent `CriterionAllocation` collector with the
+  allocation worker.
 - `CriterionReporting` prepares self-contained Vega-Lite diagnostics from validated
   timing documents and optionally invokes pinned vl-convert. The `criterion-plot`
   executable owns plot selection, file publication and manifest state.
@@ -45,17 +45,16 @@ The following layers separate workload definitions from execution and process po
   Reporting depends on
   Criterion, without allocator instrumentation or a renderer linked into collectors.
   See [plotting setup and design](PLOTTING.md).
-- `CriterionCommandSupport` owns the benchmark executable's argument definitions,
-  parsing diagnostics, and shared command provenance. Package-only Criterion
-  interfaces reuse prepared operation loops, fixture cleanup, file publication,
-  and the duration and ratio precision shared by the command line and HTML report.
+- Package-only Criterion interfaces reuse prepared operation loops, fixture
+  cleanup, file publication, and display precision across the commands.
 - A consumer owns its kernels and fixtures and supplies a suite factory to a
   thin executable. SwiftPM builds the benchmark program and, on Linux, the
   optional shared allocator library as ordinary products.
 
 The internal CCriterionSupport target supplies inline Clang/C optimizer
-controls. SwiftPM resolves Swift Argument Parser at package level. Its product
-is a dependency of the command-line targets and their shared support target.
+controls, process measurements and the allocator loader. The loader looks up
+allocator symbols without defining them. Swift Argument Parser is a dependency
+of the command-line targets.
 
 ## Operation and fixture model
 

@@ -16,6 +16,7 @@
 #define CRITERION_SUPPORT_H
 
 #include <stdint.h>
+#include "CCriterionAllocator.h"
 
 #if !defined(__clang__)
 #error "Criterion optimizer controls require Clang"
