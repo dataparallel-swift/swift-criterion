@@ -49,7 +49,10 @@ private func workerProvenance(
 private func reportMemory(
     incomplete: Bool = false,
     identity: BenchmarkRunIdentity? = nil,
-    heap: MemoryHeap = .init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20)
+    heap: MemoryHeap = .init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20),
+    name: String = "same",
+    key: String? = nil,
+    workload: BenchmarkWorkload? = nil
 ) throws -> MemoryDocument {
     let original = try reportTiming().provenance
     let provenance = if let identity {
@@ -58,7 +61,7 @@ private func reportMemory(
         original
     }
     let suite = try BenchmarkSuite(benchmarks: [
-        Benchmark("same") {},
+        Benchmark(name, comparisonKey: key, workload: workload) {},
         Benchmark("same") {},
         Benchmark.unsupported("missing", reason: "no backend"),
     ])
@@ -67,7 +70,7 @@ private func reportMemory(
 
     let result = MemoryAllocationResult(
         identity: worker,
-        name: "same",
+        name: name,
         description: nil,
         execution: .synchronous,
         configuration: .standard,
@@ -350,6 +353,27 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
     let ambiguous = try #require(unmatched.rows.first { $0.name == "same" })
     #expect(ambiguous.notes == ["Ambiguous (1 baseline, 2 candidate occurrences)"])
     #expect(ambiguous.metrics.isEmpty)
+}
+
+@Test func savedMemoryComparisonUsesKeysButWithholdsIncompatibleDeltas() throws {
+    let workload = BenchmarkWorkload(settings: ["scratch": "reused"])
+    let recorded = try reportMemory(key: "allocation", workload: workload)
+    let baseline = try MemoryDocument.decode(recorded.json())
+    let compatible = try reportMemory(identity: .init(), name: "renamed", key: "allocation", workload: workload)
+    let matched = try #require(MemoryRunComparison(baseline: baseline, candidate: compatible).rows.first)
+    #expect(matched.name == "same → renamed [key: allocation]")
+    #expect(!matched.metrics.isEmpty && matched.metrics.allSatisfy { $0.delta == "0" })
+
+    let changed = try reportMemory(
+        identity: .init(), key: "allocation", workload: .init(settings: ["scratch": "allocated"])
+    )
+    let missing = try reportMemory(identity: .init(), key: "allocation")
+    for candidate in [changed, missing] {
+        let row = try #require(MemoryRunComparison(baseline: baseline, candidate: candidate).rows.first)
+        #expect(row.notes.contains("Allocation, heap and peak RSS deltas withheld because workload metadata differs"))
+        #expect(row.metrics.map(\.name) == matched.metrics.map(\.name))
+        #expect(row.metrics.allSatisfy { $0.baseline != "—" && $0.candidate != "—" && $0.delta == "—" })
+    }
 }
 
 @Test func reportBundlesShowBothMembersWithOneDownload() throws {

@@ -13,9 +13,12 @@ collects timing.
 ./candidate-benchmarks --only-timing --output candidate.json
 ```
 
-Keep qualified benchmark names stable across revisions. A name that appears
-once in each run is eligible for comparison. Check that both definitions
-measure the same operation with equivalent inputs.
+Keep the comparison key stable across revisions for each benchmark that declares
+one. Otherwise, keep the qualified name stable. Each key or unkeyed name must
+occur once per run to match. Adding a key to an existing definition requires a
+new keyed baseline to compare it. If the suite runs a keyed definition both
+independently and in a comparison group, give each declaration a distinct key
+to compare those occurrences across runs.
 
 ## Read the comparison
 
@@ -40,7 +43,13 @@ comparison across revisions with a fixed compiler, check that the toolchain
 and build provenance agree. If run-to-run conditions could explain a result,
 repeat the comparison with fresh runs.
 
-Rows also show which names were added, removed, unsupported or ambiguous.
+Rows show cases that were added, removed, unsupported or ambiguous. If declared
+workload counts or settings differ, the comparison shows the differing fields
+and the measurements from both runs. Speedups and memory deltas require equal
+workload declarations or two cases without a declaration. When only one run has
+a declaration, collect the other using the same metadata to establish compatibility.
+Check that your declarations describe what each benchmark actually measures.
+
 If you can collect both implementations in one suite, the
 [matched-round guide](../../Criterion/Criterion.docc/ComparingBenchmarks.md)
 describes how to interleave their measurements.

@@ -51,10 +51,14 @@ remain numeric. Outcomes and estimates use explicit status tags and named fields
 represents unsupported occurrences. ``BenchmarkSuiteResult`` retains their actual
 batch timeline and ``BenchmarkComparisonRecord`` evidence; adding provenance
 produces ``BenchmarkDocument``. Callers do not need to assemble these records for
-normal execution. Names/descriptions are labels; IDs identify execution occurrences.
+normal execution. Occurrence IDs identify individual executions. An optional
+comparison key identifies the case across saved runs. When supplied, the key and
+declared workload are retained in timing records and memory descriptors, including
+unsupported cases. See <doc:DefinitionsAndLifecycle> for an example.
 
 An explicitly declared ``BenchmarkComparison`` collects matched rounds when all
 members are selected. Ordinary groups and sequential arrays never imply pairing.
 The comparison estimator is a median of within-round ratios; absolute timing uses
-an OLS slope. Descriptions record the meaning of one complete invocation, including
-any fixed loop inside it; no additional workload-size divisor is inferred.
+an OLS slope. One operation includes a complete invocation and any fixed loop
+inside it. Workload counts support derived rates while the saved timing evidence
+remains per operation.

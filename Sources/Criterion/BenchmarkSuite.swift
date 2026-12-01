@@ -104,7 +104,7 @@ public struct BenchmarkSuite {
     ///   - groups: Independent definitions with names prefixed by their group name.
     ///   - comparisons: Baselines and contenders to collect in matched rounds.
     /// - Throws: ``BenchmarkError`` for an empty suite, blank labels or unsupported
-    ///   reasons, or a comparison without contenders.
+    ///   reasons, invalid workload counts, or a comparison without contenders.
     public init(
         benchmarks: [Benchmark] = [],
         groups: [BenchmarkGroup] = [],
@@ -183,6 +183,8 @@ extension Benchmark {
         Self(
             name: "\(prefix)/\(name)",
             description: description,
+            comparisonKey: comparisonKey,
+            workload: workload,
             body: body
         )
     }
@@ -261,6 +263,8 @@ struct SuiteEvidence {
             id: entry.id,
             unsupported: entry.name,
             description: entry.benchmark.description,
+            comparisonKey: entry.benchmark.comparisonKey,
+            workload: entry.benchmark.workload,
             reason: entry.benchmark.unsupportedReason!
         )
     }

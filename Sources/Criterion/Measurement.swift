@@ -128,6 +128,10 @@ public struct BenchmarkResult: Sendable, Equatable, Codable {
     public let name: String
     /// An optional description of one complete operation.
     public let description: String?
+    /// The saved-run comparison key supplied by the definition.
+    public let comparisonKey: String?
+    /// The work per operation and compatibility settings supplied by the definition.
+    public let workload: BenchmarkWorkload?
     /// The run and process identity of the collector that produced the samples.
     public let identity: BenchmarkRunIdentity
     /// Whether the measured operation was synchronous or asynchronous.
@@ -235,6 +239,8 @@ enum MeasurementEngine {
         id: UUID = UUID(),
         name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         identity: BenchmarkRunIdentity = .init(),
         configuration: BenchmarkConfiguration,
         warmup: (Int) throws -> Void,
@@ -252,6 +258,8 @@ enum MeasurementEngine {
             id: id,
             name: name,
             description: description,
+            comparisonKey: comparisonKey,
+            workload: workload,
             identity: identity,
             execution: .synchronous,
             firstBatch: firstBatch
@@ -304,6 +312,8 @@ enum MeasurementEngine {
         id: UUID = UUID(),
         name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         identity: BenchmarkRunIdentity,
         execution: BenchmarkExecution,
         firstBatch: FirstBatchObservation,
@@ -319,6 +329,8 @@ enum MeasurementEngine {
             id: id,
             name: name,
             description: description,
+            comparisonKey: comparisonKey,
+            workload: workload,
             identity: identity,
             execution: execution,
             firstBatchThread: firstBatch.thread,
@@ -434,6 +446,8 @@ struct MeasurementCollection {
         id: UUID,
         name: String,
         description: String?,
+        comparisonKey: String?,
+        workload: BenchmarkWorkload?,
         identity: BenchmarkRunIdentity,
         execution: BenchmarkExecution,
         firstBatch: FirstBatchObservation
@@ -442,6 +456,8 @@ struct MeasurementCollection {
             id: id,
             name: name,
             description: description,
+            comparisonKey: comparisonKey,
+            workload: workload,
             identity: identity,
             execution: execution,
             firstBatch: firstBatch,

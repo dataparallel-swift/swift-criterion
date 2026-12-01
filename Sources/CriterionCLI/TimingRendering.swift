@@ -94,6 +94,10 @@ extension TimingCommand {
                 rows.append("\(prefix)timing unavailable (\(reason.rawValue))")
             }
             if view == .detailed {
+                let rates = result.workloadTimingRates
+                if !rates.isEmpty {
+                    rows.append("  workload      " + rates.joined(separator: " · "))
+                }
                 let statistics = result.statistics
                 if let fit = statistics.regression.fit {
                     let rSquared = fit.rSquared.map {

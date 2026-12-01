@@ -157,11 +157,19 @@ for the jq assembly command.
 ## Comparing saved timing runs
 
 `criterion compare` derives an unpaired comparison from two validated timing
-documents with distinct run IDs and compatible method identifiers. Unique
-qualified names establish correspondence. A repeated name on either side is
-ambiguous, regardless of collection order. Unsupported, unmatched and
-unidentifiable results retain their reasons. The operator is responsible for
-checking that matched names represent comparable workloads.
+documents with distinct run IDs and compatible method identifiers. Both timing
+and memory use the same matcher. An explicit comparison key identifies a case
+across group or display-name changes. Unkeyed cases match by qualified name
+within their own namespace. Repeated matching identities are ambiguous.
+Unsupported, unmatched and unidentifiable results retain their reasons.
+
+A workload declaration records exact positive counts per operation and a
+string-to-string map of compatibility settings. Optional fields preserve
+readability of existing documents, and absent workloads on both sides preserve
+existing comparison behavior. If either side declares a workload, equality of
+both declarations is required for a relative result. Timing record metadata
+must agree with its measured result. Memory selections carry the metadata in
+the descriptor, including for occurrences without worker results.
 
 The point estimate divides the baseline OLS slope by the candidate OLS slope.
 Each bootstrap attempt independently draws a full resample of batches with
@@ -184,13 +192,13 @@ original timing documents remain the persisted evidence.
 
 ## Comparing saved memory runs
 
-Memory comparison matches unique qualified names in two validated memory
-documents. Matching uses the full selection, including occurrences left
+Memory comparison uses the full selection in both documents, including occurrences left
 unattempted by a worker failure. Each measured side contributes one recorded
 observation. The displayed changes are exact candidate-minus-baseline integer
 differences. There is no resampling.
 
-Deltas require equal operation counts, warmup counts and execution modes.
+In addition to workload compatibility, deltas require equal operation counts,
+warmup counts and execution modes.
 Allocation and heap deltas also require the same allocator backend. RSS deltas
 require the same resident-size source. Heap deltas require tracked-heap evidence
 on both sides. Environment and source differences are shown from the parent and

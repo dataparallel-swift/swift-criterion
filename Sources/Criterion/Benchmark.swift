@@ -51,6 +51,10 @@ public struct Benchmark {
     public let name: String
     /// Optional description of one complete invocation, including any internal loop.
     public let description: String?
+    /// Stable saved-run identity, independent of the display name and group.
+    public let comparisonKey: String?
+    /// Declared work per operation and settings for saved-run compatibility.
+    public let workload: BenchmarkWorkload?
 
     /// The declared reason an implementation is unavailable; nil for executable definitions.
     public var unsupportedReason: String? {
@@ -86,6 +90,8 @@ public struct Benchmark {
     /// - Parameters:
     ///   - name: A display name containing non-whitespace text.
     ///   - description: An optional description of one complete operation.
+    ///   - comparisonKey: An optional nonblank key for matching across saved runs.
+    ///   - workload: Optional work per operation and compatibility settings.
     ///   - setup: Creates input once for this selected run, outside timing.
     ///   - teardown: Releases resources associated with the prepared input.
     ///   - operation: Performs one complete operation and returns its output.
@@ -94,12 +100,16 @@ public struct Benchmark {
     public init<Input, Failure: Error>(
         _ name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         setup: @escaping () throws -> Input,
         teardown: @escaping (Input) throws -> Void = { _ in },
         operation: @escaping (Input) throws(Failure) -> some Any
     ) {
         self.name = name
         self.description = description
+        self.comparisonKey = comparisonKey
+        self.workload = workload
         self.body = .synchronous {
             let input = try setup()
             return PreparedBenchmark(
@@ -118,6 +128,8 @@ public struct Benchmark {
     /// - Parameters:
     ///   - name: A display name containing non-whitespace text.
     ///   - description: An optional description of one complete operation.
+    ///   - comparisonKey: An optional nonblank key for matching across saved runs.
+    ///   - workload: Optional work per operation and compatibility settings.
     ///   - setup: Creates input once for this selected run, outside timing.
     ///   - teardown: Releases resources associated with the prepared input.
     ///   - operation: Performs one complete operation and returns its output.
@@ -126,12 +138,16 @@ public struct Benchmark {
     public init<Operation: BenchmarkOperation>(
         _ name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         setup: @escaping () throws -> Operation.Input,
         teardown: @escaping (Operation.Input) throws -> Void = { _ in },
         operation: Operation
     ) {
         self.name = name
         self.description = description
+        self.comparisonKey = comparisonKey
+        self.workload = workload
         body = .synchronous {
             let input = try setup()
             return PreparedBenchmark(
@@ -150,18 +166,24 @@ public struct Benchmark {
     /// - Parameters:
     ///   - name: A display name containing non-whitespace text.
     ///   - description: An optional description of one complete operation.
+    ///   - comparisonKey: An optional nonblank key for matching across saved runs.
+    ///   - workload: Optional work per operation and compatibility settings.
     ///   - teardown: Releases resources after this selected run.
     ///   - operation: Performs one complete operation and returns its output.
     @inlinable
     public init<Failure: Error>(
         _ name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         teardown: @escaping () throws -> Void = {},
         operation: @escaping () throws(Failure) -> some Any
     ) {
         self.init(
             name,
             description: description,
+            comparisonKey: comparisonKey,
+            workload: workload,
             setup: { () },
             teardown: { _ in try teardown() },
             operation: { (_: Void) throws(Failure) in try operation() }
@@ -173,16 +195,22 @@ public struct Benchmark {
     /// - Parameters:
     ///   - name: A display name containing non-whitespace text.
     ///   - description: An optional description of the intended operation.
+    ///   - comparisonKey: An optional nonblank key for matching across saved runs.
+    ///   - workload: Optional work per operation and compatibility settings.
     ///   - reason: A nonblank explanation included in listings and suite results.
     /// - Returns: A definition with no executable operation or setup.
     public static func unsupported(
         _ name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         reason: String
     ) -> Self {
         Self(
             name: name,
             description: description,
+            comparisonKey: comparisonKey,
+            workload: workload,
             body: .unsupported(reason)
         )
     }
@@ -453,13 +481,7 @@ public enum BenchmarkRunner {
             try validateBenchmarkDefinition(benchmark)
         }
 
-        return group.benchmarks.map {
-            Benchmark(
-                name: "\(group.name)/\($0.name)",
-                description: $0.description,
-                body: $0.body
-            )
-        }
+        return group.benchmarks.map { $0.qualified(group.name) }
     }
 }
 
@@ -467,10 +489,14 @@ extension Benchmark {
     init(
         name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         body: BenchmarkBody
     ) {
         self.name = name
         self.description = description
+        self.comparisonKey = comparisonKey
+        self.workload = workload
         self.body = body
     }
 }

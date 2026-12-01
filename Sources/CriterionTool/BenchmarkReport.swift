@@ -409,7 +409,7 @@ private struct ReportBuilder {
 
         let plots = try BenchmarkPlots.make(document: document, source: filename)
         for (index, record) in document.benchmarks.enumerated() {
-            benchmark(record, index: index, plots: plots.filter { $0.occurrence == index + 1 }, prefix: prefix)
+            try benchmark(record, index: index, plots: plots.filter { $0.occurrence == index + 1 }, prefix: prefix)
         }
         body += try encodedDetails(
             "Provenance and methods",
@@ -487,12 +487,21 @@ private struct ReportBuilder {
         )
     }
 
-    mutating func benchmark(_ record: BenchmarkRecord, index: Int, plots: [BenchmarkPlot], prefix: String) {
+    private func workloadDetails(key: String?, workload: BenchmarkWorkload?) throws -> String {
+        var fields: [(String, any Encodable)] = []
+        if let key { fields.append(("Comparison key", key)) }
+        if let workload { fields.append(("Declared workload", workload)) }
+        guard !fields.isEmpty else { return "" }
+        return try encodedDetails(workload == nil ? "Comparison key" : "Workload", fields)
+    }
+
+    mutating func benchmark(_ record: BenchmarkRecord, index: Int, plots: [BenchmarkPlot], prefix: String) throws {
         body += "<section class=\"benchmark\" id=\"\(prefix)-benchmark-\(index + 1)\">"
             + "<h4>\(index + 1). \(escape(record.name))</h4>"
         if let description = record.description {
             body += "<p class=\"description\">\(escape(description))</p>"
         }
+        body += try workloadDetails(key: record.comparisonKey, workload: record.workload)
         guard let result = record.result else {
             if case let .unsupported(reason) = record.outcome {
                 body += "<p><span class=\"pill muted\">unsupported</span> \(escape(reason))</p>"
@@ -502,6 +511,10 @@ private struct ReportBuilder {
         }
 
         headline(result)
+        let rates = result.workloadTimingRates
+        if !rates.isEmpty {
+            body += "<p class=\"description\">" + rates.map(escape).joined(separator: " · ") + "</p>"
+        }
         let byKind = Dictionary(plots.map { ($0.kind, $0) }, uniquingKeysWith: { first, _ in first })
         let distribution: BenchmarkPlotKind = byKind[.kde]?.specification == nil ? .ecdf : .kde
         let primary = [distribution, .fit]
@@ -637,7 +650,8 @@ private struct ReportBuilder {
         var rows: [String] = []
         for (index, descriptor) in document.selected.enumerated() {
             let record = document.records.indices.contains(index) ? document.records[index] : nil
-            let lead = "<td class=\"num\">\(descriptor.occurrence)</td><td>\(escape(descriptor.name))</td>"
+            let workload = try workloadDetails(key: descriptor.comparisonKey, workload: descriptor.workload)
+            let lead = "<td class=\"num\">\(descriptor.occurrence)</td><td>\(escape(descriptor.name))\(workload)</td>"
             guard let result = record?.result, let resident = record?.residentWorker else {
                 let status = if let reason = record?.descriptor.unsupportedReason {
                     "Unsupported: \(escape(reason))"

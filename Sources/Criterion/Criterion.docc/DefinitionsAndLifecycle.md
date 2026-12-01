@@ -13,8 +13,36 @@ made opaque; captured reference state remains caller-owned.
 
 ``BenchmarkGroup`` qualifies names. ``BenchmarkSuite`` optionally combines independent
 benchmarks, groups and comparisons. A ``BenchmarkComparison`` contains its baseline
-and contenders directly; its description is optional. No workload-equivalence
-contract or shared ID is required. The caller asserts comparison meaning.
+and contenders directly. Its description is optional, and the caller decides
+whether the inputs and work make a meaningful within-suite comparison.
+
+## Describe work for saved runs
+
+Attach a `comparisonKey` to match a case across renames or regrouping, and a
+``BenchmarkWorkload`` to describe the work performed by one invocation. Both are
+optional. For example, reuse the input count when declaring a buffer sum.
+
+```swift
+let count = 1_048_576
+let sum = Benchmark(
+    "buffer sum",
+    comparisonKey: "sum.buffer",
+    workload: BenchmarkWorkload(
+        elementsPerOperation: count,
+        logicalBytesPerOperation: count * MemoryLayout<Double>.stride,
+        settings: ["elementType": "Double", "shape": String(count)]
+    ),
+    setup: { Array(repeating: 1.0, count: count) }
+) { values in
+    values.reduce(0, +)
+}
+```
+
+Put a setting in the map when changing it should prevent a saved-run comparison.
+For example, scratch reuse and task count can change the work inside the measured
+boundary. Reuse the same configuration values in the definition and setup so the
+metadata describes the actual input. See <doc:PersistingResults> for how these
+declarations appear in saved evidence.
 
 ## A definition can produce several results
 

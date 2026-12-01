@@ -113,3 +113,22 @@ private func readsAsZeroOrOne(_ ratio: Double, _ decimals: Int) -> Bool {
 private func fixedPoint(_ value: Double, _ decimals: Int) -> String {
     String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), value)
 }
+
+package extension BenchmarkResult {
+    /// Workload-normalized point estimates for detailed timing displays.
+    var workloadTimingRates: [String] {
+        guard let workload, let nanoseconds = estimate.nanosecondsPerOperation else { return [] }
+        var rates: [String] = []
+        func formatted(_ value: Double) -> String {
+            String(format: "%.3g", locale: Locale(identifier: "en_US_POSIX"), value)
+        }
+        if let elements = workload.elementsPerOperation {
+            rates.append(formatted(nanoseconds / Double(elements)) + " ns/element")
+        }
+        if let bytes = workload.logicalBytesPerOperation {
+            // Bytes per nanosecond are decimal gigabytes per second.
+            rates.append(formatted(Double(bytes) / nanoseconds) + " logical GB/s")
+        }
+        return rates
+    }
+}

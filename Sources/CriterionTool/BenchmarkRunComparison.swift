@@ -35,9 +35,9 @@ struct BenchmarkRunComparison: Sendable {
         }
     }
 
-    /// One qualified name, including names whose occurrences cannot be matched.
+    /// One saved-run match, including cases with ambiguous or missing occurrences.
     struct Row: Sendable, Equatable {
-        /// The exact qualified name used for matching.
+        /// Display name or rename, with the comparison key when supplied.
         let name: String
         /// The baseline OLS time per operation when available.
         let baselineNanoseconds: Double?
@@ -49,19 +49,19 @@ struct BenchmarkRunComparison: Sendable {
         let interval: ClosedRange<Double>?
         /// The reason the ratio or interval is unavailable, when applicable.
         let status: String?
-        /// Differences in workload description, execution mode and collection settings.
+        /// Differences in workload, execution mode and collection settings.
         let notices: [Notice]
         /// Each run's own interval, which sets the display precision of its time.
         let baselineInterval: SlopeBootstrap?
         let candidateInterval: SlopeBootstrap?
     }
 
-    /// Rows ordered by name. Duplicate names produce a single ambiguous row.
+    /// Rows ordered by label. Duplicate matching identities produce an ambiguous row.
     let rows: [Row]
     /// Differences and unknowns in the recorded run environments.
     let notices: [Notice]
 
-    /// Compares unique qualified names from distinct validated timing runs.
+    /// Compares unique keys or qualified names from distinct validated timing runs.
     /// Ratios have no between-run uncertainty estimate. Environment differences
     /// produce notices, so intentional changes such as a compiler upgrade can
     /// be compared directly.
@@ -76,7 +76,7 @@ struct BenchmarkRunComparison: Sendable {
             )
         }
 
-        rows = runNameMatches(baseline.benchmarks, candidate.benchmarks, name: \.name).map { match in
+        rows = savedRunMatches(baseline.benchmarks, candidate.benchmarks, name: \.name, key: \.comparisonKey).map { match in
             Self.compare(match.name, baseline: match.baseline, candidate: match.candidate)
         }
         var process = Notices()
@@ -106,11 +106,20 @@ struct BenchmarkRunComparison: Sendable {
         let b = candidate.first?.result
         let baselineNS = a?.estimate.nanosecondsPerOperation
         let candidateNS = b?.estimate.nanosecondsPerOperation
-        let notices = collectionNotices(baseline.first, candidate.first)
+        let workloadChanges = if let before = baseline.first, let after = candidate.first {
+            workloadDifferences(before.workload, after.workload)
+        } else {
+            [Notice]()
+        }
+        let notices = workloadChanges + collectionNotices(baseline.first, candidate.first)
         let ratio: Double?
         let interval: ClosedRange<Double>?
         let status: String?
-        if let a, let b, let baselineNS, let candidateNS {
+        if !workloadChanges.isEmpty, baselineNS != nil, candidateNS != nil {
+            ratio = nil
+            interval = nil
+            status = "Speedup withheld because workload metadata differs"
+        } else if let a, let b, let baselineNS, let candidateNS {
             ratio = baselineNS / candidateNS
             switch BenchmarkStatistics.unpairedRatioInterval(baseline: a.samples, candidate: b.samples) {
             case let .available(lower, upper):
@@ -272,12 +281,75 @@ private func durationText(_ nanoseconds: Double?, interval: SlopeBootstrap?) -> 
     return duration.estimate(nanoseconds) + " " + duration.unit
 }
 
-func runNameMatches<T>(
+/// Distinct namespaces keep an explicit key from matching a display name.
+private enum SavedCaseIdentity: Hashable {
+    case key(String)
+    case name(String)
+
+    var sortKey: (Int, String) {
+        switch self {
+        case let .name(name): (0, name)
+        case let .key(key): (1, key)
+        }
+    }
+}
+
+func savedRunMatches<T>(
     _ baseline: [T],
     _ candidate: [T],
-    name: (T) -> String
+    name: (T) -> String,
+    key: (T) -> String?
 ) -> [(name: String, baseline: [T], candidate: [T])] {
-    let a = Dictionary(grouping: baseline, by: name)
-    let b = Dictionary(grouping: candidate, by: name)
-    return Set(a.keys).union(b.keys).sorted().map { ($0, a[$0, default: []], b[$0, default: []]) }
+    func identity(_ row: T) -> SavedCaseIdentity {
+        key(row).map(SavedCaseIdentity.key) ?? .name(name(row))
+    }
+    let a = Dictionary(grouping: baseline, by: identity)
+    let b = Dictionary(grouping: candidate, by: identity)
+    let matches = Set(a.keys).union(b.keys).map { identity in
+        let baseline = a[identity, default: []]
+        let candidate = b[identity, default: []]
+        let label: String
+        switch identity {
+        case let .name(name):
+            label = name
+        case let .key(key):
+            let before = baseline.first.map(name)
+            let after = candidate.first.map(name)
+            let display = if let before, let after, before != after {
+                "\(before) → \(after)"
+            } else {
+                before ?? after ?? key
+            }
+            label = "\(display) [key: \(key)]"
+        }
+        return (name: label, identity: identity, baseline: baseline, candidate: candidate)
+    }
+    return matches.sorted {
+        $0.name == $1.name ? $0.identity.sortKey < $1.identity.sortKey : $0.name < $1.name
+    }.map { ($0.name, $0.baseline, $0.candidate) }
+}
+
+/// Differences in declared compatibility settings, shared by timing and memory.
+func workloadDifferences(
+    _ baseline: BenchmarkWorkload?,
+    _ candidate: BenchmarkWorkload?
+) -> [BenchmarkRunComparison.Notice] {
+    guard baseline != candidate else { return [] }
+    var notices = Notices()
+    guard let baseline, let candidate else {
+        notices.difference("Workload metadata", baseline.map { _ in "recorded" }, candidate.map { _ in "recorded" })
+        return notices.values
+    }
+    notices.difference("Workload elements per operation", baseline.elementsPerOperation, candidate.elementsPerOperation)
+    notices.difference(
+        "Workload logical bytes per operation", baseline.logicalBytesPerOperation, candidate.logicalBytesPerOperation
+    )
+    for key in Set(baseline.settings.keys).union(candidate.settings.keys).sorted() {
+        notices.difference(
+            "Workload \(key)",
+            baseline.settings[key].map { String(reflecting: $0) },
+            candidate.settings[key].map { String(reflecting: $0) }
+        )
+    }
+    return notices.values
 }

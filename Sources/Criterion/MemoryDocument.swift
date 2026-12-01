@@ -25,6 +25,10 @@ public struct MemoryBenchmarkDescriptor: Sendable, Equatable, Codable {
     public let name: String
     /// Optional operation description from the definition.
     public let description: String?
+    /// The saved-run comparison key supplied by the definition.
+    public let comparisonKey: String?
+    /// The work per operation and compatibility settings supplied by the definition.
+    public let workload: BenchmarkWorkload?
     /// Declared operation mode, nil only for unsupported definitions.
     public let execution: BenchmarkExecution?
     /// Declared unavailability, nil for executable definitions.
@@ -51,6 +55,8 @@ public struct MemoryBenchmarkDescriptor: Sendable, Equatable, Codable {
                 occurrence: index + 1,
                 name: benchmark.name,
                 description: benchmark.description,
+                comparisonKey: benchmark.comparisonKey,
+                workload: benchmark.workload,
                 execution: benchmark.execution,
                 unsupportedReason: benchmark.unsupportedReason,
                 comparison: roles[index].0,
@@ -63,6 +69,9 @@ public struct MemoryBenchmarkDescriptor: Sendable, Equatable, Codable {
     package func validate() throws {
         try memoryRequire((1 ... 9_007_199_254_740_991).contains(occurrence), "invalid occurrence selector")
         try memoryRequire(!name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "blank descriptor name")
+        if let issue = comparisonMetadataIssue(key: comparisonKey, workload: workload) {
+            throw MemoryBenchmarkError(issue)
+        }
         if let reason = unsupportedReason {
             try memoryRequire(
                 execution == nil && !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

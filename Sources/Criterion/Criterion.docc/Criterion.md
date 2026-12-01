@@ -24,6 +24,7 @@ CriterionCLI supplies the standalone executable interface.
 - <doc:ComparingBenchmarks>
 - <doc:AsyncBenchmarks>
 - ``Benchmark``
+- ``BenchmarkWorkload``
 - ``BenchmarkOperation``
 - ``AsyncBenchmarkOperation``
 - ``BenchmarkExecution``

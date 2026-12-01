@@ -17,7 +17,7 @@
 import Foundation
 import Testing
 
-private func comparisonRun(candidate: Bool) throws -> BenchmarkDocument {
+private func comparisonRun(candidate: Bool, workloadCases: Bool = false) throws -> BenchmarkDocument {
     let identity = BenchmarkRunIdentity()
     let configuration = try BenchmarkConfiguration(
         samples: candidate ? 8 : 4,
@@ -31,9 +31,16 @@ private func comparisonRun(candidate: Bool) throws -> BenchmarkDocument {
     }
     let multipliers = MeasurementEngine.schedule(configuration)
 
-    func measured(_ name: String, slope: Int) throws -> BenchmarkRecord {
+    func measured(
+        _ name: String,
+        slope: Int,
+        key: String? = nil,
+        workload: BenchmarkWorkload? = nil
+    ) throws -> BenchmarkRecord {
         let result = try MeasurementEngine.finish(
             name: name,
+            comparisonKey: key,
+            workload: workload,
             identity: identity,
             execution: candidate ? .asynchronous : .synchronous,
             firstBatch: .init(thread: .main, processThreadCount: 1),
@@ -60,6 +67,26 @@ private func comparisonRun(candidate: Bool) throws -> BenchmarkDocument {
         ]
     } else {
         try records.append(measured("GPU", slope: 30))
+    }
+
+    if workloadCases {
+        let workload = BenchmarkWorkload(
+            elementsPerOperation: 10,
+            logicalBytesPerOperation: 80,
+            settings: ["scratch": "reused", "tasks": "32"]
+        )
+        try records += [
+            measured(candidate ? "renamed" : "original", slope: candidate ? 10 : 20, key: "stable", workload: workload),
+            measured(
+                "changed",
+                slope: candidate ? 10 : 20,
+                key: "changed",
+                workload: candidate
+                    ? .init(elementsPerOperation: 20, settings: ["scratch": "allocated", "shape": "4x5"])
+                    : workload
+            ),
+            measured("one-sided", slope: 20, workload: candidate ? workload : nil),
+        ]
     }
     return try .sequential(
         provenance: .init(
@@ -115,6 +142,76 @@ private func comparisonRun(candidate: Bool) throws -> BenchmarkDocument {
     let reversed = try BenchmarkRunComparison(baseline: candidate, candidate: baseline)
     #expect(reversed.rows.first { $0.name == "sum/loop" }?.ratio == 0.5)
     #expect(throws: BenchmarkPlotError.self) { try BenchmarkRunComparison(baseline: baseline, candidate: baseline) }
+}
+
+@Test func savedTimingComparesKeysAndRequiresCompatibleDeclaredWorkloads() throws {
+    let a = try comparisonRun(candidate: false, workloadCases: true)
+    let b = try comparisonRun(candidate: true, workloadCases: true)
+    let baseline = try JSONDecoder().decode(BenchmarkDocument.self, from: a.json())
+    let candidate = try JSONDecoder().decode(BenchmarkDocument.self, from: b.json())
+    #expect(baseline == a)
+    #expect(candidate == b)
+
+    let rows = try BenchmarkRunComparison(baseline: baseline, candidate: candidate).rows
+    let renamed = try #require(rows.first { $0.name == "original → renamed [key: stable]" })
+    #expect(renamed.ratio == 2)
+    let result = try #require(baseline.benchmarks.first { $0.comparisonKey == "stable" }?.result)
+    #expect(result.workloadTimingRates == ["2 ns/element", "4 logical GB/s"])
+
+    let changed = try #require(rows.first { $0.name == "changed [key: changed]" })
+    #expect(changed.ratio == nil && changed.interval == nil)
+    #expect(changed.baselineNanoseconds == 20 && changed.candidateNanoseconds == 10)
+    #expect(Array(changed.notices.prefix(5).map(\.text)) == [
+        "Workload elements per operation: 10 → 20",
+        "Workload logical bytes per operation: 80 → unrecorded",
+        "Workload scratch: \"reused\" → \"allocated\"",
+        "Workload shape: unrecorded → \"4x5\"",
+        "Workload tasks: \"32\" → unrecorded",
+    ])
+    let oneSided = try #require(rows.first { $0.name == "one-sided" })
+    #expect(oneSided.ratio == nil)
+    #expect(oneSided.notices.first?.text == "Workload metadata: unrecorded → recorded")
+
+    let html = try String(
+        decoding: BenchmarkReport.html(
+            baseline: .init(name: "baseline.json", data: baseline.json()),
+            candidate: .init(name: "candidate.json", data: candidate.json())
+        ),
+        as: UTF8.self
+    )
+    #expect(html.contains("Speedup withheld because workload metadata differs"))
+    #expect(html.contains("Workload elements per operation: 10 → 20"))
+}
+
+@Test func savedRunMatchingKeepsKeysSeparateFromQualifiedNames() {
+    let baseline = [
+        Benchmark("same name", comparisonKey: "stable") {},
+        Benchmark("duplicate", comparisonKey: "duplicate") {},
+        Benchmark("another display name", comparisonKey: "duplicate") {},
+    ]
+    let candidate = [
+        Benchmark("same name") {},
+        Benchmark("stable") {},
+        Benchmark("duplicate", comparisonKey: "duplicate") {},
+    ]
+    let matches = savedRunMatches(baseline, candidate, name: \.name, key: \.comparisonKey)
+    #expect(matches.count == 4)
+    #expect(matches.filter { !$0.baseline.isEmpty && !$0.candidate.isEmpty }.map(\.name) == [
+        "duplicate [key: duplicate]",
+    ])
+    #expect(matches.first?.baseline.count == 2)
+}
+
+@Test func workloadValidationRunsBeforeSetup() {
+    #expect(throws: BenchmarkError.self) {
+        try BenchmarkSuite(benchmarks: [Benchmark("invalid key", comparisonKey: " ") {}])
+    }
+    #expect(throws: BenchmarkError.self) {
+        try BenchmarkSuite(benchmarks: [Benchmark("invalid workload", workload: .init(elementsPerOperation: 0)) {}])
+    }
+    #expect(throws: BenchmarkDocumentError.self) {
+        try BenchmarkRecord(unsupported: "unavailable", workload: .init(logicalBytesPerOperation: -1), reason: "fixture")
+    }
 }
 
 @Test func ratioBootstrapVariesIndependentlyAndRetainsUnavailability() throws {

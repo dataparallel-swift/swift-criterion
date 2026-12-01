@@ -81,6 +81,9 @@ Each document starts with its provenance: date, OS, architecture, processor coun
 toolchain, build configuration and any stamped source revisions, with unrecorded
 values flagged. A timing document then shows an overview chart and a summary
 table of OLS time per operation, its 95% interval and relative half-width, and R².
+Benchmark details show declared workload settings and, when available, the OLS
+point estimate in ns/element or logical GB/s. Logical bandwidth uses the bytes
+per operation declared by the benchmark.
 Times use the largest fitting unit, with precision set by the interval. Recorded
 within-run comparisons follow, as a ratio chart and a table with a plain reading
 of each interval. Each benchmark has a card with its headline estimate, its

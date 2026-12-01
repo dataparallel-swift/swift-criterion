@@ -148,8 +148,13 @@ func checkUnifiedCommand(at root: URL) throws {
         "--only-timing", "--filter", "async", "--samples", "5", "--target-ms", "1", "--resamples", "20", "-o", timing.path,
     ], executable: executable)
     let timingDocument = try object(timing)
+    let asyncBenchmark = (timingDocument["benchmarks"] as? [[String: Any]])?.first
     try require(
-        timingDocument["schemaVersion"] as? Int == 1 && (timingDocument["benchmarks"] as? [[String: Any]])?.count == 1,
+        timingDocument["schemaVersion"] as? Int == 1
+            && (timingDocument["benchmarks"] as? [[String: Any]])?.count == 1
+            && asyncBenchmark?["comparisonKey"] as? String == "fixture.async"
+            && (asyncBenchmark?["workload"] as? [String: Any])?["settings"] as? [String: String]
+            == ["executor": "caller"],
         "unified calibrated timing did not publish"
     )
 
@@ -193,6 +198,31 @@ func checkUnifiedCommand(at root: URL) throws {
             && combinedAllocation["allocationEvents"] as? String == result["allocationEvents"] as? String
             && combinedAllocation["requestedBytes"] as? String == result["requestedBytes"] as? String,
         "default collection did not write the timing and memory bundle"
+    )
+
+    let timingRecords = combinedTiming["benchmarks"] as! [[String: Any]]
+    let memoryDescriptors = combinedMemory["selected"] as! [[String: Any]]
+    try require(
+        (timingRecords + memoryDescriptors).allSatisfy { record in
+            let workload = record["workload"] as? [String: Any]
+            return record["comparisonKey"] as? String == "fixture.allocate"
+                && workload?["elementsPerOperation"] as? Int == 16
+                && workload?["logicalBytesPerOperation"] as? Int == 128
+                && workload?["settings"] as? [String: String] == ["scratch": "reused"]
+        },
+        "combined output lost workload metadata across workers or comparison name qualification"
+    )
+    let changedWorkload = root.appendingPathComponent("timing-workload-changed.json")
+    let rejectedWorkload = try invoke(
+        quickTiming + ["--only-timing", "--filter", "allocate", "-o", changedWorkload.path],
+        executable: executable,
+        environment: ["TIMING_CHANGE_WORKLOAD": "1"],
+        status: 1
+    )
+    try require(
+        rejectedWorkload.errors.contains("manifest mismatch")
+            && !FileManager.default.fileExists(atPath: changedWorkload.path),
+        "timing accepted changed workload metadata in a fresh worker"
     )
 
     let original = try Data(contentsOf: combinedPath)

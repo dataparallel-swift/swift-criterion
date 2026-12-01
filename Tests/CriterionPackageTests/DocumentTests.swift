@@ -407,6 +407,8 @@ func pairedEstimatorUsesMedianOfRoundRatiosAndRetainsUnavailable() throws {
         id: record.id,
         name: record.name,
         description: record.description,
+        comparisonKey: nil,
+        workload: nil,
         identity: record.identity,
         execution: record.execution,
         firstBatchThread: record.firstBatchThread,

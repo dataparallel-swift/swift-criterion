@@ -90,6 +90,9 @@ func validateBenchmarkName(_ name: String, field: String = "benchmark name") thr
 
 func validateBenchmarkDefinition(_ benchmark: Benchmark) throws {
     try validateBenchmarkName(benchmark.name)
+    if let issue = comparisonMetadataIssue(key: benchmark.comparisonKey, workload: benchmark.workload) {
+        throw BenchmarkError.invalidDefinition("\(String(reflecting: benchmark.name)): \(issue)")
+    }
     if let reason = benchmark.unsupportedReason, !hasBenchmarkText(reason) {
         throw BenchmarkError.invalidDefinition(
             "unsupported reason for \(String(reflecting: benchmark.name)) must not be blank; got \(String(reflecting: reason))"

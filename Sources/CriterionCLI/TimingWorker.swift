@@ -20,6 +20,8 @@ struct TimingUnitDescriptor: Codable, Equatable, Sendable {
     struct Member: Codable, Equatable, Sendable {
         let name: String
         let description: String?
+        let comparisonKey: String?
+        let workload: BenchmarkWorkload?
         let execution: BenchmarkExecution?
         let unsupportedReason: String?
     }
@@ -39,6 +41,8 @@ struct TimingUnitDescriptor: Codable, Equatable, Sendable {
             Member(
                 name: $0.name,
                 description: $0.description,
+                comparisonKey: $0.comparisonKey,
+                workload: $0.workload,
                 execution: $0.execution,
                 unsupportedReason: $0.unsupportedReason
             )
@@ -93,6 +97,8 @@ private struct WorkerResult: Codable {
             }
             guard record.name == expected.name,
                   record.description == expected.description,
+                  record.comparisonKey == expected.comparisonKey,
+                  record.workload == expected.workload,
                   result.execution == expected.execution
             else {
                 throw TimingWorkerError("worker result does not match requested member \(expected.name)")
@@ -239,6 +245,8 @@ extension TimingCommand {
                             try records.append(.init(
                                 unsupported: member.name,
                                 description: member.description,
+                                comparisonKey: member.comparisonKey,
+                                workload: member.workload,
                                 reason: reason
                             ))
                         } else {

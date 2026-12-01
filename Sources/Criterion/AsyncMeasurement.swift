@@ -57,6 +57,8 @@ extension MeasurementEngine {
         id: UUID = UUID(),
         name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         identity: BenchmarkRunIdentity = .init(),
         configuration: BenchmarkConfiguration,
         isolation: isolated (any Actor)? = #isolation,
@@ -83,6 +85,8 @@ extension MeasurementEngine {
             id: id,
             name: name,
             description: description,
+            comparisonKey: comparisonKey,
+            workload: workload,
             identity: identity,
             execution: .asynchronous,
             firstBatch: firstBatch

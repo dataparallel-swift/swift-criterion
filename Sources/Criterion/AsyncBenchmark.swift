@@ -47,6 +47,8 @@ public extension Benchmark {
     /// - Parameters:
     ///   - name: A display name containing non-whitespace text.
     ///   - description: An optional description of one complete operation.
+    ///   - comparisonKey: An optional nonblank key for matching across saved runs.
+    ///   - workload: Optional work per operation and compatibility settings.
     ///   - setup: Creates input once for this selected run, outside timing.
     ///   - teardown: Releases resources associated with the prepared input.
     ///   - operation: Performs one complete operation and returns its output.
@@ -55,12 +57,16 @@ public extension Benchmark {
     init<Input, Failure: Error>(
         _ name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         setup: nonisolated(nonsending) @escaping () async throws -> Input,
         teardown: nonisolated(nonsending) @escaping (Input) async throws -> Void = { _ in },
         operation: nonisolated(nonsending) @escaping (Input) async throws(Failure) -> some Any
     ) {
         self.name = name
         self.description = description
+        self.comparisonKey = comparisonKey
+        self.workload = workload
         body = .asynchronous {
             let input = try await setup()
             return PreparedAsyncBenchmark(
@@ -79,6 +85,8 @@ public extension Benchmark {
     /// - Parameters:
     ///   - name: A display name containing non-whitespace text.
     ///   - description: An optional description of one complete operation.
+    ///   - comparisonKey: An optional nonblank key for matching across saved runs.
+    ///   - workload: Optional work per operation and compatibility settings.
     ///   - setup: Creates input once for this selected run, outside timing.
     ///   - teardown: Releases resources associated with the prepared input.
     ///   - operation: Performs one complete operation and returns its output.
@@ -87,12 +95,16 @@ public extension Benchmark {
     init<Operation: AsyncBenchmarkOperation>(
         _ name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         setup: nonisolated(nonsending) @escaping () async throws -> Operation.Input,
         teardown: nonisolated(nonsending) @escaping (Operation.Input) async throws -> Void = { _ in },
         operation: Operation
     ) {
         self.name = name
         self.description = description
+        self.comparisonKey = comparisonKey
+        self.workload = workload
         body = .asynchronous {
             let input = try await setup()
             return PreparedAsyncBenchmark(
@@ -114,18 +126,24 @@ public extension Benchmark {
     /// - Parameters:
     ///   - name: A display name containing non-whitespace text.
     ///   - description: An optional description of one complete operation.
+    ///   - comparisonKey: An optional nonblank key for matching across saved runs.
+    ///   - workload: Optional work per operation and compatibility settings.
     ///   - teardown: Releases resources after this selected run.
     ///   - operation: Performs and awaits one complete operation, returning its output.
     @inlinable
     init<Failure: Error>(
         _ name: String,
         description: String? = nil,
+        comparisonKey: String? = nil,
+        workload: BenchmarkWorkload? = nil,
         teardown: nonisolated(nonsending) @escaping () async throws -> Void = {},
         operation: nonisolated(nonsending) @escaping () async throws(Failure) -> some Any
     ) {
         self.init(
             name,
             description: description,
+            comparisonKey: comparisonKey,
+            workload: workload,
             setup: { () },
             teardown: { _ in try await teardown() },
             operation: { (_: Void) async throws(Failure) in try await operation() }

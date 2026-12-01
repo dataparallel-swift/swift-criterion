@@ -18,7 +18,7 @@ import Foundation
 struct CompareCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "compare",
-        abstract: "Compare saved timing and memory runs by exact benchmark name.",
+        abstract: "Compare saved timing and memory runs by benchmark key or name.",
         discussion: """
         Inputs can be standalone results or timing/memory bundles. Each shared
         measurement kind is compared with its own provenance warnings.

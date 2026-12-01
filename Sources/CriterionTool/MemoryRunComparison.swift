@@ -42,7 +42,12 @@ struct MemoryRunComparison {
         }
         let notices = provenanceDifferences(baseline.provenance, candidate.provenance)
         self.notices = notices
-        let matches = runNameMatches(Self.occurrences(baseline), Self.occurrences(candidate)) { $0.descriptor.name }
+        let matches = savedRunMatches(
+            Self.occurrences(baseline),
+            Self.occurrences(candidate),
+            name: \.descriptor.name,
+            key: \.descriptor.comparisonKey
+        )
         rows = matches.map {
             Self.compare($0.name, baseline: $0.baseline, candidate: $0.candidate, parentNotices: notices)
         }
@@ -96,6 +101,12 @@ struct MemoryRunComparison {
             let status = occurrence == nil ? "absent" : occurrence?.unavailable
             return status.map { "\(label): \($0)" }
         }
+        let workloadChanges = if let before, let after {
+            workloadDifferences(before.descriptor.workload, after.descriptor.workload)
+        } else {
+            [BenchmarkRunComparison.Notice]()
+        }
+        notes += workloadChanges.map(\.text)
         var differences = Notices()
         var comparable = false
         var comparableRSS = false
@@ -103,9 +114,9 @@ struct MemoryRunComparison {
             differences.difference("Operations", a.configuration.operations, b.configuration.operations)
             differences.difference("Warmup operations", a.configuration.warmup, b.configuration.warmup)
             differences.difference("Execution mode", a.execution.rawValue, b.execution.rawValue)
-            let matchingWorkloadSettings = differences.values.isEmpty
-            comparable = matchingWorkloadSettings && a.backend == b.backend
-            comparableRSS = matchingWorkloadSettings && rssA?.residentSource == rssB?.residentSource
+            let matchingCollection = differences.values.isEmpty
+            comparable = matchingCollection && a.backend == b.backend
+            comparableRSS = matchingCollection && rssA?.residentSource == rssB?.residentSource
             differences.difference("Allocator backend", a.backend, b.backend)
             differences.difference("RSS source", rssA?.residentSource, rssB?.residentSource)
             if !comparable {
@@ -113,6 +124,11 @@ struct MemoryRunComparison {
             }
             if !comparableRSS {
                 notes.append("Peak RSS delta withheld because workload settings or RSS sources differ")
+            }
+            if !workloadChanges.isEmpty {
+                notes.append("Allocation, heap and peak RSS deltas withheld because workload metadata differs")
+                comparable = false
+                comparableRSS = false
             }
             if let x = before?.record?.provenance, let y = after?.record?.provenance {
                 let worker = provenanceDifferences(x, y).filter { !parentNotices.contains($0) }

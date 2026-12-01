@@ -120,8 +120,19 @@ package func definitions() throws -> BenchmarkSuite {
             }
         }
     }
+    let changed = (environment["MEMORY_CHANGE_MANIFEST"] != nil
+        && CommandLine.arguments.contains("--criterion-memory-worker"))
+        || (environment["MEMORY_CHANGE_RSS_MANIFEST"] != nil && isRSS)
+        || (environment["TIMING_CHANGE_WORKLOAD"] != nil
+            && CommandLine.arguments.contains("--criterion-timing-worker"))
     let allocate = Benchmark(
         "allocate",
+        comparisonKey: "fixture.allocate",
+        workload: .init(
+            elementsPerOperation: 16,
+            logicalBytesPerOperation: 128,
+            settings: ["scratch": changed ? "allocated" : "reused"]
+        ),
         setup: {
             event("setup")
             return try setup("allocate")
@@ -136,6 +147,8 @@ package func definitions() throws -> BenchmarkSuite {
     }
     let asynchronous = Benchmark(
         "async",
+        comparisonKey: "fixture.async",
+        workload: .init(settings: ["executor": "caller"]),
         setup: {
             event("setup")
             return try setup("async")
@@ -167,8 +180,8 @@ package func definitions() throws -> BenchmarkSuite {
         return Output()
     }
     if environment["MEMORY_CHECK_SCOPED_ALLOCATIONS"] != nil {
-        // Compare the same async operation shape without introducing scheduler
-        // allocations from a yield in either process.
+        /// Compare the same async operation shape without introducing scheduler
+        /// allocations from a yield in either process.
         func asyncOperation(_ name: String, bytes: Int?) -> Benchmark {
             Benchmark(name) { () async -> UInt64 in
                 if let bytes {
@@ -196,9 +209,6 @@ package func definitions() throws -> BenchmarkSuite {
         print("BENCHMARK STDOUT IS NOT JSON")
         return 1
     }
-    let changed = (environment["MEMORY_CHANGE_MANIFEST"] != nil
-        && CommandLine.arguments.contains("--criterion-memory-worker"))
-        || (environment["MEMORY_CHANGE_RSS_MANIFEST"] != nil && isRSS)
 
     return try BenchmarkSuite(
         benchmarks: [
@@ -210,7 +220,7 @@ package func definitions() throws -> BenchmarkSuite {
             .unsupported("gpu", reason: "fixture has no GPU"),
             crash,
             noisy,
-            Benchmark(changed ? "changed" : "stable") { 1 },
+            Benchmark("stable") { 1 },
         ],
         comparisons: [
             .init("comparison", baseline: allocate, contenders: [allocate]),
