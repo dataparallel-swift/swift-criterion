@@ -14,34 +14,22 @@
 
 import ArgumentParser
 import Criterion
-import CriterionCommandSupport
 import Foundation
-
-/// Command-line syntax, selection or configuration errors. Measurement failures
-/// retain the library's benchmark/phase context instead.
-package struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
-    /// A readable diagnostic describing the argument error.
-    package var description: String {
-        diagnostic.message
-    }
-
-    package let diagnostic: CommandArgumentDiagnostic
-
-    init(_ diagnostic: CommandArgumentDiagnostic) {
-        self.diagnostic = diagnostic
-    }
-}
 
 package struct BenchmarkArguments: ParsableCommand {
     package static var configuration: CommandConfiguration {
         CommandConfiguration(
-            commandName: "timing",
-            abstract: "Run a suite of timing benchmarks.",
+            commandName: EmbeddedCommandName.current ?? "benchmarks",
+            abstract: "Measure benchmark timing and memory in separate workers.",
             discussion: """
+            By default, run timing first, then allocation and peak RSS. Use
+            --only-timing or --only-memory for a standalone result instead.
+            On Linux, memory uses the allocator library beside the executable.
+
             Calibration can overshoot the threshold or stop below it at a configured limit.
             Sample durations and total run time are not bounded by --target-ms.
 
-            Standalone timing runs use one fresh process per independent measurement or
+            Timing runs use one fresh process per independent measurement or
             matched comparison. If any comparison member is unsupported, each supported
             member is measured independently. A filter that matches any comparison member
             selects the whole comparison. Use --in-process under a debugger or profiler
@@ -54,25 +42,41 @@ package struct BenchmarkArguments: ParsableCommand {
             timing output. Detailed percentiles describe batch averages, not individual
             invocation latencies.
 
+            Memory uses fixed operation counts. Allocation traffic includes output
+            destruction. Peak RSS includes startup, setup and warmup and is read
+            in a separate clean worker before teardown.
+
             Publication failure exits nonzero. Complete JSON is saved to a recovery file
             in the system temporary directory, or printed to stderr if recovery fails.
             """
         )
     }
 
-    enum View {
+    package enum View {
         case compact
         case detailed
     }
 
+    package enum Mode {
+        case both
+        case timing
+        case memory
+    }
+
+    @Flag(help: "Measure timing only.")
+    private var onlyTiming = false
+
+    @Flag(help: "Measure allocation traffic and peak RSS only.")
+    private var onlyMemory = false
+
     @Flag(help: "List selected names without setup.")
-    var list = false
+    package var list = false
 
     @Option(name: .customLong("filter"), help: "Select literal name substrings (repeat for OR).")
     var filters: [String] = []
 
     @Flag(help: "Collect the full timing run in the invoking process.")
-    var inProcess = false
+    package var inProcess = false
 
     @Flag(help: "Show aligned timing rows (default).")
     var compact = false
@@ -81,10 +85,10 @@ package struct BenchmarkArguments: ParsableCommand {
     var detailed = false
 
     @Flag(help: "Execute without timing or statistical analysis.")
-    var smoke = false
+    package var smoke = false
 
     @Option(help: "Operations per smoke case (default: 1).")
-    var smokeIterations: Int?
+    package var smokeIterations: Int?
 
     @Option(help: "Statistical batches per case (default: 40, minimum: 5).")
     var samples: Int?
@@ -92,7 +96,7 @@ package struct BenchmarkArguments: ParsableCommand {
     @Option(help: "Calibration threshold in milliseconds for the largest batch (default: 100).")
     var targetMs: Double?
 
-    @Option(help: "Unmeasured warmup operations (default: 1).")
+    @Option(help: "Unmeasured warmup operations for each pass (default: 1).")
     var warmup: Int?
 
     @Option(help: "Bootstrap draws (default: 2000).")
@@ -108,7 +112,7 @@ package struct BenchmarkArguments: ParsableCommand {
     var bootstrapSeed: UInt64?
 
     @Option(help: "Member-order seed (decimal or 0x hexadecimal UInt64).", transform: parseSeed)
-    var roundSeed: UInt64?
+    package var roundSeed: UInt64?
 
     @Option(help: "Hard operation count per batch.")
     var maxIterations: Int?
@@ -116,24 +120,55 @@ package struct BenchmarkArguments: ParsableCommand {
     @Option(help: "Calibration batch budget.")
     var maxCalibrationBatches: Int?
 
+    @Option(help: "Select one suite occurrence (requires --only-memory).", transform: parseCount)
+    package var occurrence: Int?
+
+    @Option(help: "Complete operations per memory worker (default: 1).", transform: parseCount)
+    var operations: Int?
+
+    @Option(help: "Terminate a memory worker after this many seconds (default: no limit).", transform: parseCount)
+    package var timeout: Int?
+
     @Flag(name: "-f --force", help: "Atomically replace result JSON (requires --output).")
-    var overwrite = false
+    package var overwrite = false
 
     @Option(name: .shortAndLong, help: "Publish JSON on success. Preflight checks for a new destination by default.")
-    var output: String?
+    package var output: String?
 
-    var view: View {
+    package var view: View {
         detailed ? .detailed : .compact
     }
 
-    private(set) var benchmarkConfiguration = BenchmarkConfiguration.standard
+    package var mode: Mode {
+        if onlyTiming { return .timing }
+        if onlyMemory { return .memory }
+        return .both
+    }
+
+    package private(set) var benchmarkConfiguration = BenchmarkConfiguration.standard
+    package private(set) var memoryConfiguration = MemoryConfiguration.standard
 
     package init() {}
 
     package mutating func validate() throws {
+        guard !onlyTiming || !onlyMemory else { throw ValidationError("Choose one of --only-timing and --only-memory.") }
         guard !list || !smoke else { throw ValidationError("Choose one of --list and --smoke.") }
+        guard !onlyMemory || !smoke else { throw ValidationError("--smoke requires timing selection.") }
         guard !compact || !detailed else { throw ValidationError("Choose one of --compact and --detailed.") }
         guard !filters.contains("") else { throw ValidationError("--filter must not be empty.") }
+        guard occurrence == nil || onlyMemory else { throw ValidationError("--occurrence requires --only-memory.") }
+        guard occurrence != 0 else { throw ValidationError("--occurrence must be positive.") }
+        guard operations != 0 else { throw ValidationError("--operations must be positive.") }
+        guard timeout != 0 else { throw ValidationError("--timeout must be positive.") }
+        let timingConfigurationSpecified = samples != nil || targetMs != nil || resamples != nil
+            || bootstrapAttempts != nil || seed != nil || bootstrapSeed != nil || roundSeed != nil
+            || maxIterations != nil || maxCalibrationBatches != nil
+        if onlyMemory, timingConfigurationSpecified || inProcess || compact || detailed {
+            throw ValidationError("Timing options require timing selection.")
+        }
+        if onlyTiming, operations != nil || timeout != nil {
+            throw ValidationError("Memory options require memory selection.")
+        }
         if let smokeIterations {
             guard smoke else { throw ValidationError("--smoke-iterations requires --smoke.") }
             guard (1 ... ((1 << 53) - 1)).contains(smokeIterations) else {
@@ -150,22 +185,29 @@ package struct BenchmarkArguments: ParsableCommand {
             throw ValidationError("--in-process requires a full timing run.")
         }
         if list || smoke {
-            guard samples == nil,
-                  targetMs == nil,
+            guard !timingConfigurationSpecified,
                   warmup == nil,
-                  resamples == nil,
-                  bootstrapAttempts == nil,
-                  seed == nil,
-                  bootstrapSeed == nil,
-                  roundSeed == nil,
-                  maxIterations == nil,
-                  maxCalibrationBatches == nil,
+                  operations == nil,
+                  timeout == nil,
                   output == nil
             else {
                 throw ValidationError("Measurement and output options require a full run.")
             }
-        } else {
+            return
+        }
+        if !onlyMemory {
             benchmarkConfiguration = try makeConfiguration()
+        }
+        if !onlyTiming {
+            let defaults = MemoryConfiguration.standard
+            do {
+                memoryConfiguration = try MemoryConfiguration(
+                    operations: operations ?? defaults.operations,
+                    warmup: warmup ?? defaults.warmup
+                )
+            } catch {
+                throw ValidationError(String(describing: error))
+            }
         }
     }
 
@@ -219,6 +261,15 @@ package struct BenchmarkArguments: ParsableCommand {
         return seed
     }
 
+    private static func parseCount(_ value: String) throws -> Int {
+        guard value.utf8.allSatisfy({ (48 ... 57).contains($0) }),
+              let count = Int(value), count <= 9_007_199_254_740_991
+        else {
+            throw ValidationError("Expected a decimal count in 0...(2^53 - 1).")
+        }
+        return count
+    }
+
     private static func option(for field: BenchmarkError.ConfigurationField) -> String {
         switch field {
         case .samples: "--samples"
@@ -233,7 +284,7 @@ package struct BenchmarkArguments: ParsableCommand {
         }
     }
 
-    func matches(_ name: String) -> Bool {
+    package func matches(_ name: String) -> Bool {
         filters.isEmpty || filters.contains { name.contains($0) }
     }
 }

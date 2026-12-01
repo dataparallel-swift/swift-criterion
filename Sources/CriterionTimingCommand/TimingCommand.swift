@@ -17,6 +17,21 @@ import Criterion
 import CriterionCommandSupport
 import Foundation
 
+/// Command-line syntax, selection or configuration errors. Measurement failures
+/// retain the library's benchmark/phase context instead.
+package struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
+    /// A readable diagnostic describing the argument error.
+    package var description: String {
+        diagnostic.message
+    }
+
+    package let diagnostic: CommandArgumentDiagnostic
+
+    init(_ diagnostic: CommandArgumentDiagnostic) {
+        self.diagnostic = diagnostic
+    }
+}
+
 /// Completed command output. List/help/smoke commands have no timing document.
 package struct BenchmarkCommandResult: Sendable {
     /// The complete human-readable output, including all completed timing rows.
@@ -67,7 +82,7 @@ package enum TimingCommand {
     ) async throws -> BenchmarkCommandResult {
         let options: BenchmarkArguments
         do {
-            options = try BenchmarkArguments.parse(arguments)
+            options = try BenchmarkArguments.parse(["--only-timing"] + arguments)
         } catch {
             let diagnostic = CommandArgumentDiagnostic(error, for: BenchmarkArguments.self)
             guard diagnostic.status == 0 else { throw BenchmarkCommandError(diagnostic) }
@@ -81,7 +96,7 @@ package enum TimingCommand {
             metadata: metadata,
             output: output,
             errorOutput: errorOutput,
-            standalone: false,
+            executable: nil,
             isolation: isolation
         )
     }
@@ -93,7 +108,7 @@ package enum TimingCommand {
         metadata: BenchmarkCommandMetadata,
         output: ((String) -> Void)?,
         errorOutput: ((String) -> Void)?,
-        standalone: Bool,
+        executable: WorkerProcess.Executable?,
         isolation: isolated (any Actor)?
     ) async throws -> BenchmarkCommandResult {
         let units = suite.collectionUnits
@@ -101,7 +116,7 @@ package enum TimingCommand {
         let selection = manifest.indices.filter { index in
             manifest[index].members.contains { options.matches($0.name) }
         }
-        guard !selection.isEmpty else { throw EmptySelection(BenchmarkArguments.self) }
+        guard !selection.isEmpty else { throw EmptySelection() }
         // Validate metadata before expensive work, without running discovery commands.
         let provenance = try metadata.provenance(.init(), commandLine: commandLine)
         let selected = selection.flatMap { manifest[$0].members }
@@ -170,8 +185,7 @@ package enum TimingCommand {
         }
 
         let document: BenchmarkDocument
-        if standalone, !options.inProcess {
-            let executable = try WorkerProcess.Executable(url: WorkerProcess.currentExecutable())
+        if let executable, !options.inProcess {
             let configuration = options.benchmarkConfiguration
             let comparisonSeed = options.roundSeed
             let command = Task {

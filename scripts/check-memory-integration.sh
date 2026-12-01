@@ -30,6 +30,6 @@ if [[ "$(uname -s)" == Linux ]]; then
     -I Sources/CCriterionAllocator/include Sources/CCriterionMemory/CCriterionMemory.c \
     -o "${BIN_DIR}/libStaleCriterionMemoryInterposer.so"
 fi
-"${BIN_DIR}/Benchmarks" timing --smoke --filter allocate
+"${BIN_DIR}/Benchmarks" --smoke --filter allocate
 swift scripts/check-memory-integration.swift "${BIN_DIR}/MemoryConsumer"
 echo 'Memory/timing allocator link isolation passed'

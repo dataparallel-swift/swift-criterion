@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import ArgumentParser
 import Criterion
 import CriterionAllocation
 import CriterionCommandSupport
@@ -23,26 +22,31 @@ import Foundation
     import Glibc
 #endif
 
-/// Completed command output, including explicitly incomplete evidence after a
-/// worker failure. Help/list have no document. Publication is separate execution.
+/// Invalid memory collection or failed worker protocol.
+package struct BenchmarkCommandError: Error, CustomStringConvertible, Sendable {
+    package let description: String
+
+    package init(_ description: String) {
+        self.description = description
+    }
+}
+
+/// Memory evidence, including an explicitly incomplete document after a worker failure.
 package struct BenchmarkCommandResult: Sendable {
-    /// Completed human-readable rows; help/list return their complete text.
-    let text: String
-    /// Complete or explicitly incomplete evidence, nil for help/list.
-    let document: MemoryDocument?
+    package let document: MemoryDocument
     /// Preflighted publication destination, not written by run.
     let outputURL: URL?
     /// Whether publication permits atomic replacement of an existing regular file.
     let overwrite: Bool
 
     /// False if a worker failed; completed earlier measurements remain recoverable.
-    var succeeded: Bool {
-        document?.status != .incomplete
+    package var succeeded: Bool {
+        document.status == .complete
     }
 
     /// Publishes JSON using the selected replacement policy. Failure retains evidence.
     func publish() throws -> URL? {
-        guard let document, let outputURL else { return nil }
+        guard let outputURL else { return nil }
         try document.write(to: outputURL, overwrite: overwrite)
         return outputURL
     }
@@ -52,47 +56,44 @@ package struct BenchmarkCommandResult: Sendable {
 package enum MemoryCommand {
     static let interposerName = "libCriterionMemoryInterposer.so"
 
-    package static func collect(
+    package struct Plan {
+        let manifest: [MemoryBenchmarkDescriptor]
+        let selected: [MemoryBenchmarkDescriptor]
+        let executable: WorkerProcess.Executable
+        let allocator: WorkerProcess.Executable?
+    }
+
+    private static func selection(
+        _ manifest: [MemoryBenchmarkDescriptor],
+        options: BenchmarkArguments
+    ) throws -> [MemoryBenchmarkDescriptor] {
+        let matches = manifest.filter {
+            options.matches($0.name) && (options.occurrence == nil || options.occurrence == $0.occurrence)
+        }
+        guard !matches.isEmpty else { throw EmptySelection() }
+        guard options.mode == .both else { return matches }
+        let groups = Set(matches.compactMap(\.comparisonIndex))
+        return manifest.filter { options.matches($0.name) || $0.comparisonIndex.map(groups.contains) == true }
+    }
+
+    package static func list(_ suite: BenchmarkSuite, options: BenchmarkArguments) throws -> String {
+        try selection(MemoryBenchmarkDescriptor.manifest(suite), options: options).map { descriptor in
+            "\(descriptor.name) [occurrence \(descriptor.occurrence)] "
+                + "[\(descriptor.unsupportedReason.map { "unsupported: \($0)" } ?? descriptor.execution!.rawValue)]"
+        }.joined(separator: "\n")
+    }
+
+    package static func prepare(
         _ suite: BenchmarkSuite,
-        options: MemoryArguments,
-        executableURL: URL,
-        commandLine: [String],
-        metadata: BenchmarkCommandMetadata,
-        output: ((String) -> Void)?,
-        errorOutput: ((String) -> Void)?,
-        isolation _: isolated (any Actor)?
-    ) async throws -> BenchmarkCommandResult {
+        options: BenchmarkArguments,
+        executable: WorkerProcess.Executable
+    ) throws -> Plan {
         let manifest = MemoryBenchmarkDescriptor.manifest(suite)
-        let selected = manifest.filter(options.matches)
-        guard !selected.isEmpty else { throw EmptySelection(MemoryArguments.self) }
-        let provenance = try metadata.provenance(.init(), commandLine: commandLine)
-        if options.list {
-            return .init(
-                text: selected.map {
-                    "\($0.name) [occurrence \($0.occurrence)] "
-                        + "[\($0.unsupportedReason.map { "unsupported: \($0)" } ?? $0.execution!.rawValue)]"
-                }.joined(separator: "\n"),
-                document: nil,
-                outputURL: nil,
-                overwrite: false
-            )
-        }
-
-        let outputURL = options.output.map { URL(fileURLWithPath: $0) }
-        if let outputURL {
-            try MemoryDocument.preflightWrite(to: outputURL, overwrite: options.overwrite)
-        }
-        if BenchmarkRunner.isDebugBuild {
-            errorOutput?(
-                "warning: Criterion was compiled with DEBUG enabled; memory behavior may differ from release builds."
-            )
-        }
-
-        let executable = try WorkerProcess.Executable(url: executableURL)
+        let selected = try selection(manifest, options: options)
         var allocator: WorkerProcess.Executable?
         #if os(Linux)
             if selected.contains(where: { $0.execution != nil }) {
-                let library = executableURL.resolvingSymlinksInPath().deletingLastPathComponent()
+                let library = URL(fileURLWithPath: executable.path).deletingLastPathComponent()
                     .appendingPathComponent(interposerName)
                 let file = try? library.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey])
                 guard file?.isRegularFile == true else {
@@ -104,6 +105,35 @@ package enum MemoryCommand {
                 allocator = try WorkerProcess.Executable(url: library, label: "allocator library")
             }
         #endif
+        return Plan(manifest: manifest, selected: selected, executable: executable, allocator: allocator)
+    }
+
+    package static func collect(
+        _ plan: Plan,
+        options: BenchmarkArguments,
+        commandLine: [String],
+        metadata: BenchmarkCommandMetadata,
+        output: ((String) -> Void)?,
+        errorOutput: ((String) -> Void)?,
+        isolation _: isolated (any Actor)?
+    ) async throws -> BenchmarkCommandResult {
+        let provenance = try metadata.provenance(.init(), commandLine: commandLine)
+        let outputURL = options.output.map { URL(fileURLWithPath: $0) }
+        if let outputURL {
+            try MemoryDocument.preflightWrite(to: outputURL, overwrite: options.overwrite)
+        }
+        if BenchmarkRunner.isDebugBuild {
+            errorOutput?(
+                "warning: Criterion was compiled with DEBUG enabled; memory behavior may differ from release builds."
+            )
+        }
+
+        let executable = plan.executable
+        let manifest = plan.manifest
+        let selected = plan.selected
+        let allocator = plan.allocator
+        try executable.validate()
+        try allocator?.validate()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "criterion-memory-\(UUID().uuidString)",
             isDirectory: true
@@ -198,7 +228,6 @@ package enum MemoryCommand {
             provenance: provenance
         )
         return .init(
-            text: records.map(render).joined(separator: "\n"),
             document: document,
             outputURL: outputURL,
             overwrite: options.overwrite
@@ -206,22 +235,10 @@ package enum MemoryCommand {
     }
 
     package static func finish(_ result: BenchmarkCommandResult) {
-        if result.document == nil {
-            CommandOutput.standardOutput(result.text)
-        }
         let published = publish(result)
         if !result.succeeded || !published {
             exit(1)
         }
-    }
-
-    package static func fail(_ error: BenchmarkCommandError) -> Never {
-        if let diagnostic = error.diagnostic {
-            CommandOutput.standardError(diagnostic.text)
-            exit(diagnostic.status)
-        }
-        CommandOutput.standardError("error: \(error)")
-        exit(1)
     }
 
     static func render(_ record: MemoryBenchmarkRecord) -> String {
@@ -259,7 +276,7 @@ package enum MemoryCommand {
             CommandOutput.standardError("error: \(error)")
         }
 
-        guard let document = result.document else { return false }
+        let document = result.document
         let recovery = FileManager.default.temporaryDirectory.appendingPathComponent(
             "criterion-memory-recovery-\(UUID().uuidString).json"
         )

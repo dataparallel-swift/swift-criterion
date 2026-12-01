@@ -33,8 +33,8 @@ Use `BenchmarkRunner.runAsync` for mixed sync/async definitions; see the
 [async guide](Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) for caller
 isolation and typed failures. Save versioned evidence with the
 [persistence guide](Sources/Criterion/Criterion.docc/PersistingResults.md). The
-`CriterionCLI` interface builds one standalone executable with `timing` and
-`memory` subcommands. Start with the
+`CriterionCLI` interface builds a standalone executable that collects timing
+and memory by default. Start with the
 [executable tutorial](Sources/CriterionCLI/CriterionCLI.docc/StandaloneBenchmarks.md)
 or try the minimal example:
 
@@ -52,9 +52,9 @@ and tracked heap, and the other measures peak RSS without allocator hooks. On
 Linux, build the separate `CriterionMemoryInterposer` library for memory runs.
 
 ```sh
-scripts/run-example.sh --memory --list
-scripts/run-example.sh --memory --operations 10 --output memory.json
-scripts/run-example.sh --advanced --memory --filter sum --operations 10
+scripts/run-example.sh --only-timing --filter sum -o timing.json
+scripts/run-example.sh --only-memory --operations 10 -o memory.json
+scripts/run-example.sh --advanced --filter sum --operations 10 -o combined.json
 ```
 
 `CriterionMemory` provides current-process collection.

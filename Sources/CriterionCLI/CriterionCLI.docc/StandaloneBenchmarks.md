@@ -22,43 +22,53 @@ await BenchmarkCommand.main {
 The worker reconstructs the suite from the factory. Array creation happens in
 the selected benchmark's setup. Return the computed result from the operation.
 
-## Measure time
+## Collect timing and memory
 
 ```sh
 swift build -c release --product Benchmarks
-.build/release/Benchmarks timing --list
-.build/release/Benchmarks timing --smoke
-.build/release/Benchmarks timing --filter sum -o timing.json
+.build/release/Benchmarks --list
+.build/release/Benchmarks --smoke
 ```
 
-Timing calibrates each measurement in a fresh worker. `--smoke` executes
-the workload without collecting timing evidence. <doc:TimingCommand> describes
-worker policy, output views and publication recovery.
-
-## Measure allocation traffic and peak RSS
-
-On Linux, build the allocator library from the same package and into the same
-build directory.
+Listing and smoke need only the benchmark executable. On Linux, also
+build the allocator library for memory collection.
 
 ```sh
 swift build -c release --product CriterionMemoryInterposer
 ```
 
-Keep `libCriterionMemoryInterposer.so` beside the executable when deploying it.
-Rebuild the interposer after updating Criterion. Use the same build directory
-for the executable and library.
-The command loads the library only in the allocation worker. On macOS the
-allocation worker enables the built-in system allocator logger.
+Keep `libCriterionMemoryInterposer.so` beside the executable and rebuild both
+after updating Criterion. On macOS the allocation worker enables the built-in
+system allocator logger.
 
 ```sh
-.build/release/Benchmarks memory --filter sum --operations 100 -o memory.json
+.build/release/Benchmarks --filter sum -o run.json
 ```
+
+The command runs timing first and then measures allocation traffic and
+peak RSS in separate workers. Filtering a comparison selects the whole
+group for both passes. `--warmup` sets the unmeasured operation count for
+each pass. The JSON bundle keeps both documents and their
+provenance. If memory fails after timing finishes, the command exits nonzero
+and reports a recovery path. A recovery bundle contains any incomplete
+memory document alongside the completed timing. If a memory document could
+not be produced, recovery contains timing evidence.
+
+## Collect one kind of evidence
+
+```sh
+.build/release/Benchmarks --only-timing --filter sum -o timing.json
+.build/release/Benchmarks --only-memory --filter sum --operations 100 -o memory.json
+```
+
+Timing calibrates each measurement in a fresh worker. <doc:TimingCommand>
+describes worker policy, output views and publication recovery.
 
 Memory uses the same fixed operation count and warmup in an allocation worker
 and a separate RSS worker. Warmup defaults to one. `--warmup 0` skips it in both.
 Each record keeps allocation and RSS provenance independently.
 
-Pass `--occurrence` with the number from `memory --list` to select one
+Pass `--occurrence` with the number from `--only-memory --list` to select one
 declaration. `--timeout` limits each worker independently. If a worker fails,
 the command exits nonzero and their earlier completed pairs remain available
 in an incomplete document. Use `-o` to save JSON and `--force` to replace a
@@ -90,6 +100,5 @@ operations and async comparisons.
 
 ## Find options
 
-Use `Benchmarks --help` for subcommands and `Benchmarks timing --help` or
-`Benchmarks memory --help` for options. `swift build -c release --show-bin-path`
-prints the directory containing the built products.
+Use `Benchmarks --help` for command options. `swift build -c release
+--show-bin-path` prints the directory containing the built products.

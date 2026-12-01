@@ -5,11 +5,12 @@ Use saved timing and memory results to compare revisions or compiler versions.
 ## Collect a baseline and candidate
 
 Build the benchmark executable in release mode on each revision. Run the same
-workload on the same machine and save the outputs separately.
+workload on the same machine and save the outputs separately. This example
+collects timing.
 
 ```sh
-./baseline-benchmarks --output baseline.json
-./candidate-benchmarks --output candidate.json
+./baseline-benchmarks --only-timing --output baseline.json
+./candidate-benchmarks --only-timing --output candidate.json
 ```
 
 Keep qualified benchmark names stable across revisions. A name that appears

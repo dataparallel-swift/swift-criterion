@@ -37,10 +37,14 @@ public struct BenchmarkReportSource: Sendable {
         case "criterion-memory":
             timing = nil
             memory = try MemoryDocument.decode(data)
-        case "criterion-bundle":
-            let bundle = try decoder.decode(BundlePayload.self, from: data)
-            timing = bundle.timing
-            memory = bundle.memory
+        case BenchmarkResultBundle.documentKind:
+            do {
+                let bundle = try decoder.decode(BenchmarkResultBundle.self, from: data)
+                timing = bundle.timing
+                memory = bundle.memory
+            } catch {
+                throw BenchmarkPlotError(String(describing: error))
+            }
         case let kind?:
             throw BenchmarkPlotError("unknown report document kind: \(kind)")
         }
@@ -65,35 +69,6 @@ public struct BenchmarkReportSource: Sendable {
     }
 
     private struct Header: Decodable { let kind: String? }
-
-    private struct BundlePayload: Decodable {
-        let timing: BenchmarkDocument
-        let memory: MemoryDocument
-
-        enum CodingKeys: CodingKey { case schemaVersion, timing, memory }
-
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            let version = try container.decode(Int.self, forKey: .schemaVersion)
-            guard version == 1 else {
-                throw BenchmarkPlotError("unsupported result bundle schema version: \(version)")
-            }
-
-            do {
-                guard try container.decode(Header.self, forKey: .timing).kind == nil else {
-                    throw BenchmarkPlotError("expected a standalone timing document")
-                }
-                timing = try container.decode(BenchmarkDocument.self, forKey: .timing)
-            } catch {
-                throw BenchmarkPlotError("invalid timing document in result bundle: \(error)")
-            }
-            do {
-                memory = try container.decode(MemoryDocument.self, forKey: .memory)
-            } catch {
-                throw BenchmarkPlotError("invalid memory document in result bundle: \(error)")
-            }
-        }
-    }
 }
 
 /// Selects shared measurement kinds and evaluates each using its own comparison rules.

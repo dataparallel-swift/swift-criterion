@@ -1,11 +1,11 @@
 # Control timing execution and result publication
 
-Choose the worker policy, output view and publication behavior of the timing
-subcommand.
+Choose the worker policy, output view and publication behavior of timing
+collection.
 
 ## Choose output and progress
 
-`Benchmarks timing --help` prints the generated option list. Use either
+`Benchmarks --help` prints the generated option list. Use either
 `--samples 10` or `--samples=10`. If a single-value option appears more than
 once, the last value wins. Repeat `--filter` to select names matching any
 requested substring. A match on any qualified comparison member selects the
@@ -14,7 +14,7 @@ selection and executes the selected definitions in-process.
 The executable exits with status 64 for usage errors and 1 for execution or
 publication failure.
 
-A full timing run launches one fresh process per independent measurement or
+A full timing pass launches one fresh process per independent measurement or
 matched comparison, sequentially. Use `--in-process` to run the selection in one
 process, including under a debugger or profiler that does not follow child
 processes.

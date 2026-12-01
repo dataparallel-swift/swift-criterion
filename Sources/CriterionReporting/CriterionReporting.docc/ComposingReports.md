@@ -36,7 +36,8 @@ uses the same enlarged hover targets and specifications as <doc:PlottingResults>
 
 ## Save timing and memory in one JSON file
 
-Collect timing and memory separately, then assemble the saved results with jq:
+The benchmark executable's default run saves both kinds with
+`--output run.json`. To assemble separately collected results, use jq:
 
 ```sh
 jq -n --slurpfile timing timing.json --slurpfile memory memory.json \

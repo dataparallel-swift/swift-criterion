@@ -135,6 +135,7 @@ let package = Package(
             name: "CriterionPackageTests",
             dependencies: [
                 "Criterion",
+                "CriterionCommandSupport",
                 "CriterionReporting",
                 "CriterionTimingCommand",
             ],

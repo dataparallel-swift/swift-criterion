@@ -34,6 +34,15 @@ extension TimingCommand {
         }
 
         guard let document = result.document else { return false }
+        recover(document, temporaryDirectory: temporaryDirectory, errorOutput: errorOutput)
+        return false
+    }
+
+    package static func recover(
+        _ document: BenchmarkDocument,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        errorOutput: (String) -> Void
+    ) {
         let recovery = temporaryDirectory.appendingPathComponent("criterion-recovery-\(UUID().uuidString).json")
         do {
             try document.write(to: recovery)
@@ -49,6 +58,5 @@ extension TimingCommand {
                 errorOutput("error: benchmark JSON could not be encoded: \(error)")
             }
         }
-        return false
     }
 }

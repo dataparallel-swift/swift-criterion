@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import Criterion
+import CriterionCommandSupport
 @testable import CriterionTimingCommand
 import Foundation
 import Testing
@@ -55,6 +56,11 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
 @Test func commandParserRejectsMalformedAndConflictingOptions() throws {
     for arguments in [
         ["--unknown"],
+        ["--only-timing", "--only-memory"],
+        ["--only-memory", "--smoke"],
+        ["--only-memory", "--samples", "5"],
+        ["--only-timing", "--operations", "5"],
+        ["--occurrence", "1"],
         ["--force"],
         ["--list", "--force", "--output", "a.json"],
         ["--smoke", "--force", "--output", "a.json"],
@@ -109,7 +115,7 @@ func commandRejectsMissingOutputParentBeforeSetup() async throws {
     )
     #expect(listing.document == nil)
     let help = try await TimingCommand.run(suite, arguments: ["--samples=40", "--help"])
-    #expect(help.text.contains("USAGE: timing") && help.text.contains("--round-seed"))
+    #expect(help.text.contains("USAGE: benchmarks") && help.text.contains("--round-seed"))
     let usage = BenchmarkArguments.helpMessage(columns: 80)
     // Help keeps a discussion line intact only if it is shorter than 80 columns.
     #expect(usage.contains(BenchmarkArguments.configuration.discussion))

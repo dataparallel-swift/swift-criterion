@@ -29,11 +29,11 @@ The following layers separate workload definitions from execution and process po
 
 - `Criterion` contains benchmark definitions and groups, library execution,
   calibration and scheduling, statistics, and timing/memory evidence types.
-- `CriterionCLI` routes one executable to the timing and memory commands and
-  their worker modes. `CriterionTimingCommand` owns timing argument parsing,
-  selection, rendering/persistence and exit status. Library calls take explicit configuration
-  and return structured results without reading process arguments or requiring
-  files or process exit.
+- `CriterionCLI` coordinates timing and memory passes and publishes their
+  combined result. `CriterionTimingCommand` selects timing units, coordinates
+  their collection and renders the results. Library calls take explicit
+  configuration and return structured results without reading process arguments
+  or requiring files or process exit.
 - `CriterionMemory` provides fixed-count current-process memory collection.
   `CriterionMemoryCommand` runs allocation and RSS workers and publishes
   completed pairs. Both reuse the backend-independent `CriterionAllocation`
@@ -45,8 +45,8 @@ The following layers separate workload definitions from execution and process po
   Reporting depends on
   Criterion, without allocator instrumentation or a renderer linked into collectors.
   See [plotting setup and design](PLOTTING.md).
-- `CriterionCommandSupport` shares command provenance and adapts ArgumentParser
-  diagnostics for the embedded timing and memory commands. Package-only Criterion
+- `CriterionCommandSupport` owns the benchmark executable's argument definitions,
+  parsing diagnostics, and shared command provenance. Package-only Criterion
   interfaces reuse prepared operation loops, fixture cleanup, file publication,
   and the duration and ratio precision shared by the command line and HTML report.
 - A consumer owns its kernels and fixtures and supplies a suite factory to a

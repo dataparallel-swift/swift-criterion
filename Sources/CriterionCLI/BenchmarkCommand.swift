@@ -18,6 +18,7 @@ import Criterion
 import CriterionCommandSupport
 import CriterionMemoryCommand
 import CriterionTimingCommand
+import Foundation
 #if os(macOS)
     import CCriterionMemory
     import Darwin
@@ -28,11 +29,11 @@ import CriterionTimingCommand
 /// Build evidence stamped by the benchmark executable.
 public typealias BenchmarkCommandMetadata = CriterionCommandSupport.BenchmarkCommandMetadata
 
-/// Standalone command with timing and memory subcommands over one suite.
+/// Standalone command that collects timing and memory from one suite.
 public enum BenchmarkCommand {
     /// Dispatches the command or an internal worker on the caller's isolation.
-    /// Each fresh process must reconstruct the same suite. On Linux the memory
-    /// subcommand loads the separately built `CriterionMemoryInterposer` product
+    /// Each fresh process must reconstruct the same suite. On Linux the allocation
+    /// worker loads the separately built `CriterionMemoryInterposer` product
     /// from beside the executable for allocation collection.
     public static func main(
         _ makeSuite: () throws -> BenchmarkSuite,
@@ -71,51 +72,20 @@ public enum BenchmarkCommand {
                 exit(0)
             }
 
-            let mode: Mode? = try EmbeddedCommandName.withExecutable(commandLine[0]) {
+            let options = try EmbeddedCommandName.withExecutable(commandLine[0]) {
                 do {
-                    var command = try Root.parseAsRoot(arguments.isEmpty ? ["--help"] : arguments)
-                    switch command {
-                    case let options as BenchmarkArguments: return .timing(options)
-                    case let options as MemoryArguments: return .memory(options)
-                    default:
-                        try command.run()
-                        return nil
-                    }
+                    return try BenchmarkArguments.parse(arguments)
                 } catch {
-                    throw CommandArgumentDiagnostic(error, for: Root.self)
+                    throw CommandArgumentDiagnostic(error, for: BenchmarkArguments.self)
                 }
             }
-
-            guard let mode else { return }
-            let suite = try makeSuite()
-            switch mode {
-            case let .timing(options):
-                let result = try await TimingCommand.collect(
-                    suite,
-                    options: options,
-                    commandLine: commandLine,
-                    metadata: metadata,
-                    output: CommandOutput.standardOutput,
-                    errorOutput: CommandOutput.standardError,
-                    standalone: true,
-                    isolation: isolation
-                )
-                TimingCommand.finish(result)
-            case let .memory(options):
-                let command = Task {
-                    try await MemoryCommand.collect(
-                        suite,
-                        options: options,
-                        executableURL: WorkerProcess.currentExecutable(),
-                        commandLine: commandLine,
-                        metadata: metadata,
-                        output: CommandOutput.standardOutput,
-                        errorOutput: CommandOutput.standardError,
-                        isolation: isolation
-                    )
-                }
-                try await MemoryCommand.finish(WorkerProcess.waitForCommand(command))
-            }
+            try await run(
+                makeSuite(),
+                options: options,
+                commandLine: commandLine,
+                metadata: metadata,
+                isolation: isolation
+            )
         } catch let diagnostic as CommandArgumentDiagnostic {
             if diagnostic.status == 0 {
                 CommandOutput.standardOutput(diagnostic.text)
@@ -124,19 +94,175 @@ public enum BenchmarkCommand {
                 exit(diagnostic.status)
             }
         } catch let error as EmptySelection {
-            CommandOutput.standardError(Root.diagnostic(error, executable: commandLine[0]))
-            exit(ExitCode.validationFailure.rawValue)
-        } catch let error as CriterionTimingCommand.BenchmarkCommandError {
-            CommandOutput.standardError(error.diagnostic.text)
-            exit(error.diagnostic.status)
-        } catch let error as CriterionMemoryCommand.BenchmarkCommandError {
-            MemoryCommand.fail(error)
+            let diagnostic = EmbeddedCommandName.withExecutable(commandLine[0]) {
+                CommandArgumentDiagnostic(ValidationError(error.message), for: BenchmarkArguments.self)
+            }
+            CommandOutput.standardError(diagnostic.text)
+            exit(diagnostic.status)
         } catch is CancellationError {
             CommandOutput.standardError("error: interrupted")
             exit(1)
         } catch {
             CommandOutput.standardError("error: \(error)")
             exit(1)
+        }
+    }
+
+    private static func run(
+        _ suite: BenchmarkSuite,
+        options: BenchmarkArguments,
+        commandLine: [String],
+        metadata: BenchmarkCommandMetadata,
+        isolation: isolated (any Actor)?
+    ) async throws {
+        if options.list, options.mode == .memory {
+            try CommandOutput.standardOutput(MemoryCommand.list(suite, options: options))
+            return
+        }
+        if options.list || options.smoke || options.mode == .timing {
+            let executable: WorkerProcess.Executable? = if options.list || options.smoke || options.inProcess {
+                nil
+            } else {
+                try WorkerProcess.Executable(url: WorkerProcess.currentExecutable())
+            }
+            try await TimingCommand.finish(TimingCommand.collect(
+                suite,
+                options: options,
+                commandLine: commandLine,
+                metadata: metadata,
+                output: CommandOutput.standardOutput,
+                errorOutput: CommandOutput.standardError,
+                executable: executable,
+                isolation: isolation
+            ))
+            return
+        }
+
+        let executable = try WorkerProcess.Executable(url: WorkerProcess.currentExecutable())
+        let memory = try MemoryCommand.prepare(suite, options: options, executable: executable)
+        if options.mode == .memory {
+            try await MemoryCommand.finish(collectMemory(
+                memory,
+                options: options,
+                commandLine: commandLine,
+                metadata: metadata,
+                isolation: isolation
+            ))
+            return
+        }
+        try await collectBoth(
+            suite,
+            memory: memory,
+            executable: executable,
+            options: options,
+            commandLine: commandLine,
+            metadata: metadata,
+            isolation: isolation
+        )
+    }
+
+    private static func collectMemory(
+        _ plan: MemoryCommand.Plan,
+        options: BenchmarkArguments,
+        commandLine: [String],
+        metadata: BenchmarkCommandMetadata,
+        isolation: isolated (any Actor)?
+    ) async throws -> CriterionMemoryCommand.BenchmarkCommandResult {
+        let command = Task {
+            try await MemoryCommand.collect(
+                plan,
+                options: options,
+                commandLine: commandLine,
+                metadata: metadata,
+                output: CommandOutput.standardOutput,
+                errorOutput: CommandOutput.standardError,
+                isolation: isolation
+            )
+        }
+        return try await WorkerProcess.waitForCommand(command)
+    }
+
+    private static func collectBoth(
+        _ suite: BenchmarkSuite,
+        memory plan: MemoryCommand.Plan,
+        executable: WorkerProcess.Executable,
+        options: BenchmarkArguments,
+        commandLine: [String],
+        metadata: BenchmarkCommandMetadata,
+        isolation: isolated (any Actor)?
+    ) async throws {
+        let destination = options.output.map { URL(fileURLWithPath: $0) }
+        if let destination {
+            try BenchmarkFilePublication.preflight(to: destination, overwrite: options.overwrite)
+        }
+        // Both collectors return evidence without publishing separate files.
+        var passOptions = options
+        passOptions.output = nil
+        passOptions.overwrite = false
+
+        CommandOutput.standardOutput("Timing")
+        let timing = try await TimingCommand.collect(
+            suite,
+            options: passOptions,
+            commandLine: commandLine,
+            metadata: metadata,
+            output: CommandOutput.standardOutput,
+            errorOutput: CommandOutput.standardError,
+            executable: executable,
+            isolation: isolation
+        )
+        // Listing and smoke exit before entering combined collection.
+        let timingDocument = timing.document!
+        let memory: CriterionMemoryCommand.BenchmarkCommandResult
+        do {
+            CommandOutput.standardOutput("Memory")
+            memory = try await collectMemory(
+                plan,
+                options: passOptions,
+                commandLine: commandLine,
+                metadata: metadata,
+                isolation: isolation
+            )
+        } catch {
+            TimingCommand.recover(timingDocument, errorOutput: CommandOutput.standardError)
+            throw error
+        }
+        let bundle = BenchmarkResultBundle(timing: timingDocument, memory: memory.document)
+        if !memory.succeeded {
+            recover(bundle)
+            exit(1)
+        }
+        if let destination {
+            do {
+                try BenchmarkFilePublication.write(bundle.json(), to: destination, overwrite: options.overwrite)
+                CommandOutput.standardOutput("JSON: \(destination.path)")
+            } catch {
+                CommandOutput.standardError("error: \(BenchmarkPublicationError(destination: destination, underlying: error))")
+                recover(bundle)
+                exit(1)
+            }
+        }
+    }
+
+    private static func recover(_ bundle: BenchmarkResultBundle) {
+        let data: Data
+        do {
+            data = try bundle.json()
+        } catch {
+            CommandOutput.standardError("error: benchmark bundle could not be encoded: \(error)")
+            return
+        }
+        let recovery = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "criterion-bundle-recovery-\(UUID().uuidString).json"
+        )
+        do {
+            try BenchmarkFilePublication.write(data, to: recovery)
+            CommandOutput.standardError("Benchmark bundle JSON recovered to: \(recovery.path)")
+        } catch {
+            CommandOutput.standardError("error: recovery file could not be saved: \(error)")
+            CommandOutput.standardError("----- BEGIN CRITERION BUNDLE JSON -----")
+            CommandOutput.standardError(String(decoding: data, as: UTF8.self))
+            CommandOutput.standardError("----- END CRITERION BUNDLE JSON -----")
         }
     }
 
@@ -157,31 +283,5 @@ public enum BenchmarkCommand {
         isolation: isolated (any Actor)? = #isolation
     ) async {
         await main({ try BenchmarkSuite(benchmarks: benchmarks) }, metadata: metadata, isolation: isolation)
-    }
-}
-
-private enum Mode {
-    case timing(BenchmarkArguments)
-    case memory(MemoryArguments)
-}
-
-private struct Root: ParsableCommand {
-    static var configuration: CommandConfiguration {
-        CommandConfiguration(
-            commandName: EmbeddedCommandName.current ?? "benchmarks",
-            abstract: "Measure benchmark timing and memory in isolated processes.",
-            subcommands: [BenchmarkArguments.self, MemoryArguments.self]
-        )
-    }
-
-    /// Formats a selection failure like ArgumentParser's validation errors. Those
-    /// carry the parsed subcommand; an error after parsing would show root usage.
-    static func diagnostic(_ error: EmptySelection, executable: String) -> String {
-        EmbeddedCommandName.withExecutable(executable) {
-            let names = [configuration.commandName, error.command.configuration.commandName].compactMap { $0 }
-            let usage = usageString(for: error.command).replacingOccurrences(of: "\n", with: "\n       ")
-            return "Error: \(error.message)\nUsage: \(usage)\n"
-                + "  See '\(names.joined(separator: " ")) --help' for more information."
-        }
     }
 }

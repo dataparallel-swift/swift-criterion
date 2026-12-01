@@ -151,12 +151,12 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     try #require(compiled.status == 0, "Command consumer build failed: \(compiled.output)")
     let bin = try invoke(build + ["--show-bin-path"])
     let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/CommandConsumer"
-    let timing = [executable, "timing"]
+    let timing = [executable, "--only-timing"]
 
     let listed = try invoke(timing + ["--list"], environment: ["CRITERION_FORBID_SETUP": "1"])
     #expect(listed.status == 0 && listed.output.contains("gpu [unsupported:"))
     let help = try invoke(timing + ["--samples=40", "-h"], environment: ["CRITERION_FORBID_SETUP": "1"])
-    #expect(help.status == 0 && help.output.contains("USAGE: CommandConsumer timing") && help.output.contains("--target-ms"))
+    #expect(help.status == 0 && help.output.contains("USAGE: CommandConsumer") && help.output.contains("--target-ms"))
     let completion = try invoke(
         [executable, "--generate-completion-script=zsh"],
         environment: ["CRITERION_FORBID_SETUP": "1"]
@@ -174,18 +174,20 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     ] {
         let link = names.appendingPathComponent(name)
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: executable)
-        for arguments in [["--generate-completion-script=zsh"], ["timing", "--generate-completion-script=zsh"]] {
-            let script = try invoke([link.path] + arguments, environment: ["CRITERION_FORBID_SETUP": "1"])
-            #expect(script.status == 0 && script.output.hasPrefix("#compdef \(expected)\n"), "\(name) \(arguments)")
-        }
+        let script = try invoke([link.path, "--generate-completion-script=zsh"], environment: ["CRITERION_FORBID_SETUP": "1"])
+        #expect(script.status == 0 && script.output.hasPrefix("#compdef \(expected)\n"), "\(name)")
     }
     let filtered = try invoke(timing + ["--filter", "gpu", "--smoke"], environment: ["CRITERION_FORBID_SETUP": "1"])
     #expect(filtered.status == 0 && filtered.output.contains("0 cases, 1 unsupported"))
     let invalid = try invoke(timing + ["--invalid"])
     #expect(invalid.status == 64 && invalid.output.contains("Unknown option") && invalid.output.contains("Usage:"))
-    // Selection fails after parsing; its usage must still name the subcommand.
+    let conflictingModes = try invoke(
+        timing + ["--only-memory"], environment: ["CRITERION_FORBID_SETUP": "1"]
+    )
+    #expect(conflictingModes.status == 64 && conflictingModes.output.contains("Choose one of --only-timing and --only-memory"))
+    // Selection fails after parsing but should still print usage.
     let unselected = try invoke(timing + ["--list", "--filter", "absent"], environment: ["CRITERION_FORBID_SETUP": "1"])
-    #expect(unselected.status == 64 && unselected.output.contains("See 'CommandConsumer timing --help'"))
+    #expect(unselected.status == 64 && unselected.output.contains("See 'CommandConsumer --help'"))
     #expect(
         unselected.output.split(separator: "\n")
             == ["Error: no benchmark cases selected"] + invalid.output.split(separator: "\n").dropFirst()
@@ -198,7 +200,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
             && !invalidSamples.output.contains("setup must not run")
     )
 
-    let arguments = ["timing", "--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
+    let arguments = ["--only-timing", "--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
     let output = scratch.appendingPathComponent("success.json")
     let measured = try invokeStreamingCommand([executable] + arguments + ["--output", output.path], scratch: scratch)
     try #require(measured.status == 0, "Command failed: \(measured.output)")
@@ -531,7 +533,7 @@ func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
     try #require(build.status == 0, "Example build failed: \(build.output)")
     let bin = try invoke(["swift", "build"] + common + ["--show-bin-path"])
     let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/Benchmarks"
-    let timing = [executable, "timing"]
+    let timing = [executable, "--only-timing"]
 
     let output = scratch.appendingPathComponent("example.json")
     let result = try invoke(timing + [
@@ -583,4 +585,21 @@ func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
         #expect(identities.count == 1)
         #expect(identities.contains(selectedDocument.provenance.identity) == flags.contains("--in-process"))
     }
+
+    #if os(Linux)
+        let interposer = try invoke(["swift", "build"] + common + ["--product", "CriterionMemoryInterposer"])
+        try #require(interposer.status == 0, "Example interposer build failed: \(interposer.output)")
+    #endif
+    let combinedOutput = scratch.appendingPathComponent("combined.json")
+    let combined = try invoke([
+        executable, "--filter", contender, "--samples", "5", "--target-ms", "0.001", "--resamples", "10",
+        "--max-iterations", "10", "--output", combinedOutput.path,
+    ])
+    try #require(combined.status == 0, "Combined comparison failed: \(combined.output)")
+    let data = try Data(contentsOf: combinedOutput)
+    _ = try BenchmarkReportSource(name: "combined.json", data: data)
+    let bundle = try JSONDecoder().decode(BenchmarkResultBundle.self, from: data)
+    #expect(bundle.timing.benchmarks.map(\.name) == members.map(\.name))
+    #expect(bundle.timing.comparisons.first?.rounds.count == 5)
+    #expect(bundle.memory.records.map(\.descriptor.name) == members.map(\.name))
 }

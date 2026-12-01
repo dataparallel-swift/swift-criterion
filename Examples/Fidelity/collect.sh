@@ -247,15 +247,15 @@ while read -r kind configuration kernel repetition; do
       fixed/criterion/memory)
         FIDELITY_KERNEL="${kernel}" "${LAUNCH}" "${directory}/external.jsonl" -- "${MEMORY_LINK_PROBE}" ;;
       harness/criterion/timing | compare/criterion/timing)
-        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" timing --filter "${kernel}" --output "${directory}/criterion.json" ;;
+        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" --only-timing --filter "${kernel}" --output "${directory}/criterion.json" ;;
       memory/criterion/memory)
-        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" memory \
+        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" --only-memory \
           --filter "${kernel}" \
           --operations "$(fixed_operations "${kernel}")" \
           --output "${directory}/criterion-memory.json" ;;
       suite/criterion/timing)
         # Select independent kernels in declaration order.
-        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" timing \
+        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" --only-timing \
           --filter control/ \
           --filter heat/ \
           --filter alloc/ \

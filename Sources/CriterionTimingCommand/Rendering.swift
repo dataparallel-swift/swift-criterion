@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import Criterion
+import CriterionCommandSupport
 import Foundation
 
 extension TimingCommand {

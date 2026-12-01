@@ -285,6 +285,18 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
     #expect(html.contains("Download bundle JSON") && !html.contains("Download source JSON"))
 }
 
+@Test func collectedBundleUsesTheSameShapeAsSeparateDocuments() throws {
+    let timing = try unsupportedTiming()
+    let memory = try reportMemory()
+    let assembled = try bundle(timing: timing.json(), memory: memory.json())
+    let data = try BenchmarkResultBundle(timing: timing, memory: memory).json()
+    let encoded = try JSONSerialization.jsonObject(with: data)
+    #expect(
+        try JSONSerialization.data(withJSONObject: encoded, options: .sortedKeys)
+            == JSONSerialization.data(withJSONObject: assembled, options: .sortedKeys)
+    )
+}
+
 @Test func reportBundlesRejectInvalidMembers() throws {
     let valid = try bundle(timing: unsupportedTiming().json(), memory: reportMemory().json())
     // A missing member is a missing key, not a null value. Swift 6.3 runtimes describe

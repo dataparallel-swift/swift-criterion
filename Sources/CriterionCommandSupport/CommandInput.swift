@@ -32,15 +32,11 @@ package enum EmbeddedCommandName {
     }
 }
 
-/// No declaration matched the selected filters. The executable renders usage
-/// for the subcommand that was invoked.
+/// No declaration matched the selected filters.
 package struct EmptySelection: Error {
-    package let command: any ParsableCommand.Type
     package let message = "no benchmark cases selected"
 
-    package init(_ command: any ParsableCommand.Type) {
-        self.command = command
-    }
+    package init() {}
 }
 
 package struct CommandArgumentDiagnostic: Error {

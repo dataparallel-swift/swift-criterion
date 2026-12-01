@@ -249,7 +249,8 @@ consumer and subprocess checks. On macOS `--native` uses the selected host Swift
 interposition cannot alter their behavior. The driver uses Swift/Foundation and
 requires no Python installation. Keep the C backend checks as an independent gate.
 
-The introductory example builds one `Benchmarks` executable. Use
-`scripts/run-example.sh --memory` to build the Linux interposer and run the
-memory subcommand. `--advanced` selects the comparison example. Use
+The introductory example builds one `Benchmarks` executable.
+`scripts/run-example.sh` builds the Linux interposer for memory collection.
+Pass `--only-memory` or `--only-timing` for one kind of evidence. Pass
+`--advanced` first to select the comparison example. Use
 `scripts/build-docs.sh --serve --module CriterionCLI` for the unified guide.
