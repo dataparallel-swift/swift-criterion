@@ -28,6 +28,10 @@ ignored when the command starts, such as SIGHUP under `nohup`, stays ignored.
 Interruption and detected executable rebuilds stop collection without
 publishing a document.
 
+`--target-ms` sets the calibration threshold for the largest batch.
+Calibration may overshoot it or stop below it at a configured limit.
+Sample duration and total run time can exceed the threshold.
+
 The command writes “Running …” status to stderr and streams each completed
 benchmark's result to stdout once. A comparison delivers its member timings and
 ratios together after the whole group finishes teardown. Writes are immediate,

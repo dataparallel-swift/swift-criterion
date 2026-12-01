@@ -22,32 +22,13 @@ package struct BenchmarkArguments: ParsableCommand {
             commandName: EmbeddedCommandName.current ?? "benchmarks",
             abstract: "Measure benchmark timing and memory in separate workers.",
             discussion: """
-            By default, run timing first, then allocation and peak RSS. Use
-            --only-timing or --only-memory for a standalone result instead.
-            On Linux, memory uses the allocator library beside the executable.
+            Run timing and memory by default. Save both in one JSON file with -o PATH.
+            Use --only-timing or --only-memory to collect one kind of evidence.
+            Use --list to preview the selection or --smoke for a quick execution check.
 
-            Calibration can overshoot the threshold or stop below it at a configured limit.
-            Sample durations and total run time are not bounded by --target-ms.
-
-            Timing runs use one fresh process per independent measurement or
-            matched comparison. If any comparison member is unsupported, each supported
-            member is measured independently. A filter that matches any comparison member
-            selects the whole comparison. Use --in-process under a debugger or profiler
-            that ignores child processes.
-
-            Completed results stream once to stdout. Running status and DEBUG warnings
-            use stderr. Comparison results arrive together after the group completes.
-
-            Choose one of --compact and --detailed. These affect only human-readable
-            timing output. Detailed percentiles describe batch averages, not individual
-            invocation latencies.
-
-            Memory uses fixed operation counts. Allocation traffic includes output
-            destruction. Peak RSS includes startup, setup and warmup and is read
-            in a separate clean worker before teardown.
-
-            Publication failure exits nonzero. Complete JSON is saved to a recovery file
-            in the system temporary directory, or printed to stderr if recovery fails.
+            A filter matching a comparison member selects the whole group for timing
+            and combined runs. On Linux, memory requires libCriterionMemoryInterposer.so
+            beside the executable.
             """
         )
     }

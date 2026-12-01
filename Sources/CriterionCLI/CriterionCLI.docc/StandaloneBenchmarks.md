@@ -50,9 +50,10 @@ peak RSS in separate workers. Filtering a comparison selects the whole
 group for both passes. `--warmup` sets the unmeasured operation count for
 each pass. The JSON bundle keeps both documents and their
 provenance. If memory fails after timing finishes, the command exits nonzero
-and reports a recovery path. A recovery bundle contains any incomplete
-memory document alongside the completed timing. If a memory document could
-not be produced, recovery contains timing evidence.
+and recovers the completed timing with any incomplete memory document. If
+publishing fails, recovery includes both completed documents. The command
+prints the temporary file path, or prints the JSON on stderr if writing
+the recovery file also fails.
 
 ## Collect one kind of evidence
 
@@ -66,6 +67,8 @@ describes worker policy, output views and publication recovery.
 
 Memory uses the same fixed operation count and warmup in an allocation worker
 and a separate RSS worker. Warmup defaults to one. `--warmup 0` skips it in both.
+Allocation traffic includes destruction of each operation's result. Peak RSS
+includes process startup, setup and warmup, and is read before teardown.
 Each record keeps allocation and RSS provenance independently.
 
 Pass `--occurrence` with the number from `--only-memory --list` to select one
