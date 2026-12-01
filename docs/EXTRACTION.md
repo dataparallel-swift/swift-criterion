@@ -90,7 +90,7 @@ new implementation, with no additional code copied from sibling projects.
 ## Plotting preparation
 
 The prototype's Gaussian bandwidth policy and ECDF interpretation informed the
-`CriterionReporting` preparation code. No SVG renderer, phase/topology model,
+`CriterionTool` preparation code. No SVG renderer, phase/topology model,
 campaign grouping or sibling executable is imported. Criterion delegates drawing
 to separately installed vl-convert 1.9.0 / Vega-Lite 6.1; generated specifications
 retain the source document's occurrence identity and statistical availability.

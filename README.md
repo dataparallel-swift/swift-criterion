@@ -62,10 +62,11 @@ scripts/run-example.sh --only-memory --operations 10 -o memory.json
 scripts/run-example.sh --advanced --filter sum --operations 10 -o combined.json
 ```
 
-`CriterionReporting` and the `criterion-plot` executable generate single-run
-KDE/ECDF, fitted-time, residual and sample-order diagnostics from saved timing
-JSON. Export editable Vega-Lite specifications, SVG, or bundled per-chart HTML.
-See the [plotting guide](Sources/CriterionReporting/CriterionReporting.docc/PlottingResults.md)
+Build the saved-results tool with `swift build -c release --product criterion`.
+Use `criterion plot` to generate KDE/ECDF, fitted-time, residual and sample-order
+diagnostics from saved timing JSON. Export editable Vega-Lite specifications,
+SVG, or bundled per-chart HTML.
+See the [plotting guide](Sources/CriterionTool/CriterionTool.docc/PlottingResults.md)
 and [renderer setup](docs/PLOTTING.md). See the
 [architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md), and the
 [contributor guide](docs/DEVELOPMENT.md).
@@ -76,15 +77,15 @@ Generate an offline interactive report from saved timing and memory evidence:
 scripts/run-report.sh timing.json memory.json --output report.html
 ```
 
-See [HTML report composition](Sources/CriterionReporting/CriterionReporting.docc/ComposingReports.md)
+See [HTML report composition](Sources/CriterionTool/CriterionTool.docc/ComposingReports.md)
 for named groups, downloadable evidence and interpretation. Report generation uses
 the [pinned plotting renderer](docs/PLOTTING.md); recipients only need a browser.
 
-Use `criterion-compare baseline.json candidate.json` to compare saved timing and
+Use `criterion compare baseline.json candidate.json` to compare saved timing and
 memory runs across branches, compiler versions or releases. Inputs may be
-standalone results or timing/memory bundles. Use `criterion-report --compare` to
+standalone results or timing/memory bundles. Use `criterion report --compare` to
 share the same comparison as HTML. See the
-[saved run comparison guide](Sources/CriterionReporting/CriterionReporting.docc/ComparingSavedRuns.md).
+[saved run comparison guide](Sources/CriterionTool/CriterionTool.docc/ComparingSavedRuns.md).
 
 ## Command-line conventions
 
@@ -98,15 +99,15 @@ publication failures exit with status 1.
 ## Shell completion
 
 Generate a completion script for the command name you use in your shell.
-With `criterion-plot` on `PATH` and Zsh completion initialized, this loads
+With `criterion` on `PATH` and Zsh completion initialized, this loads
 completion for the current session.
 
 ```sh
-source <(criterion-plot --generate-completion-script zsh)
+source <(criterion --generate-completion-script zsh)
 ```
 
-Use Tab after `criterion-plot` to find JSON input files, then after the input
-to find directories. `criterion-report` and `criterion-compare` also complete
+Use Tab after `criterion plot` to find JSON input files, then after the input
+to find directories. `criterion report` and `criterion compare` also complete
 JSON inputs. Use `bash` or `fish` in place of `zsh` when generating for those
 shells. Generate a script for each benchmark executable you use. Its
 installed name determines which command the shell completes. Names that

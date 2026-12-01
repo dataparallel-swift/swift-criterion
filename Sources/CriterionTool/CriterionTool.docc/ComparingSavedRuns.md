@@ -22,12 +22,12 @@ measure the same operation with equivalent inputs.
 From the Swift Criterion checkout, run:
 
 ```sh
-swift run -c release criterion-compare baseline.json candidate.json
-swift run -c release criterion-report --compare baseline.json candidate.json \
+swift run -c release criterion compare baseline.json candidate.json
+swift run -c release criterion report --compare baseline.json candidate.json \
   --output comparison.html
 ```
 
-The terminal command needs only the two files. Run `criterion-compare --help`
+The terminal command needs only the two files. Run `criterion compare --help`
 to see its usage. Put `--` before the two paths if either starts with a dash.
 The HTML report includes download links to both and renders a ratio chart if
 the pinned `vl-convert` is available on `PATH` or supplied with `--renderer`.
@@ -43,16 +43,15 @@ repeat the comparison with fresh runs.
 Rows also show which names were added, removed, unsupported or ambiguous.
 If you can collect both implementations in one suite, the
 [matched-round guide](../../Criterion/Criterion.docc/ComparingBenchmarks.md)
-describes how to interleave their measurements. See
-``BenchmarkRunComparison`` for the Swift API.
+describes how to interleave their measurements.
 
 ## Compare memory evidence
 
 Pass the saved memory JSON files to the same commands in baseline-first order.
 
 ```sh
-criterion-compare baseline-memory.json candidate-memory.json
-criterion-report --compare baseline-memory.json candidate-memory.json -o memory-comparison.html
+criterion compare baseline-memory.json candidate-memory.json
+criterion report --compare baseline-memory.json candidate-memory.json -o memory-comparison.html
 ```
 
 Each row reports exact observed counts or bytes and the change from baseline to
@@ -60,17 +59,16 @@ candidate. Each side pairs an allocation worker with a separate RSS worker.
 Peak RSS includes startup, setup and warmup of the RSS worker. Changes require
 matching operation counts, warmup and execution mode. Allocation and heap
 changes require matching allocator backends. RSS changes require matching RSS
-sources. Heap metrics
-appear where the collector recorded them. Completed cases from an incomplete
-run are available alongside the failed and unattempted cases.
+sources. Heap metrics appear where the collector recorded them. Completed cases
+from an incomplete run appear alongside failed and unattempted cases.
 
 ## Compare bundles
 
 Assemble a bundle for each revision as shown in <doc:ComposingReports>, then run:
 
 ```sh
-criterion-compare baseline.json candidate.json
-criterion-report --compare baseline.json candidate.json -o comparison.html
+criterion compare baseline.json candidate.json
+criterion report --compare baseline.json candidate.json -o comparison.html
 ```
 
 The comparison presents timing and memory separately with their own provenance

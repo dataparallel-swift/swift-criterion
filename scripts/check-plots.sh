@@ -12,6 +12,6 @@ if [[ ! -x "${RENDERER}" ]]; then
   echo 'error: install the Linux renderer with scripts/install-vl-convert.sh first' >&2
   exit 1
 fi
-swift build --configuration release --scratch-path "${SCRATCH}" --product criterion-plot
+swift build --configuration release --scratch-path "${SCRATCH}" --product criterion
 bin_path="$(swift build --configuration release --scratch-path "${SCRATCH}" --show-bin-path)"
-exec swift scripts/check-plots.swift "${bin_path}/criterion-plot" "${RENDERER}"
+exec swift scripts/check-plots.swift "${bin_path}/criterion" "${RENDERER}"

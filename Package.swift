@@ -23,10 +23,7 @@ let package = Package(
         .library(name: "Criterion", targets: ["Criterion"]),
         .library(name: "CriterionCLI", targets: ["CriterionCLI"]),
         .library(name: "CriterionMemoryInterposer", type: .dynamic, targets: ["CCriterionMemory"]),
-        .library(name: "CriterionReporting", targets: ["CriterionReporting"]),
-        .executable(name: "criterion-plot", targets: ["CriterionPlot"]),
-        .executable(name: "criterion-report", targets: ["CriterionReport"]),
-        .executable(name: "criterion-compare", targets: ["CriterionCompare"]),
+        .executable(name: "criterion", targets: ["CriterionTool"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
@@ -48,12 +45,6 @@ let package = Package(
             ]
         ),
         .target(
-            name: "CriterionReporting",
-            dependencies: [
-                "Criterion",
-            ]
-        ),
-        .target(
             name: "CCriterionSupport"
         ),
         .target(
@@ -65,25 +56,9 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "CriterionPlot",
+            name: "CriterionTool",
             dependencies: [
                 "Criterion",
-                "CriterionReporting",
-                .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            ]
-        ),
-        .executableTarget(
-            name: "CriterionReport",
-            dependencies: [
-                "Criterion",
-                "CriterionReporting",
-                .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            ]
-        ),
-        .executableTarget(
-            name: "CriterionCompare",
-            dependencies: [
-                "CriterionReporting",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
@@ -92,7 +67,7 @@ let package = Package(
             dependencies: [
                 "Criterion",
                 "CriterionCLI",
-                "CriterionReporting",
+                "CriterionTool",
             ],
             resources: [.copy("Fixtures")]
         ),

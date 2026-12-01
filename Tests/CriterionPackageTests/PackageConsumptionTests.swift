@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import Criterion
-import CriterionReporting
+@testable import CriterionTool
 import Foundation
 import Testing
 #if canImport(Darwin)

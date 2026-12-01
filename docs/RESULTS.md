@@ -151,12 +151,12 @@ Reporting and comparison retain the original bytes of each input file for
 downloads. Bundle members are decoded directly from their JSON objects, so
 they pass through the same validation and numeric decoding as standalone
 evidence. Comparison applies the saved-run rules independently to each shared
-kind. See [Compose an HTML report](../Sources/CriterionReporting/CriterionReporting.docc/ComposingReports.md)
+kind. See [Compose an HTML report](../Sources/CriterionTool/CriterionTool.docc/ComposingReports.md)
 for the jq assembly command.
 
 ## Comparing saved timing runs
 
-`CriterionReporting` derives an unpaired comparison from two validated timing
+`criterion compare` derives an unpaired comparison from two validated timing
 documents with distinct run IDs and compatible method identifiers. Unique
 qualified names establish correspondence. A repeated name on either side is
 ambiguous, regardless of collection order. Unsupported, unmatched and

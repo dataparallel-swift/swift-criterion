@@ -2,7 +2,7 @@
 
 This contributor how-to covers the external renderer and repository scripts.
 For chart usage and interpretation, see the
-[public plotting guide](../Sources/CriterionReporting/CriterionReporting.docc/PlottingResults.md).
+[public plotting guide](../Sources/CriterionTool/CriterionTool.docc/PlottingResults.md).
 
 ## Install the pinned renderer
 
@@ -56,15 +56,14 @@ Rendering uses inline data and works without network access after installation.
 
 ## Internal boundary
 
-`CriterionReporting` depends only on `Criterion`. It prepares six plot kinds and
-wraps external conversion; `CriterionPlot` handles arguments, file selection,
+The `criterion` executable prepares six plot kinds from `Criterion` timing
+evidence and wraps external conversion. `plot` handles arguments, file selection,
 publication and manifest progress. Each invocation uses a fresh export UUID to
 namespace every output in an existing or new directory. Planned filenames are
 checked with lstat, including dangling symlinks; a write probe checks the actual
 directory, and exclusive final writes protect against subsequent conflicts.
 The manifest is replaced atomically only after this invocation first creates it
-exclusively. Neither target depends on the memory backend.
-The measurement products acquire no plotting runtime dependency.
+exclusively. The saved-results tool and the benchmark command are separate targets.
 
 ## Compose HTML reports
 
@@ -74,8 +73,8 @@ scripts/run-report.sh --manifest groups.json --output grouped.html
 scripts/check-reports.sh
 ```
 
-The [public composition guide](../Sources/CriterionReporting/CriterionReporting.docc/ComposingReports.md)
-owns CLI usage and grouping semantics. `CriterionReport` handles input selection,
+The [public composition guide](../Sources/CriterionTool/CriterionTool.docc/ComposingReports.md)
+owns CLI usage and grouping semantics. `report` handles input selection,
 manifest-relative paths and atomic no-overwrite publication. `BenchmarkReport`
 owns HTML composition. It calls the pinned converter once with a fixed inline
 specification, verifies the known HTML wrapper and extracts its bundled runtime.
@@ -83,7 +82,7 @@ All charts share this runtime and render when they scroll into view or their
 section expands; no per-chart iframe or independent runtime copy is needed.
 Display overrides (page font, container width, unit-scaled nanosecond axes, dark
 theme) apply at embed time, so specification downloads stay identical to
-`criterion-plot` output and are built on click rather than duplicated as base64.
+`criterion plot` output and are built on click rather than duplicated as base64.
 A changed converter wrapper fails explicitly.
 
 Evidence-derived markup is escaped, inline chart JSON escapes script terminators,

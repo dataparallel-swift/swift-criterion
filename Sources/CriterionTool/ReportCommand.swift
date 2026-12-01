@@ -14,7 +14,6 @@
 
 import ArgumentParser
 import Criterion
-import CriterionReporting
 import Foundation
 
 private struct Manifest: Decodable {
@@ -27,15 +26,15 @@ private struct Manifest: Decodable {
     }
 }
 
-private struct ReportCommand: ParsableCommand {
+struct ReportCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "criterion-report",
+        commandName: "report",
         abstract: "Compose saved results into an offline HTML report.",
         discussion: """
         Common invocations
-          criterion-report timing.json memory.json -o report.html
-          criterion-report --manifest groups.json -o report.html
-          criterion-report --compare baseline.json candidate.json -o comparison.html
+          criterion report timing.json memory.json -o report.html
+          criterion report --manifest groups.json -o report.html
+          criterion report --compare baseline.json candidate.json -o comparison.html
 
         Inputs may be standalone timing or memory results or timing/memory bundles.
         Positional inputs form one group. A manifest defines multiple named groups
@@ -102,7 +101,7 @@ private struct ReportCommand: ParsableCommand {
         do {
             try generateReport(self)
         } catch {
-            FileHandle.standardError.write(Data("criterion-report: \(error)\n".utf8))
+            FileHandle.standardError.write(Data("criterion report: \(error)\n".utf8))
             throw ExitCode.failure
         }
     }
@@ -133,22 +132,6 @@ private struct ReportCommand: ParsableCommand {
     }
 }
 
-private func rendererURL(_ explicit: String?) -> URL? {
-    if let explicit {
-        return URL(fileURLWithPath: explicit)
-    }
-    for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(
-        separator: ":",
-        omittingEmptySubsequences: false
-    ) {
-        let path = URL(fileURLWithPath: String(directory)).appendingPathComponent("vl-convert")
-        if FileManager.default.isExecutableFile(atPath: path.path) {
-            return path
-        }
-    }
-    return nil
-}
-
 private func generateReport(_ options: ReportCommand) throws {
     let output = URL(fileURLWithPath: options.output)
     try BenchmarkFilePublication.preflight(to: output, overwrite: options.overwrite)
@@ -156,7 +139,7 @@ private func generateReport(_ options: ReportCommand) throws {
     if options.compare {
         let sources = try options.positionalSources()
         let renderer = sources.allSatisfy(\.needsRenderer)
-            ? try rendererURL(options.renderer).map { try VLConvertRenderer(executable: $0) }
+            ? try VLConvertRenderer.locate(options.renderer).map { try VLConvertRenderer(executable: $0) }
             : nil
         html = try BenchmarkReport.html(
             baseline: sources[0],
@@ -168,12 +151,10 @@ private func generateReport(_ options: ReportCommand) throws {
         let groups = try options.groups()
         let needsRenderer = groups.contains { $0.sources.contains { $0.needsRenderer } }
         let renderer = needsRenderer
-            ? try rendererURL(options.renderer).map { try VLConvertRenderer(executable: $0) }
+            ? try VLConvertRenderer.locate(options.renderer).map { try VLConvertRenderer(executable: $0) }
             : nil
         html = try BenchmarkReport.html(groups: groups, title: options.title ?? "Criterion report", renderer: renderer)
     }
     try BenchmarkFilePublication.write(html, to: output, overwrite: options.overwrite)
     print("Report: " + output.path)
 }
-
-ReportCommand.main()

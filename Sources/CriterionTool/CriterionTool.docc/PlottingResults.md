@@ -4,15 +4,15 @@ Export diagnostic charts without rerunning benchmarks.
 
 ## Generate plots from the command line
 
-Build `criterion-plot` from this package. Supply a current-schema timing result
+Build the `criterion` executable from this package. Supply a current-schema timing result
 or a timing/memory bundle and a destination directory (including `.` or `/tmp`).
 Existing directories are accepted. Missing directories are created if their
 parent exists:
 
 ```sh
-criterion-plot timing.json plots --renderer /path/to/vl-convert
-criterion-plot timing.json ecdf-plots --kind=ecdf --filter sum --format=spec
-criterion-plot timing.json browser-plots --occurrence 1 --format html \
+criterion plot timing.json plots --renderer /path/to/vl-convert
+criterion plot timing.json ecdf-plots --kind=ecdf --filter sum --format=spec
+criterion plot timing.json browser-plots --occurrence 1 --format html \
   --renderer /path/to/vl-convert
 ```
 
@@ -70,27 +70,3 @@ or one. Reference lines do not imply new distribution confidence intervals.
 
 Each available plot displays the OLS estimate and its existing interval or
 unavailable reason; distributions do not introduce new confidence intervals.
-
-## Use the library
-
-```swift
-import Criterion
-import CriterionReporting
-import Foundation
-
-let document = try BenchmarkDocument.read(from: URL(fileURLWithPath: "timing.json"))
-let plots = try BenchmarkPlots.make(document: document, kinds: [.ecdf, .residuals])
-let renderer = try VLConvertRenderer(executable: URL(fileURLWithPath: "/path/to/vl-convert"))
-for plot in plots {
-    if let specification = plot.specification {
-        let svg = try renderer.render(specification: specification)
-        try svg.write(to: URL(fileURLWithPath: plot.filename + ".svg"))
-    } else {
-        print(plot.name, plot.unavailableReason ?? "unavailable")
-    }
-}
-```
-
-Keep source evidence alongside exported charts. Exact timing integers are kept
-in the source and raw-sample tooltips; display coordinates use Double. See
-``BenchmarkPlots/make(document:kinds:source:)`` for the preparation contract.

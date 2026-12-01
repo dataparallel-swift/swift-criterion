@@ -4,12 +4,12 @@ Turn saved timing and memory evidence into one portable, interactive HTML file.
 
 ## Generate a report
 
-Build the `criterion-report` executable and install the pinned converter as
-explained in the [contributor setup guide](../../../../docs/PLOTTING.md).
+Build the `criterion` executable and install the pinned converter as
+explained in the [contributor setup guide](../../../docs/PLOTTING.md).
 Then run:
 
 ```sh
-criterion-report timing.json memory.json -o report.html \
+criterion report timing.json memory.json -o report.html \
   --renderer /path/to/vl-convert --title "Array benchmarks"
 ```
 
@@ -26,7 +26,7 @@ viewing requires neither network access nor `vl-convert`. Charts render as they
 scroll into view or when their section expands; hover over points or lines for
 values. Source JSON and editable Vega-Lite specifications have download links;
 source downloads preserve the exact input bytes, and specifications download
-unchanged from `criterion-plot`'s form. The page follows the system light or dark
+unchanged from `criterion plot`'s form. The page follows the system light or dark
 appearance. Without JavaScript, tables, provenance and source downloads remain
 available.
 
@@ -43,7 +43,7 @@ The benchmark executable's default run saves both kinds with
 jq -n --slurpfile timing timing.json --slurpfile memory memory.json \
   '{kind: "criterion-bundle", schemaVersion: 1, timing: $timing[0], memory: $memory[0]}' \
   > run.json
-criterion-report run.json -o report.html --renderer /path/to/vl-convert
+criterion report run.json -o report.html --renderer /path/to/vl-convert
 ```
 
 The bundle contains both result documents in full. Each keeps its own run ID,
@@ -67,7 +67,7 @@ schema-1 manifest:
 ```
 
 ```sh
-criterion-report --manifest groups.json --output report.html \
+criterion report --manifest groups.json --output report.html \
   --renderer /path/to/vl-convert
 ```
 
@@ -95,22 +95,3 @@ their reason.
 Incomplete runs distinguish completed, failed and unattempted occurrences.
 No timing/memory row association, cross-run pooling or new ratios are inferred.
 Use <doc:ComparingSavedRuns> to request an explicit comparison.
-
-## Compose reports from Swift
-
-```swift
-import CriterionReporting
-import Foundation
-
-let timing = try BenchmarkReportSource(
-    name: "timing.json", data: Data(contentsOf: URL(fileURLWithPath: "timing.json")))
-let memory = try BenchmarkReportSource(
-    name: "memory.json", data: Data(contentsOf: URL(fileURLWithPath: "memory.json")))
-let group = try BenchmarkReportGroup(name: "Arrays", sources: [timing, memory])
-let renderer = try VLConvertRenderer(executable: URL(fileURLWithPath: "/path/to/vl-convert"))
-let html = try BenchmarkReport.html(groups: [group], renderer: renderer)
-```
-
-See ``BenchmarkReportSource``, ``BenchmarkReportGroup`` and ``BenchmarkReport``
-for validation and composition contracts. Composition does not publish a file;
-the caller owns publication of the returned bytes.

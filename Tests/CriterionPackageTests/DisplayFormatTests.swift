@@ -14,7 +14,7 @@
 
 @testable import Criterion
 @testable import CriterionCLI
-import CriterionReporting
+@testable import CriterionTool
 import Foundation
 import Testing
 

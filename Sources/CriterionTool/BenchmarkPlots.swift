@@ -16,7 +16,7 @@ import Criterion
 import Foundation
 
 /// Diagnostic views of measured batches; distributions are not invocation latencies.
-public enum BenchmarkPlotKind: String, CaseIterable, Sendable, Codable {
+enum BenchmarkPlotKind: String, CaseIterable, Sendable, Codable {
     /// Gaussian density of equally weighted batch-average ns/op.
     case kde
     /// Empirical cumulative distribution of batch-average ns/op.
@@ -32,28 +32,28 @@ public enum BenchmarkPlotKind: String, CaseIterable, Sendable, Codable {
 }
 
 /// One diagnostic artifact or an explicit reason it cannot be drawn.
-public struct BenchmarkPlot: Sendable {
+struct BenchmarkPlot: Sendable {
     /// The recorded benchmark occurrence, independent of its display name.
-    public let benchmarkID: UUID
+    let benchmarkID: UUID
     /// One-based position in the document, including unsupported occurrences.
-    public let occurrence: Int
+    let occurrence: Int
     /// The benchmark display name.
-    public let name: String
+    let name: String
     /// The diagnostic view.
-    public let kind: BenchmarkPlotKind
+    let kind: BenchmarkPlotKind
     /// Self-contained UTF-8 Vega-Lite 6.1 JSON, or nil when unavailable.
-    public let specification: Data?
+    let specification: Data?
     /// Why no specification is provided; nil for available plots.
-    public let unavailableReason: String?
+    let unavailableReason: String?
 
     /// A filesystem-safe name based on position, UUID and plot kind, never display text.
-    public var filename: String {
+    var filename: String {
         "\(occurrence)-\(benchmarkID.uuidString.lowercased())-\(kind.rawValue)"
     }
 }
 
 /// Prepares editable diagnostic specifications without executing benchmarks or a renderer.
-public enum BenchmarkPlots {
+enum BenchmarkPlots {
     /// Builds plots in document order and then requested kind order.
     ///
     /// Unsupported records remain explicit unavailable artifacts. Constant distributions
@@ -68,7 +68,7 @@ public enum BenchmarkPlots {
     ///   - source: Optional evidence label included as metadata, never loaded as a URL.
     /// - Returns: Available and unavailable artifacts for every requested occurrence/view.
     /// - Throws: An encoding error if derived coordinates cannot be represented as JSON.
-    public static func make(
+    static func make(
         document: BenchmarkDocument,
         kinds: [BenchmarkPlotKind] = BenchmarkPlotKind.allCases,
         source: String? = nil

@@ -14,24 +14,24 @@
 
 import Criterion
 
-package struct MemoryRunComparison {
-    package struct Row {
-        package let name: String
-        package let notes: [String]
-        package let metrics: [Metric]
+struct MemoryRunComparison {
+    struct Row {
+        let name: String
+        let notes: [String]
+        let metrics: [Metric]
     }
 
-    package struct Metric {
-        package let name: String
-        package let baseline: String
-        package let candidate: String
-        package let delta: String
+    struct Metric {
+        let name: String
+        let baseline: String
+        let candidate: String
+        let delta: String
     }
 
-    package let rows: [Row]
-    package let notices: [BenchmarkRunComparison.Notice]
+    let rows: [Row]
+    let notices: [BenchmarkRunComparison.Notice]
 
-    package init(baseline: MemoryDocument, candidate: MemoryDocument) throws {
+    init(baseline: MemoryDocument, candidate: MemoryDocument) throws {
         guard baseline.method == candidate.method else {
             throw BenchmarkPlotError("memory measurement methods differ")
         }
@@ -203,6 +203,6 @@ package struct MemoryRunComparison {
     }
 }
 
-package let memoryComparisonExplanation =
+let memoryComparisonExplanation =
     "Memory comparison of two saved runs. Change is candidate minus baseline. "
         + "Peak RSS comes from a separate worker without allocator instrumentation."

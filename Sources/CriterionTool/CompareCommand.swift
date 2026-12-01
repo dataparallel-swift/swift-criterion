@@ -13,12 +13,11 @@
 // limitations under the License.
 
 import ArgumentParser
-import CriterionReporting
 import Foundation
 
-private struct CompareCommand: ParsableCommand {
+struct CompareCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "criterion-compare",
+        commandName: "compare",
         abstract: "Compare saved timing and memory runs by exact benchmark name.",
         discussion: """
         Inputs can be standalone results or timing/memory bundles. Each shared
@@ -40,7 +39,7 @@ private struct CompareCommand: ParsableCommand {
         do {
             try compareRuns(baseline: baseline, candidate: candidate)
         } catch {
-            let message = "criterion-compare: " + terminalText(String(describing: error))
+            let message = "criterion compare: " + terminalText(String(describing: error))
             FileHandle.standardError.write(Data((message + "\n").utf8))
             throw ExitCode.failure
         }
@@ -134,5 +133,3 @@ private func printNotices(_ notices: [BenchmarkRunComparison.Notice]) {
     }
     print()
 }
-
-CompareCommand.main()

@@ -16,4 +16,4 @@ done
 if [[ "$#" -ge 2 && "${explicit}" == false && -x "${TOOL}" ]]; then renderer_args=(--renderer "${TOOL}"); fi
 exec swift run --configuration release \
   --scratch-path "${SWIFT_SCRATCH_PATH:-${ROOT_DIR}/.build/linux/release}" \
-  criterion-report "$@" "${renderer_args[@]}"
+  criterion report "$@" "${renderer_args[@]}"

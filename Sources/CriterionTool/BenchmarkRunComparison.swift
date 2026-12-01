@@ -16,57 +16,57 @@ import Criterion
 import Foundation
 
 /// An unpaired comparison derived from two saved timing runs.
-public struct BenchmarkRunComparison: Sendable {
+struct BenchmarkRunComparison: Sendable {
     /// A recorded difference or missing item of compatibility evidence.
-    public struct Notice: Sendable, Equatable {
+    struct Notice: Sendable, Equatable {
         /// The field being compared.
-        public let field: String
+        let field: String
         /// The baseline evidence.
-        public let baseline: String
+        let baseline: String
         /// The candidate evidence.
-        public let candidate: String
+        let candidate: String
         /// Whether the evidence warrants caution when interpreting the ratio.
-        public let isWarning: Bool
+        let isWarning: Bool
 
         /// Known values only produce a notice when they differ, so equal sides are
         /// the same unknown in both runs.
-        package var text: String {
+        var text: String {
             baseline == candidate ? "\(field): \(baseline) in both runs" : "\(field): \(baseline) → \(candidate)"
         }
     }
 
     /// One qualified name, including names whose occurrences cannot be matched.
-    public struct Row: Sendable, Equatable {
+    struct Row: Sendable, Equatable {
         /// The exact qualified name used for matching.
-        public let name: String
+        let name: String
         /// The baseline OLS time per operation when available.
-        public let baselineNanoseconds: Double?
+        let baselineNanoseconds: Double?
         /// The candidate OLS time per operation when available.
-        public let candidateNanoseconds: Double?
+        let candidateNanoseconds: Double?
         /// Baseline OLS slope divided by candidate OLS slope, when both are positive.
-        public let ratio: Double?
+        let ratio: Double?
         /// Batch-level 95% confidence interval conditional on these two runs.
-        public let interval: ClosedRange<Double>?
+        let interval: ClosedRange<Double>?
         /// The reason the ratio or interval is unavailable, when applicable.
-        public let status: String?
+        let status: String?
         /// Differences in workload description, execution mode and collection settings.
-        public let notices: [Notice]
+        let notices: [Notice]
         /// Each run's own interval, which sets the display precision of its time.
         let baselineInterval: SlopeBootstrap?
         let candidateInterval: SlopeBootstrap?
     }
 
     /// Rows ordered by name. Duplicate names produce a single ambiguous row.
-    public let rows: [Row]
+    let rows: [Row]
     /// Differences and unknowns in the recorded run environments.
-    public let notices: [Notice]
+    let notices: [Notice]
 
     /// Compares unique qualified names from distinct validated timing runs.
     /// Ratios have no between-run uncertainty estimate. Environment differences
     /// produce notices, so intentional changes such as a compiler upgrade can
     /// be compared directly.
     /// - Throws: If both documents identify the same run or use different methods.
-    public init(baseline: BenchmarkDocument, candidate: BenchmarkDocument) throws {
+    init(baseline: BenchmarkDocument, candidate: BenchmarkDocument) throws {
         guard baseline.method == candidate.method else {
             throw BenchmarkPlotError("timing measurement methods differ")
         }
@@ -231,12 +231,12 @@ struct Notices {
     }
 }
 
-package let runComparisonExplanation =
+let runComparisonExplanation =
     "Unpaired comparison of two saved timing runs. Speedup is baseline OLS time ÷ candidate OLS time. "
         + "Above 1× means the candidate is faster. The 95% interval reflects batch uncertainty within these runs. "
         + "It does not capture run-to-run variation."
 
-package extension BenchmarkRunComparison.Row {
+extension BenchmarkRunComparison.Row {
     var baselineText: String {
         durationText(baselineNanoseconds, interval: baselineInterval)
     }

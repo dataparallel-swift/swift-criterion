@@ -14,7 +14,6 @@
 
 import ArgumentParser
 import Criterion
-import CriterionReporting
 import Foundation
 #if canImport(Darwin)
     import Darwin
@@ -22,9 +21,9 @@ import Foundation
     import Glibc
 #endif
 
-private struct PlotCommand: ParsableCommand {
+struct PlotCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "criterion-plot",
+        commandName: "plot",
         abstract: "Generate single-run timing diagnostics.",
         discussion: """
         The input can be a timing result or a timing/memory bundle. Use any writable
@@ -91,28 +90,10 @@ private struct PlotCommand: ParsableCommand {
         do {
             try generatePlots(self)
         } catch {
-            FileHandle.standardError.write(Data("criterion-plot: \(error)\n".utf8))
+            FileHandle.standardError.write(Data("criterion plot: \(error)\n".utf8))
             throw ExitCode.failure
         }
     }
-}
-
-private func rendererURL(_ explicit: String?) throws -> URL {
-    if let explicit {
-        return URL(fileURLWithPath: explicit)
-    }
-    for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(
-        separator: ":",
-        omittingEmptySubsequences: false
-    ) {
-        let candidate = URL(fileURLWithPath: String(directory)).appendingPathComponent("vl-convert")
-        if FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-    }
-    throw BenchmarkPlotError(
-        "vl-convert not found; run scripts/install-vl-convert.sh and supply --renderer PATH, or use --format spec"
-    )
 }
 
 private func prepareDirectory(_ directory: URL, filenames: [String], probe: String) throws {
@@ -157,7 +138,17 @@ private func generatePlots(_ options: PlotCommand) throws {
     }
     guard !plots.isEmpty else { throw BenchmarkPlotError("no matching benchmark occurrences") }
     let needsRenderer = options.format != .spec && plots.contains { $0.specification != nil }
-    let renderer = needsRenderer ? try VLConvertRenderer(executable: rendererURL(options.renderer)) : nil
+    let renderer: VLConvertRenderer?
+    if needsRenderer {
+        guard let executable = VLConvertRenderer.locate(options.renderer) else {
+            throw BenchmarkPlotError(
+                "vl-convert not found; run scripts/install-vl-convert.sh and supply --renderer PATH, or use --format spec"
+            )
+        }
+        renderer = try VLConvertRenderer(executable: executable)
+    } else {
+        renderer = nil
+    }
     func stem(_ plot: BenchmarkPlot) -> String {
         "\(prefix)-\(plot.occurrence)-\(plot.kind.rawValue)"
     }
@@ -230,5 +221,3 @@ private func generatePlots(_ options: PlotCommand) throws {
     }
     print("Manifest: " + output.appendingPathComponent(manifestName).path)
 }
-
-PlotCommand.main()

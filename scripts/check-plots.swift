@@ -64,7 +64,7 @@ func main() throws {
         let output = scratch.appendingPathComponent(fixture)
         try run(
             executable,
-            [fixtureRoot.appendingPathComponent(fixture + ".json").path, output.path, "--renderer", renderer.path]
+            ["plot", fixtureRoot.appendingPathComponent(fixture + ".json").path, output.path, "--renderer", renderer.path]
         )
         let exportManifest = try json(manifest(output))
         let plots = exportManifest["plots"] as! [[String: Any]]
@@ -96,7 +96,7 @@ func main() throws {
         let snapshots = try existing.map { try ($0, Data(contentsOf: $0)) }
         try run(
             executable,
-            [fixtureRoot.appendingPathComponent(fixture + ".json").path, output.path, "--kind", "ecdf", "--format", "spec"]
+            ["plot", fixtureRoot.appendingPathComponent(fixture + ".json").path, output.path, "--kind", "ecdf", "--format", "spec"]
         )
         for (file, data) in snapshots {
             let after = try Data(contentsOf: file)
@@ -113,7 +113,7 @@ func main() throws {
     let html = scratch.appendingPathComponent("html")
     try run(
         executable,
-        [input, html.path, "--kind", "order", "--occurrence", "1", "--format", "html", "--renderer", renderer.path]
+        ["plot", input, html.path, "--kind", "order", "--occurrence", "1", "--format", "html", "--renderer", renderer.path]
     )
     let htmlManifest = try json(manifest(html))
     let htmlPlots = htmlManifest["plots"] as! [[String: Any]]
@@ -131,6 +131,7 @@ func main() throws {
     try run(
         executable,
         [
+            "plot",
             "--format",
             "svg",
             "--format=spec",
@@ -146,7 +147,7 @@ func main() throws {
     try require((specManifest["plots"] as! [[String: Any]]).count == 2, "OR filtering failed")
 
     let unsupported = scratch.appendingPathComponent("unsupported")
-    try run(executable, [input, unsupported.path, "--occurrence", "3", "--renderer", "/no-such-renderer"])
+    try run(executable, ["plot", input, unsupported.path, "--occurrence", "3", "--renderer", "/no-such-renderer"])
     let unsupportedManifest = try json(manifest(unsupported))
     try require(
         (unsupportedManifest["plots"] as! [[String: Any]]).allSatisfy { $0["status"] as? String == "unavailable" },
@@ -157,7 +158,7 @@ func main() throws {
     try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: false)
     let unrelated = shared.appendingPathComponent("unrelated.txt")
     try Data("keep me".utf8).write(to: unrelated)
-    try run(executable, [input, ".", "--format", "spec", "--kind", "ecdf"], directory: shared)
+    try run(executable, ["plot", input, ".", "--format", "spec", "--kind", "ecdf"], directory: shared)
     let unrelatedContents = try String(contentsOf: unrelated, encoding: .utf8)
     try require(unrelatedContents == "keep me", "current-directory export changed unrelated file")
     let sharedManifest = try json(manifest(shared))
@@ -173,8 +174,8 @@ func main() throws {
 
     let notDirectory = scratch.appendingPathComponent("file.txt")
     try Data("keep me".utf8).write(to: notDirectory)
-    try run(executable, [input, notDirectory.path, "--format", "spec"], status: 1)
-    try run(executable, [input, "/proc", "--format", "spec"], status: 1)
+    try run(executable, ["plot", input, notDirectory.path, "--format", "spec"], status: 1)
+    try run(executable, ["plot", input, "/proc", "--format", "spec"], status: 1)
 
     let missing = scratch.appendingPathComponent("missing")
     let invalidInvocations: [([String], Int32)] = [
@@ -187,13 +188,13 @@ func main() throws {
         (["--unknown", "x"], 64),
     ]
     for (flags, status) in invalidInvocations {
-        try run(executable, [input, missing.path] + flags, status: status)
+        try run(executable, ["plot", input, missing.path] + flags, status: status)
         try require(!FileManager.default.fileExists(atPath: missing.path), "invalid selection created output")
     }
 
     let malformed = scratch.appendingPathComponent("malformed.json")
     try Data("{}".utf8).write(to: malformed)
-    try run(executable, [malformed.path, missing.path, "--format", "spec"], status: 1)
+    try run(executable, ["plot", malformed.path, missing.path, "--format", "spec"], status: 1)
     try require(!FileManager.default.fileExists(atPath: missing.path), "invalid evidence created output")
 
     let failingRenderer = scratch.appendingPathComponent("failing-renderer")
@@ -202,7 +203,7 @@ func main() throws {
     ).write(to: failingRenderer)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: failingRenderer.path)
     let recovery = scratch.appendingPathComponent("recovery")
-    try run(executable, [input, recovery.path, "--renderer", failingRenderer.path], status: 1)
+    try run(executable, ["plot", input, recovery.path, "--renderer", failingRenderer.path], status: 1)
     let recoveryManifest = try json(manifest(recovery))
     let recoveryPlots = recoveryManifest["plots"] as! [[String: Any]]
     try require(recoveryPlots.count == 18, "renderer failure lost specifications")
@@ -241,14 +242,14 @@ func main() throws {
     try Data(collisionScript.utf8).write(to: collisionRenderer)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: collisionRenderer.path)
     let collision = scratch.appendingPathComponent("collision")
-    try run(executable, [input, collision.path, "--renderer", collisionRenderer.path], status: 1)
+    try run(executable, ["plot", input, collision.path, "--renderer", collisionRenderer.path], status: 1)
     let collisionFiles = try FileManager.default.contentsOfDirectory(at: collision, includingPropertiesForKeys: nil)
     let conflicting = collisionFiles.filter { $0.pathExtension == "svg" }
     try require(conflicting.count == 1, "missing competing artifact")
     let sentinel = try String(contentsOf: conflicting[0], encoding: .utf8)
     try require(sentinel == "sentinel", "overwrote a file created after preflight")
 
-    let help = try run(executable, [input, collision.path, "-h"])
+    let help = try run(executable, ["plot", input, collision.path, "-h"])
     try require(help.contains("USAGE:") && help.contains("--kind"), "generated plot help")
     let completion = try run(executable, ["--generate-completion-script", "zsh"])
     try require(

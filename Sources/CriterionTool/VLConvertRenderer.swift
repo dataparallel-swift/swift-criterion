@@ -15,20 +15,20 @@
 import Foundation
 
 /// An external-renderer or plotting-request failure with a terminal-readable message.
-public struct BenchmarkPlotError: Error, CustomStringConvertible, Sendable {
+struct BenchmarkPlotError: Error, CustomStringConvertible, Sendable {
     /// A description of the failed request or conversion.
-    public let description: String
+    let description: String
 
     /// Creates an error describing a failed plotting request.
-    package init(_ description: String) {
+    init(_ description: String) {
         self.description = description
     }
 }
 
 /// A pinned external converter; no renderer is linked into benchmark executables.
-public struct VLConvertRenderer: Sendable {
+struct VLConvertRenderer: Sendable {
     /// Formats supported by the initial plotting adapter.
-    public enum Format: String, Sendable {
+    enum Format: String, Sendable {
         /// A static vector image.
         case svg
         /// Standalone HTML with bundled JavaScript and chart tooltips.
@@ -36,17 +36,33 @@ public struct VLConvertRenderer: Sendable {
     }
 
     /// The tested renderer release required by this adapter.
-    public static let version = "1.9.0"
+    static let version = "1.9.0"
     /// The selected embedded Vega-Lite compiler version.
-    public static let vegaLiteVersion = "6.1"
+    static let vegaLiteVersion = "6.1"
     /// Absolute location of the renderer executable.
-    public let executable: URL
+    let executable: URL
+
+    static func locate(_ explicit: String?) -> URL? {
+        if let explicit {
+            return URL(fileURLWithPath: explicit)
+        }
+        for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(
+            separator: ":",
+            omittingEmptySubsequences: false
+        ) {
+            let path = URL(fileURLWithPath: String(directory)).appendingPathComponent("vl-convert")
+            if FileManager.default.isExecutableFile(atPath: path.path) {
+                return path
+            }
+        }
+        return nil
+    }
 
     /// Verifies the executable's version before any conversions.
     ///
     /// - Parameter executable: The downloaded vl-convert executable; no download occurs.
     /// - Throws: A process-launch error or ``BenchmarkPlotError`` for a different version.
-    public init(executable: URL) throws {
+    init(executable: URL) throws {
         self.executable = executable.standardizedFileURL
         let process = Process()
         process.executableURL = self.executable
@@ -102,7 +118,7 @@ public struct VLConvertRenderer: Sendable {
     ///   - format: SVG or bundled HTML.
     /// - Returns: The rendered artifact bytes.
     /// - Throws: A file/process error or ``BenchmarkPlotError`` for unsuccessful conversion.
-    public func render(specification: Data, format: Format = .svg) throws -> Data {
+    func render(specification: Data, format: Format = .svg) throws -> Data {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "criterion-plot-" + UUID().uuidString
         )

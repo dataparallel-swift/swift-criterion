@@ -145,6 +145,11 @@ optional path selects another directory. Container builds require that
 directory to be within the repository. A suitable toolchain must include `docc`
 and `swift symbolgraph-extract`.
 
+The `CriterionTool` archive documents the `criterion` subcommands. Preview it
+with `scripts/build-docs.sh --serve --module CriterionTool`. The library and
+benchmark command API references are in the `Criterion` and `CriterionCLI`
+archives.
+
 ## Formatting and preflight
 
 The formatter and linter versions are pinned in `.swiftformat-version` and

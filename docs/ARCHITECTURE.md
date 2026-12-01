@@ -15,9 +15,9 @@ comparison validation.
 The first release provides calibrated timing, statistical analysis, structured
 results and a small runner, plus separate-process memory instrumentation.
 The allocator backend and runner integration are described in
-[Memory measurement](MEMORY.md). Single-run KDE/ECDF, fit, residual and sample-order plots are exported through
-CriterionReporting and an external renderer. Offline HTML reports compose timing
-and memory evidence with interactive plots. Dedicated mutable-input/reset policies, built-in answer
+[Memory measurement](MEMORY.md). The `criterion` executable exports timing
+diagnostics with an external renderer and composes offline HTML reports with
+interactive plots. Dedicated mutable-input/reset policies, built-in answer
 validators, additional collection modes and native-suite import are deferred
 until a consumer needs them.
 
@@ -35,13 +35,11 @@ The following layers separate workload definitions from execution and process po
   Library calls through `Criterion` take explicit configuration and return
   structured results without reading process arguments or requiring files or
   process exit.
-- `CriterionReporting` prepares self-contained Vega-Lite diagnostics from validated
-  timing documents and optionally invokes pinned vl-convert. The `criterion-plot`
-  executable owns plot selection, file publication and manifest state.
-  `criterion-report` composes independent timing/memory sources into grouped HTML.
-  Reporting depends on
-  Criterion, without allocator instrumentation or a renderer linked into collectors.
-  See [plotting setup and design](PLOTTING.md).
+- The `criterion` executable owns saved-result analysis and publication.
+  Its `plot` subcommand exports Vega-Lite diagnostics, `report` composes
+  offline HTML and `compare` prints unpaired timing and memory comparisons.
+  The tool depends on `Criterion` for evidence and statistics. See
+  [plotting setup and design](PLOTTING.md).
 - Package-only Criterion interfaces reuse prepared operation loops, fixture
   cleanup, file publication, and display precision across the commands.
 - A consumer owns its kernels and fixtures and supplies a suite factory to a
@@ -187,7 +185,7 @@ exits.
 
 ## HTML report composition
 
-`CriterionReporting` composes validated timing and memory documents into a single
+`criterion report` composes validated timing and memory documents into a single
 offline HTML file. Sources retain their exact downloadable bytes and independent
 identity; explicit named groups control presentation only. Each document owns its
 tables and diagnostics. The existing Vega-Lite specifications supply interactive
@@ -195,7 +193,7 @@ charts, with one pinned runtime bundle per report and rendering deferred until a
 chart is visible.
 
 The explicit cross-run comparison mode uses the same analysis as
-`criterion-compare`. Timing and memory share name matching and provenance
+`criterion compare`. Timing and memory share name matching and provenance
 checks. The Criterion statistics module owns timing resampling and slope
 fitting. Memory comparison derives integer deltas from compatible worker
 observations. HTML embeds the original evidence and can chart timing ratios.
@@ -204,5 +202,5 @@ See [result methods](RESULTS.md#comparing-saved-timing-runs).
 Memory evidence and configuration types live in Criterion independently of the
 collection backend. The report executable reads memory evidence without
 linking the allocator interposer. See the
-[composition guide](../Sources/CriterionReporting/CriterionReporting.docc/ComposingReports.md)
+[composition guide](../Sources/CriterionTool/CriterionTool.docc/ComposingReports.md)
 for public usage and [plotting setup](PLOTTING.md) for renderer validation.

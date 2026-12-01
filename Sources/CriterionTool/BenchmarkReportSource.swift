@@ -16,17 +16,17 @@ import Criterion
 import Foundation
 
 /// A validated standalone result or result bundle, with its original bytes for download.
-public struct BenchmarkReportSource: Sendable {
+struct BenchmarkReportSource: Sendable {
     /// Display label only; never interpreted as a URL or HTML.
-    public let name: String
+    let name: String
     let data: Data
-    package let timing: BenchmarkDocument?
+    let timing: BenchmarkDocument?
     let memory: MemoryDocument?
 
     /// Validates a timing document, memory document or bundle, retaining exact input.
     /// A bundle must contain one valid document of each kind. Unknown kinds,
     /// unsupported versions and inconsistent evidence throw.
-    public init(name: String, data: Data) throws {
+    init(name: String, data: Data) throws {
         try reportLabel(name)
         let decoder = JSONDecoder()
         let header = try decoder.decode(Header.self, from: data)
@@ -52,7 +52,7 @@ public struct BenchmarkReportSource: Sendable {
         self.data = data
     }
 
-    package static func read(from path: URL) throws -> Self {
+    static func read(from path: URL) throws -> Self {
         do {
             return try Self(name: path.lastPathComponent, data: Data(contentsOf: path))
         } catch {
@@ -64,7 +64,7 @@ public struct BenchmarkReportSource: Sendable {
         timing != nil && memory != nil
     }
 
-    package var needsRenderer: Bool {
+    var needsRenderer: Bool {
         timing?.benchmarks.contains { $0.result != nil } ?? false
     }
 
@@ -72,8 +72,8 @@ public struct BenchmarkReportSource: Sendable {
 }
 
 /// Selects shared measurement kinds and evaluates each using its own comparison rules.
-package struct SavedRunComparison {
-    package enum Section {
+struct SavedRunComparison {
+    enum Section {
         case timing(BenchmarkDocument, BenchmarkDocument, BenchmarkRunComparison)
         case memory(MemoryDocument, MemoryDocument, MemoryRunComparison)
 
@@ -84,7 +84,7 @@ package struct SavedRunComparison {
             }
         }
 
-        package var explanation: String {
+        var explanation: String {
             switch self {
             case .timing: runComparisonExplanation
             case .memory: memoryComparisonExplanation
@@ -92,10 +92,10 @@ package struct SavedRunComparison {
         }
     }
 
-    package let sections: [Section]
-    package let missingEvidence: String?
+    let sections: [Section]
+    let missingEvidence: String?
 
-    package init(baseline: BenchmarkReportSource, candidate: BenchmarkReportSource) throws {
+    init(baseline: BenchmarkReportSource, candidate: BenchmarkReportSource) throws {
         var sections: [Section] = []
         if let a = baseline.timing, let b = candidate.timing {
             try sections.append(.timing(a, b, BenchmarkRunComparison(baseline: a, candidate: b)))
