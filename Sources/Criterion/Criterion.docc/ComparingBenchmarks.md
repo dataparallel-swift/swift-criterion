@@ -47,6 +47,12 @@ Build a document with ``BenchmarkSuiteResult/document(provenance:)`` to obtain
 validated comparison estimates. See <doc:PersistingResults> for provenance and
 persistence, and ``BenchmarkComparisonEstimate`` for the direction of the ratio.
 
+For a performance gate, choose the acceptable range in the reported ratio's
+units and run the comparison in a controlled release environment. To establish
+that two implementations are within that range, require the entire confidence
+interval to fall inside it. An interval crossing a boundary leaves that
+decision unresolved.
+
 Use `BenchmarkRunner.runAsync` for comparisons containing async members.
 See <doc:DefinitionsAndLifecycle> for how definitions, result identities and
 fixture lifetimes fit together.

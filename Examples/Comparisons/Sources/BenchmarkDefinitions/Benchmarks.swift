@@ -40,8 +40,7 @@ public struct AwaitedSum: AsyncBenchmarkOperation {
     }
 }
 
-/// Shared by timing, memory and consumer correctness tests. Only the memory
-/// executable links allocator instrumentation.
+/// Builds the suite for the benchmark executable and in-process smoke tests.
 public func makeBenchmarks() throws -> BenchmarkSuite {
     let reduce  = Benchmark("reduce", setup: { Array(0 ..< 1024) }, operation: ReduceSum())
     let loop    = Benchmark("loop", setup: { Array(0 ..< 1024) }, operation: LoopSum())

@@ -38,6 +38,7 @@ let package = Package(
             name: "BenchmarkDefinitionsTests",
             dependencies: [
                 "BenchmarkDefinitions",
+                .product(name: "Criterion", package: "swift-criterion"),
             ]
         ),
     ],

@@ -40,7 +40,8 @@ with ``BenchmarkConfiguration`` when the default run length is unsuitable.
 The result's ``BenchmarkResult/estimate`` provides the point estimate and
 bootstrap interval with explicit unavailable reasons. An unavailable interval
 does not discard an available point estimate. Use ``BenchmarkResult/statistics``
-for detailed regression and bootstrap diagnostics.
+for detailed regression and bootstrap diagnostics. Batch averages describe
+throughput. Individual-call latency requires per-call measurements.
 
 ## Reuse the definitions
 
@@ -55,7 +56,8 @@ public func makeBenchmarks() -> [Benchmark] {
 
 `Benchmark` can capture state that is not `Sendable`. A factory lets the caller
 create definitions in the context that will run them. Continue with
-<doc:SharingDefinitions> for library-target setup and actor-isolated definitions.
+<doc:SharingDefinitions> for library-target setup, actor-isolated definitions
+and a Swift Testing smoke test.
 
 ## Measure a small concrete operation
 
@@ -101,14 +103,3 @@ for a nonthrowing operation. The closure API also preserves a declared thrown
 type; annotate a closure literal with `throws(KernelFailure)` when that type
 must be fixed rather than inferred. ``BenchmarkExecutionError`` describes how
 the host runner adds context after a failed operation loop.
-
-## Exercise definitions in tests
-
-```swift
-try BenchmarkRunner.smoke([sum], iterations: 2)
-```
-
-This runs a fixed amount of work without calibration or statistical analysis.
-Keep numerical correctness assertions in your test suite. Inspect raw
-``BatchObservation`` values and ``TimingStatistics`` when assessing a measured
-run: batch averages describe throughput, not individual-call latency.

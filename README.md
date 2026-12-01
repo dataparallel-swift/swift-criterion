@@ -27,7 +27,12 @@ for result in results {
 
 Build your executable in release mode. See the
 [getting-started guide](Sources/Criterion/Criterion.docc/GettingStarted.md) for
-results, concrete operations and test-suite smoke execution.
+results and concrete operations.
+
+To exercise benchmark definitions from Swift Testing, run
+`swift test --package-path Examples/Comparisons`. The
+[shared definitions guide](Sources/Criterion/Criterion.docc/SharingDefinitions.md)
+shows how to add the same in-process smoke check to your test suite.
 
 Use `BenchmarkRunner.runAsync` for mixed sync/async definitions; see the
 [async guide](Sources/Criterion/Criterion.docc/AsyncBenchmarks.md) for caller

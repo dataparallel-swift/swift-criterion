@@ -13,15 +13,12 @@
 // limitations under the License.
 
 import BenchmarkDefinitions
-import Criterion
 import Testing
 
-@Test func reductionAnswersMatchIndependentArithmetic() async throws {
+@Test func reductionAnswersMatchIndependentArithmetic() async {
     let input = Array(0 ..< 1024)
     let expected = 1024 * 1023 / 2
     #expect(ReduceSum().run(input) == expected)
     #expect(LoopSum().run(input) == expected)
     #expect(await AwaitedSum().run(input) == expected)
-    // Exercises registration/observation without treating test timing as evidence.
-    try await BenchmarkRunner.smokeAsync(makeBenchmarks())
 }

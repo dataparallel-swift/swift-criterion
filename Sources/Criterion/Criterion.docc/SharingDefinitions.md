@@ -10,26 +10,46 @@ Expose a factory rather than a global stored array:
 ```swift
 import Criterion
 
-public func makeBenchmarks() -> [Benchmark] {
-    [Benchmark("sum", setup: { Array(0..<1024) }) { values in
+public func makeBenchmarks() throws -> BenchmarkSuite {
+    let sum = Benchmark("sum", setup: { Array(0..<1024) }) { values in
         values.reduce(0, +)
-    }]
+    }
+    return try BenchmarkSuite(benchmarks: [sum])
 }
-```
-
-Call it from your timing executable or test:
-
-```swift
-import BenchmarkDefinitions
-import Criterion
-
-let benchmarks = makeBenchmarks()
-try BenchmarkRunner.smoke(benchmarks, iterations: 2)
 ```
 
 The factory creates definitions; each `setup` closure still waits until its
 benchmark is selected. Keep expensive fixture generation inside `setup` so
 listing or filtering does not generate unused inputs.
+
+## Run a smoke test with Swift Testing
+
+Add the definition target and the `Criterion` product to your test target's
+dependencies. Use the factory directly in the test:
+
+```swift
+import BenchmarkDefinitions
+import Criterion
+import Testing
+
+@Test
+func benchmarkSuiteRuns() async throws {
+    let suite = try makeBenchmarks()
+    try await BenchmarkRunner.smokeAsync(suite, iterations: 2)
+}
+```
+
+`smokeAsync` runs both synchronous and asynchronous definitions in the test
+process. For a synchronous suite or array, use `BenchmarkRunner.smoke` from
+a synchronous throwing test. Each supported definition runs setup, the
+requested number of operations, and teardown. A thrown error fails the test.
+Smoke runs skip unsupported definitions and collect no timings. Use separate
+tests to assert the answers returned by your kernels.
+
+Run the smoke test and the independent answer test from the repository root
+with `swift test --package-path Examples/Comparisons`. For an A/B performance
+check, use <doc:ComparingBenchmarks> in a dedicated release run, where you
+can control what else is running and inspect the timing interval.
 
 ## Keep captured state in its execution context
 
@@ -42,9 +62,6 @@ the factory does not make captured mutable state safe to share.
 
 If the definitions require a particular actor, isolate the factory to that actor
 and run them there. Async runners inherit caller isolation by default; see
-<doc:AsyncBenchmarks> for examples. The same factory approach works for a throwing
-function returning ``BenchmarkSuite``.
+<doc:AsyncBenchmarks> for examples.
 
 For the executable interface, see CriterionCLI's benchmark executable guide.
-The repository's `Examples/Comparisons` package demonstrates a shared definition
-target with independent correctness tests.
