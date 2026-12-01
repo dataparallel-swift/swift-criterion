@@ -35,9 +35,6 @@ The following layers separate workload definitions from execution and process po
   Library calls through `Criterion` take explicit configuration and return
   structured results without reading process arguments or requiring files or
   process exit.
-- `CriterionMemory` provides fixed-count current-process memory collection.
-  It shares the backend-independent `CriterionAllocation` collector with the
-  allocation worker.
 - `CriterionReporting` prepares self-contained Vega-Lite diagnostics from validated
   timing documents and optionally invokes pinned vl-convert. The `criterion-plot`
   executable owns plot selection, file publication and manifest state.
@@ -205,8 +202,7 @@ observations. HTML embeds the original evidence and can chart timing ratios.
 See [result methods](RESULTS.md#comparing-saved-timing-runs).
 
 Memory evidence and configuration types live in Criterion independently of the
-collection backend. CriterionMemory provides compatibility aliases and owns
-instrumented collection. The report executable therefore cannot pull in the
-allocator interposer through its evidence reader. See the
+collection backend. The report executable reads memory evidence without
+linking the allocator interposer. See the
 [composition guide](../Sources/CriterionReporting/CriterionReporting.docc/ComposingReports.md)
 for public usage and [plotting setup](PLOTTING.md) for renderer validation.

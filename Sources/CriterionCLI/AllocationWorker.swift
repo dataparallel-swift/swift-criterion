@@ -14,7 +14,6 @@
 
 import CCriterionSupport
 import Criterion
-import CriterionAllocation
 import Foundation
 #if os(Linux)
     import Glibc

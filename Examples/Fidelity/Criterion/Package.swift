@@ -38,13 +38,6 @@ let package = Package(
                 .product(name: "FidelityKernels", package: "FidelityKernels"),
             ]
         ),
-        .executableTarget(
-            name: "MemoryLinkProbe",
-            dependencies: [
-                .product(name: "CriterionMemory", package: "swift-criterion"),
-                .product(name: "FidelityKernels", package: "FidelityKernels"),
-            ]
-        ),
         .target(
             name: "CanaryWork",
             dependencies: [

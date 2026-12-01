@@ -79,6 +79,31 @@ package func definitions() throws -> BenchmarkSuite {
     if environment["MEMORY_CHECK_PRELOAD_ENVIRONMENT"] != nil {
         try check(environment["LD_PRELOAD"] == nil, "allocator preload escaped into the benchmark environment")
     }
+    if let path = environment["MEMORY_RSS_TEARDOWN_LOG"] {
+        let benchmark = Benchmark(
+            "rss-boundary",
+            setup: { memory_fixture_retain(32 * 1024 * 1024) },
+            teardown: { pointer in
+                defer { memory_fixture_free(pointer) }
+                if isRSS {
+                    let larger = memory_fixture_retain(128 * 1024 * 1024)
+                    defer { memory_fixture_free(larger) }
+                    try Data(String(memory_fixture_rss()).utf8).write(to: URL(fileURLWithPath: path))
+                }
+            },
+            operation: { _ in 1 }
+        )
+        return try BenchmarkSuite(benchmarks: [benchmark])
+    }
+    if let path = environment["MEMORY_CAPACITY_TEARDOWN_LOG"] {
+        let benchmark = Benchmark("ledger-capacity", teardown: {
+            try Data("teardown".utf8).write(to: URL(fileURLWithPath: path))
+        }) {
+            memory_fixture_exhaust_capacity()
+        }
+        return try BenchmarkSuite(benchmarks: [benchmark])
+    }
+
     let library = environment["MEMORY_ALLOCATOR_PATH"]
     let libraryReplacement = environment["MEMORY_REPLACE_ALLOCATOR"]
     let waitReady = isRSS == (environment["MEMORY_WAIT_RSS"] != nil) ? environment["MEMORY_WAIT_READY"] : nil
@@ -140,6 +165,23 @@ package func definitions() throws -> BenchmarkSuite {
             sleep(120)
         }
         return Output()
+    }
+    if environment["MEMORY_CHECK_SCOPED_ALLOCATIONS"] != nil {
+        // Compare the same async operation shape without introducing scheduler
+        // allocations from a yield in either process.
+        func asyncOperation(_ name: String, bytes: Int?) -> Benchmark {
+            Benchmark(name) { () async -> UInt64 in
+                if let bytes {
+                    return memory_fixture_allocate(bytes)
+                }
+                return 1
+            }
+        }
+        return try BenchmarkSuite(benchmarks: [
+            output,
+            asyncOperation("async-empty", bytes: nil),
+            asyncOperation("async-allocate", bytes: 256),
+        ])
     }
     let failure = Benchmark(
         "failure",

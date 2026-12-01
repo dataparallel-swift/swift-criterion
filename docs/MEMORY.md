@@ -2,8 +2,7 @@
 
 This document explains the memory design and allocator backend for contributors.
 The allocator probes, fixed-count Swift runner, parent/worker command and memory
-result format are implemented. Public API contracts live in CriterionMemory and
-CriterionCLI. See the [benchmark executable tutorial](../Sources/CriterionCLI/CriterionCLI.docc/StandaloneBenchmarks.md).
+result format are implemented. Public command contracts live in CriterionCLI. See the [benchmark executable tutorial](../Sources/CriterionCLI/CriterionCLI.docc/StandaloneBenchmarks.md).
 
 ## Process boundary
 
@@ -52,9 +51,6 @@ or failure. The RSS worker reads the high-water mark after operations and before
 teardown, with the fixture still live. The command joins the two replies before
 display or publication. Backend invalidity rejects the allocation result.
 
-The direct current-process memory library measures allocation traffic and reads
-RSS from the caller's instrumented process. That RSS includes the instrumentation.
-
 ## Meaning of the measurements
 
 | Measurement | Meaning |
@@ -64,7 +60,7 @@ RSS from the caller's instrumented process. That RSS includes the instrumentatio
 | Baseline tracked usable heap | Allocator-usable bytes belonging to still-live allocations observed since backend installation, at scope entry. It is not an inventory of the entire process heap. |
 | Peak additional tracked usable heap | Maximum observed tracked live heap above its entry value, bounded below by zero. |
 | Exit tracked usable heap delta | Signed change from the entry value. Frees of pre-scope tracked allocations can make this negative. |
-| Process peak RSS | Whole-process resident high-water mark of the RSS worker, including startup, fixtures and warmup through the end of the operation batch. The direct library reads it in the instrumented process. |
+| Process peak RSS | Whole-process resident high-water mark of the RSS worker, including startup, fixtures and warmup through the end of the operation batch. |
 | Logical payload (not collected) | A caller-defined count of useful data. It cannot be inferred from allocator traffic, usable sizes or RSS. |
 
 Allocation totals are primary evidence. Per-operation event and requested-byte
@@ -88,9 +84,9 @@ Setup work can itself be measured by putting construction in the operation.
 
 ## Backend coverage
 
-The backend is in `Sources/CCriterionMemory`, linked only through the memory
-products. Ordinary timing products/tests do not depend on it. An isolated consumer
-package exercises Swift integration without interposing on timing test processes.
+The backend is in `Sources/CCriterionMemory`. On Linux it builds as the dynamic
+`CriterionMemoryInterposer` product. On macOS the command links the system logger
+backend. An isolated consumer package exercises both worker paths.
 
 | Backend | Allocation traffic | Tracked usable heap |
 | --- | --- | --- |
@@ -183,11 +179,10 @@ for source revisions.
 ## Execution and persistence boundaries
 
 The prepared benchmark already captures an untimed repetition closure and its
-teardown. Package-only `withFixedOperations` and `withFixedOperationsAsync` keep
-that fixture alive and share warmup, repetition and cleanup between both memory
-passes. The RSS read lives in the uninstrumented C support target.
-The async interface inherits caller isolation; current-process calls do not spawn
-a task per operation. Cancellation checks happen at phase boundaries.
+teardown. Package-only `withFixedOperationsAsync` keeps that fixture alive and
+shares warmup, repetition and cleanup between both memory passes. The RSS read
+lives in the uninstrumented C support target. The runner inherits caller
+isolation and checks for cancellation at phase boundaries.
 
 The command writes a private version 1 request containing
 full declaration manifest, global occurrence selector, effective counts and result

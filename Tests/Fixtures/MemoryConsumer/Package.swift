@@ -21,12 +21,13 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [.package(name: "swift-criterion", path: "../../..")],
     targets: [
+        .target(name: "CMixedAllocator"),
         .executableTarget(
             name: "MixedBenchmarks",
             dependencies: [
                 .product(name: "Criterion", package: "swift-criterion"),
                 .product(name: "CriterionCLI", package: "swift-criterion"),
-                .product(name: "CriterionMemory", package: "swift-criterion"),
+                .target(name: "CMixedAllocator", condition: .when(platforms: [.linux])),
             ]
         ),
         .executableTarget(
@@ -43,15 +44,6 @@ let package = Package(
         .target(
             name: "MemoryFixture",
             dependencies: ["CMemoryFixture", .product(name: "Criterion", package: "swift-criterion")]
-        ),
-        .executableTarget(
-            name: "MemoryConsumer",
-            dependencies: [
-                "CMemoryFixture",
-                "MemoryFixture",
-                .product(name: "Criterion", package: "swift-criterion"),
-                .product(name: "CriterionMemory", package: "swift-criterion"),
-            ]
         ),
     ],
     swiftLanguageModes: [.v6]

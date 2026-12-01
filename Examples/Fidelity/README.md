@@ -88,7 +88,7 @@ toolchain and do not switch versions.
 | Path | Contents |
 | --- | --- |
 | [Kernels](Kernels) | `FidelityKernels`, the shared workloads and fixed-work loop; `fidelity-plain`, the uninstrumented reference; `fidelity-launch`, which records a child's elapsed time and resource usage; `fidelity-analyze`. It has no dependencies. |
-| [Criterion](Criterion) | The `Benchmarks` executable registers every kernel and each decision pair as a comparison. `MemoryLinkProbe` links the inactive current-process memory backend. This package also contains the canary executables. |
+| [Criterion](Criterion) | The `Benchmarks` executable registers every kernel and each decision pair as a comparison. This package also contains the canary executables. |
 | [build.sh](build.sh), [collect.sh](collect.sh) | Container-side build and collection for one toolchain. |
 | [allocator-probe.sh](allocator-probe.sh) | Runs kernels in the plain executable with glibc and with jemalloc preloaded, printing jemalloc's allocations per size class and each process's time. |
 
@@ -100,7 +100,7 @@ Outputs are scalars, and each kernel's digest must agree across executables.
 
 | Kind | Process | Question |
 | --- | --- | --- |
-| `fixed` | The shared fixed-work loop runs in the plain executable on the main or a secondary thread, and in Criterion’s timing and memory executables before measurement starts. | How does linking Criterion affect the workload? |
+| `fixed` | The shared fixed-work loop runs in the plain executable on the main or a secondary thread, and in the Criterion benchmark executable before measurement starts. | How does linking Criterion affect the workload? |
 | `harness` | Criterion measures one kernel per command with default settings. | How does Criterion’s timing estimate compare with the plain loop? |
 | `memory` | Criterion's memory command with the kernel's fixed operation count. | Are allocation counts and bytes exact? |
 | `compare` | Criterion matched-round comparisons of each decision pair. | Does the comparison agree with separate measurements? |

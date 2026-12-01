@@ -206,7 +206,7 @@ public struct MemoryAllocationResult: Sendable, Equatable, Codable {
         self.heap = heap
     }
 
-    fileprivate struct Wire: Codable {
+    private struct Wire: Codable {
         let identity: BenchmarkRunIdentity
         let name: String
         let description: String?
@@ -218,9 +218,6 @@ public struct MemoryAllocationResult: Sendable, Equatable, Codable {
         let allocationEvents: String
         let requestedBytes: String
         let heap: MemoryHeapEvidence
-        // Populated only for the direct library's same-process result.
-        var processPeakResidentBytes: String?
-        var residentSource: String?
     }
 
     private enum ResidentKeys: CodingKey { case processPeakResidentBytes, residentSource }
@@ -234,7 +231,7 @@ public struct MemoryAllocationResult: Sendable, Equatable, Codable {
         try self.init(wire: Wire(from: decoder))
     }
 
-    fileprivate init(wire p: Wire) throws {
+    private init(wire p: Wire) throws {
         try self.init(
             identity: p.identity,
             name: p.name,
@@ -255,7 +252,7 @@ public struct MemoryAllocationResult: Sendable, Equatable, Codable {
         try wire().encode(to: encoder)
     }
 
-    fileprivate func wire() throws -> Wire {
+    private func wire() throws -> Wire {
         try validate()
         return Wire(
             identity: identity,
@@ -292,95 +289,6 @@ public struct MemoryAllocationResult: Sendable, Equatable, Codable {
             )
         default: throw MemoryBenchmarkError("unsupported backend or inconsistent heap capability")
         }
-    }
-}
-
-/// Allocation and RSS evidence measured together by the current-process library.
-public struct MemoryBenchmarkResult: Sendable, Equatable, Codable {
-    /// Allocation evidence from the process that supplied the RSS measurement.
-    public let allocation: MemoryAllocationResult
-    /// Whole-process RSS high-water mark in bytes, read before teardown.
-    public let processPeakResidentBytes: UInt64
-    /// Platform source and conversion used for RSS.
-    public let residentSource: String
-
-    public var identity: BenchmarkRunIdentity {
-        allocation.identity
-    }
-
-    public var name: String {
-        allocation.name
-    }
-
-    public var description: String? {
-        allocation.description
-    }
-
-    public var execution: BenchmarkExecution {
-        allocation.execution
-    }
-
-    public var configuration: MemoryConfiguration {
-        allocation.configuration
-    }
-
-    public var backend: String {
-        allocation.backend
-    }
-
-    public var ledgerCapacity: Int? {
-        allocation.ledgerCapacity
-    }
-
-    public var processIdentifier: Int {
-        allocation.processIdentifier
-    }
-
-    public var allocationEvents: UInt64 {
-        allocation.allocationEvents
-    }
-
-    public var requestedBytes: UInt64 {
-        allocation.requestedBytes
-    }
-
-    public var heap: MemoryHeapEvidence {
-        allocation.heap
-    }
-
-    public var eventsPerOperation: Double {
-        allocation.eventsPerOperation
-    }
-
-    public var requestedBytesPerOperation: Double {
-        allocation.requestedBytesPerOperation
-    }
-
-    package init(allocation: MemoryAllocationResult, resident: ProcessResidentMemory) throws {
-        try allocation.validate()
-        try validateResidentMemory(bytes: resident.bytes, source: resident.source)
-        try validateResidentMemorySource(resident.source, backend: allocation.backend)
-        self.allocation = allocation
-        processPeakResidentBytes = resident.bytes
-        residentSource = resident.source
-    }
-
-    public init(from decoder: any Decoder) throws {
-        let wire = try MemoryAllocationResult.Wire(from: decoder)
-        guard let bytes = wire.processPeakResidentBytes, let source = wire.residentSource else {
-            throw MemoryBenchmarkError("missing current-process RSS evidence")
-        }
-        try self.init(
-            allocation: MemoryAllocationResult(wire: wire),
-            resident: ProcessResidentMemory(bytes: unsigned(bytes), source: source)
-        )
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var wire = try allocation.wire()
-        wire.processPeakResidentBytes = String(processPeakResidentBytes)
-        wire.residentSource = residentSource
-        try wire.encode(to: encoder)
     }
 }
 

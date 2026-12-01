@@ -62,8 +62,6 @@ scripts/run-example.sh --only-memory --operations 10 -o memory.json
 scripts/run-example.sh --advanced --filter sum --operations 10 -o combined.json
 ```
 
-`CriterionMemory` provides current-process collection.
-
 `CriterionReporting` and the `criterion-plot` executable generate single-run
 KDE/ECDF, fitted-time, residual and sample-order diagnostics from saved timing
 JSON. Export editable Vega-Lite specifications, SVG, or bundled per-chart HTML.

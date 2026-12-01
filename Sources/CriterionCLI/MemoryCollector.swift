@@ -16,75 +16,20 @@ import CCriterionSupport
 import Criterion
 import Foundation
 
-package enum MemoryCollector {
-    /// Collects one synchronous definition. Unsupported/async definitions fail
-    /// before setup. Setup succeeds once, then teardown runs exactly once on all
-    /// paths. Cancellation is checked at phase boundaries; operations cooperate.
-    package static func measure(
-        _ benchmark: Benchmark,
-        allocator: criterion_allocator,
-        configuration: MemoryConfiguration = .standard
-    ) throws -> MemoryBenchmarkResult {
-        try memoryRequire(benchmark.execution == .synchronous, "synchronous executable benchmark required")
-        let identity = BenchmarkRunIdentity()
-        try install(allocator)
-
-        let (snapshot, capacity, rss) = try benchmark.withFixedOperations(configuration) { operations in
-            let snapshot: criterion_memory_snapshot
-            try begin(allocator)
-            do {
-                try operations()
-                snapshot = allocator.end()
-            } catch {
-                _ = allocator.end()
-                throw error
-            }
-            let rss = try ProcessResidentMemory.peak()
-            try validate(snapshot)
-            return (snapshot, allocator.capacity(), rss)
-        }
-        let allocation = Allocation(identity: identity, snapshot: snapshot, allocator: allocator, capacity: capacity)
-        return try allocation.result(for: benchmark, configuration: configuration, resident: rss)
-    }
-
-    /// Collects a synchronous or native async definition on the caller's isolation.
-    /// Outputs are observed and released inside allocation collection. Setup,
-    /// warmup and teardown are outside allocation collection. Current-process RSS
-    /// includes instrumentation and is read before teardown.
-    package static func measureAsync(
-        _ benchmark: Benchmark,
-        allocator: criterion_allocator,
-        configuration: MemoryConfiguration = .standard,
-        isolation: isolated (any Actor)? = #isolation
-    ) async throws -> MemoryBenchmarkResult {
-        let (allocation, rss) = try await collectAsync(benchmark, allocator: allocator, configuration: configuration, isolation: isolation) {
-            try ProcessResidentMemory.peak()
-        }
-        return try allocation.result(for: benchmark, configuration: configuration, resident: rss)
-    }
-
-    package static func measureAllocations(
+enum MemoryCollector {
+    /// Collects allocation traffic from the warmed operation batch. Outputs are
+    /// released inside the measured scope; setup and teardown are outside it.
+    static func measureAllocations(
         _ benchmark: Benchmark,
         allocator: criterion_allocator,
         configuration: MemoryConfiguration,
         isolation: isolated (any Actor)?
     ) async throws -> Allocation {
-        let (allocation, ()) = try await collectAsync(benchmark, allocator: allocator, configuration: configuration, isolation: isolation) {}
-        return allocation
-    }
-
-    private static func collectAsync<T>(
-        _ benchmark: Benchmark,
-        allocator: criterion_allocator,
-        configuration: MemoryConfiguration,
-        isolation: isolated (any Actor)?,
-        afterScope: () throws -> T
-    ) async throws -> (Allocation, T) {
         try memoryRequire(benchmark.execution != nil, "executable benchmark required")
         let identity = BenchmarkRunIdentity()
         try install(allocator)
 
-        let (snapshot, capacity, extra) = try await benchmark.withFixedOperationsAsync(
+        let (snapshot, capacity) = try await benchmark.withFixedOperationsAsync(
             configuration,
             isolation: isolation
         ) { operations in
@@ -97,11 +42,10 @@ package enum MemoryCollector {
                 _ = allocator.end()
                 throw error
             }
-            let extra = try afterScope()
             try validate(snapshot)
-            return (snapshot, allocator.capacity(), extra)
+            return (snapshot, allocator.capacity())
         }
-        return (Allocation(identity: identity, snapshot: snapshot, allocator: allocator, capacity: capacity), extra)
+        return Allocation(identity: identity, snapshot: snapshot, allocator: allocator, capacity: capacity)
     }
 
     private static func install(_ allocator: criterion_allocator) throws {
@@ -129,11 +73,11 @@ package enum MemoryCollector {
         )
     }
 
-    /// Compact transport for the instrumented pass. Returning the public result
+    /// Compact transport for the instrumented pass. Returning the full result
     /// through the async collector can grow the task's allocation slab while
     /// the allocation scope is active.
-    package struct Allocation: Codable, Sendable {
-        package let identity: BenchmarkRunIdentity
+    struct Allocation: Codable, Sendable {
+        let identity: BenchmarkRunIdentity
         let processIdentifier: Int
         let backend: String
         let ledgerCapacity: Int?
@@ -162,23 +106,7 @@ package enum MemoryCollector {
                 : .unavailable(reason: "live-heap accounting is not implemented by this backend")
         }
 
-        fileprivate func result(
-            for benchmark: Benchmark,
-            configuration: MemoryConfiguration,
-            resident: ProcessResidentMemory
-        ) throws -> MemoryBenchmarkResult {
-            try MemoryBenchmarkResult(
-                allocation: result(
-                    name: benchmark.name,
-                    description: benchmark.description,
-                    execution: benchmark.execution!,
-                    configuration: configuration
-                ),
-                resident: resident
-            )
-        }
-
-        package func result(
+        func result(
             name: String,
             description: String?,
             execution: BenchmarkExecution,

@@ -94,6 +94,7 @@ CriterionCLI supplies the standalone executable interface.
 - ``MemoryRunFailure``
 - ``MemoryBenchmarkError``
 - ``MemoryConfiguration``
-- ``MemoryBenchmarkResult``
+- ``MemoryAllocationResult``
+- ``MemoryResidentWorker``
 - ``MemoryHeap``
 - ``MemoryHeapEvidence``

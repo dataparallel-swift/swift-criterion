@@ -101,6 +101,89 @@ private func reportMemory(
     )
 }
 
+@Test func memoryDocumentsRoundTripAndRejectInvalidWorkerEvidence() throws {
+    let measured = try reportMemory()
+    let incomplete = try reportMemory(incomplete: true)
+    let unsupported = try #require(incomplete.selected.last)
+    let document = try MemoryDocument(
+        configuration: measured.configuration,
+        selected: measured.selected + [unsupported],
+        records: measured.records + [.init(descriptor: unsupported, result: nil, provenance: nil, residentWorker: nil)],
+        provenance: measured.provenance
+    )
+    let original = try document.json()
+    #expect(try MemoryDocument.decode(incomplete.json()) == incomplete)
+
+    var wire = try #require(JSONSerialization.jsonObject(with: original) as? [String: Any])
+    var records = try #require(wire["records"] as? [[String: Any]])
+    var resident = try #require(records[0]["residentWorker"] as? [String: Any])
+    resident["processPeakResidentBytes"] = String(UInt64.max)
+    records[0]["residentWorker"] = resident
+    wire["records"] = records
+
+    let wide = try MemoryDocument.decode(JSONSerialization.data(withJSONObject: wire))
+    #expect(wide.records[0].result?.allocationEvents == UInt64.max)
+    #expect(wide.records[0].result?.requestedBytes == UInt64.max)
+    #expect(wide.records[0].residentWorker?.processPeakResidentBytes == UInt64.max)
+    #expect(try MemoryDocument.decode(wide.json()) == wide)
+
+    let documentMutations: [(String, Any)] = [
+        ("schemaVersion", 2), ("method", "unknown"), ("status", "incomplete"), ("records", Array(records.reversed())),
+    ]
+    for (key, value) in documentMutations {
+        var invalid = wire
+        invalid[key] = value
+        #expect(throws: (any Error).self) { try MemoryDocument.decode(JSONSerialization.data(withJSONObject: invalid)) }
+    }
+
+    let result = try #require(records[0]["result"] as? [String: Any])
+    let violates: [(String, [String: Any])] = try [
+        ("result", ["allocationEvents": 1]),
+        ("result", ["allocationEvents": "01"]),
+        ("result", ["allocationEvents": "18446744073709551616"]),
+        ("result", ["allocationEvents": "0"]),
+        ("result", ["backend": "unknown"]),
+        ("result", ["configuration": ["operations": 0, "warmup": 0]]),
+        ("residentWorker", ["processPeakResidentBytes": "0"]),
+        ("residentWorker", ["processPeakResidentBytes": 1]),
+        ("residentWorker", ["residentSource": "unknown"]),
+        ("residentWorker", ["provenance": #require(records[0]["provenance"])]),
+    ]
+    for (field, changes) in violates {
+        var invalid = wire
+        var rows = records
+        let child = field == "result" ? result : resident
+        rows[0][field] = child.merging(changes) { _, value in value }
+        invalid["records"] = rows
+        #expect(throws: (any Error).self) { try MemoryDocument.decode(JSONSerialization.data(withJSONObject: invalid)) }
+    }
+
+    var missingRSS = wire
+    var withoutWorker = records
+    withoutWorker[0].removeValue(forKey: "residentWorker")
+    missingRSS["records"] = withoutWorker
+    #expect(throws: MemoryBenchmarkError.self) {
+        try MemoryDocument.decode(JSONSerialization.data(withJSONObject: missingRSS))
+    }
+
+    let parent = try #require(wire["provenance"] as? [String: Any])
+    let parentIdentity = try #require(parent["identity"] as? [String: Any])
+    var reusedIdentity = try #require(result["identity"] as? [String: Any])
+    reusedIdentity["processID"] = parentIdentity["processID"]
+    var withReusedProcess = records
+    var resultWithReusedProcess = result
+    var provenanceWithReusedProcess = try #require(records[0]["provenance"] as? [String: Any])
+    resultWithReusedProcess["identity"] = reusedIdentity
+    provenanceWithReusedProcess["identity"] = reusedIdentity
+    withReusedProcess[0]["result"] = resultWithReusedProcess
+    withReusedProcess[0]["provenance"] = provenanceWithReusedProcess
+    var reusedProcess = wire
+    reusedProcess["records"] = withReusedProcess
+    #expect(throws: MemoryBenchmarkError.self) {
+        try MemoryDocument.decode(JSONSerialization.data(withJSONObject: reusedProcess))
+    }
+}
+
 @Test func memoryEvidenceRejectsRSSFromDifferentAllocatorPlatform() throws {
     let document = try reportMemory()
     var record = try #require(

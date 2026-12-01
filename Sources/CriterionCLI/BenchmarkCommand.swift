@@ -40,7 +40,7 @@ public enum BenchmarkCommand {
             if let symbol = criterion_executable_allocator_symbol() {
                 throw BenchmarkCommandError(
                     "benchmark executable defines allocator symbol \(String(cString: symbol)). "
-                        + "Remove CriterionMemory and any linked allocator overrides from the executable's dependencies. "
+                        + "Remove linked allocator overrides from the executable's dependencies. "
                         + "CriterionCLI loads allocation hooks in a separate worker."
                 )
             }

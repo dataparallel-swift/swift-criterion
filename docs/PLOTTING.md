@@ -89,9 +89,7 @@ A changed converter wrapper fails explicitly.
 Evidence-derived markup is escaped, inline chart JSON escapes script terminators,
 and downloads retain exact source bytes. No source label is loaded as a URL.
 Memory persistence lives in Criterion, so neither report generation nor memory
-JSON decoding links allocator instrumentation. CriterionMemory preserves its
-previous evidence names as public type aliases. Cross-run analysis and
-timing/memory row association remain separate future work.
+JSON decoding links allocator instrumentation.
 
 Gaussian KDE uses `h = 0.9 * min(positive sample SD, positive IQR / 1.349) * n^-0.2`.
 Zero scales are excluded; a constant distribution is explicitly unavailable.

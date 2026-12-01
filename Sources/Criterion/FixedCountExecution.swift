@@ -17,31 +17,6 @@ import CCriterionSupport
 /// Shared workload for allocation and RSS collection. The callback receives
 /// the warmed fixture's configured operation batch; input stays alive through cleanup.
 package extension Benchmark {
-    func withFixedOperations<T>(
-        _ configuration: MemoryConfiguration,
-        body: (() throws -> Void) throws -> T
-    ) throws -> T {
-        try validateBenchmarkDefinition(self)
-        guard case let .synchronous(prepare) = self.body else {
-            throw BenchmarkError.invalidDefinition("synchronous executable benchmark required")
-        }
-        let fixture = try BenchmarkPreparation.synchronous(name, prepare)
-        return try BenchmarkLifecycle.run(
-            name,
-            body: {
-                try Task.checkCancellation()
-                if configuration.warmup > 0 {
-                    try fixture.warmup(configuration.warmup)
-                }
-                try Task.checkCancellation()
-                let result = try body { try fixture.warmup(configuration.operations) }
-                try Task.checkCancellation()
-                return result
-            },
-            teardown: fixture.teardown
-        )
-    }
-
     func withFixedOperationsAsync<T>(
         _ configuration: MemoryConfiguration,
         isolation: isolated (any Actor)? = #isolation,

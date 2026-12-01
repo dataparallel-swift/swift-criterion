@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import Criterion
-import CriterionAllocation
 import Foundation
 #if canImport(Darwin)
     import Darwin

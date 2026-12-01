@@ -19,8 +19,7 @@ import Foundation
     import Glibc
 #endif
 
-let binary = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL.path
-let benchmarkBinary = URL(fileURLWithPath: binary).deletingLastPathComponent().appendingPathComponent("Benchmarks")
+let benchmarkBinary = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
 var checks = 0
 struct CheckFailure: Error, CustomStringConvertible {
     let description: String
@@ -121,18 +120,6 @@ func results(_ document: [String: Any]) -> [[String: Any]] {
     records(document).compactMap { $0["result"] as? [String: Any] }
 }
 
-func mutateResult(_ document: inout [String: Any], key: String, value: Any) {
-    var rows = records(document)
-    var result = rows[0]["result"] as! [String: Any]
-    result[key] = value
-    rows[0]["result"] = result
-    document["records"] = rows
-}
-
-func save(_ document: [String: Any], to url: URL) throws {
-    try JSONSerialization.data(withJSONObject: document).write(to: url)
-}
-
 func checkUnifiedCommand(at root: URL) throws {
     let executable = benchmarkBinary.path
     let help = try invoke(["--help"], executable: executable)
@@ -147,7 +134,7 @@ func checkUnifiedCommand(at root: URL) throws {
         completion.output.hasPrefix("#compdef Benchmarks\n") && completion.output.contains("memory"),
         "unified shell completion"
     )
-    let unknownOption = try invoke(["--only-memory", "--rss-executable", binary], executable: executable, status: 64)
+    let unknownOption = try invoke(["--only-memory", "--rss-executable", executable], executable: executable, status: 64)
     let unselected = try invoke(["--only-memory", "--list", "--filter", "absent"], executable: executable, status: 64)
     let unselectedLines = unselected.errors.split(separator: "\n")
     try require(
@@ -242,11 +229,14 @@ func checkUnifiedCommand(at root: URL) throws {
 
     #if os(Linux)
         let mixed = benchmarkBinary.deletingLastPathComponent().appendingPathComponent("MixedBenchmarks").path
-        for arguments in [["--only-timing", "--smoke"], ["--only-timing", "--in-process"], ["--only-memory"], ["--criterion-rss-worker"]] {
+        for arguments in [
+            [], ["--only-timing", "--smoke"], ["--only-timing", "--in-process"],
+            ["--only-memory"], ["--criterion-rss-worker"], ["--criterion-memory-worker"],
+        ] {
             let mixedResult = try invoke(arguments, executable: mixed, status: 1)
             try require(
                 mixedResult.errors.contains("benchmark executable defines allocator symbol")
-                    && mixedResult.errors.contains("Remove CriterionMemory")
+                    && mixedResult.errors.contains("Remove linked allocator overrides")
                     && !mixedResult.output.contains("MIXED SUITE CONSTRUCTED"),
                 "mixed executable reached benchmark dispatch"
             )
@@ -339,6 +329,59 @@ func checkUnifiedCommand(at root: URL) throws {
     #endif
 }
 
+func checkMeasurementBoundaries(at root: URL) throws {
+    let operations = 5
+    let traffic = root.appendingPathComponent("scoped-allocations.json")
+    _ = try invoke(
+        ["--operations", String(operations), "--warmup", "1", "-o", traffic.path],
+        environment: ["MEMORY_CHECK_SCOPED_ALLOCATIONS": "1"]
+    )
+    let measuredTraffic = try results(object(traffic))
+    try require(
+        measuredTraffic.compactMap { $0["name"] as? String } == ["output", "async-empty", "async-allocate"],
+        "missing scoped allocation results"
+    )
+    let counts = measuredTraffic.map { result in
+        (events: UInt64(result["allocationEvents"] as! String)!, bytes: UInt64(result["requestedBytes"] as! String)!)
+    }
+    try require(counts[0].bytes >= UInt64(operations * 333), "output destruction escaped the allocation scope")
+    let empty = counts[1]
+    let allocating = counts[2]
+    try require(
+        allocating.events == empty.events + UInt64(operations)
+            && allocating.bytes == empty.bytes + UInt64(operations * 256),
+        "async allocation delta was not exact: empty \(empty), allocating \(allocating)"
+    )
+
+    let output = root.appendingPathComponent("rss-boundary.json")
+    let log = root.appendingPathComponent("rss-after-teardown.txt")
+    _ = try invoke(["--warmup", "0", "-o", output.path], environment: ["MEMORY_RSS_TEARDOWN_LOG": log.path])
+    let resident = try records(object(output))[0]["residentWorker"] as! [String: Any]
+    let measured = UInt64(resident["processPeakResidentBytes"] as! String)!
+    let duringTeardown = try UInt64(String(contentsOf: log, encoding: .utf8))!
+    try require(
+        measured >= 32 * 1024 * 1024 && duringTeardown > measured + 32 * 1024 * 1024,
+        "RSS missed the touched fixture or included teardown: measured \(measured), teardown \(duringTeardown)"
+    )
+
+    #if os(Linux)
+        let invalid = root.appendingPathComponent("invalid-capacity.json")
+        let teardown = root.appendingPathComponent("invalid-capacity-teardown.txt")
+        let result = try invoke(
+            ["--warmup", "0", "-o", invalid.path],
+            environment: ["CRITERION_MEMORY_TEST_LEDGER_LIMIT": "65536", "MEMORY_CAPACITY_TEARDOWN_LOG": teardown.path],
+            status: 1
+        )
+        let document = try object(invalid)
+        try require(
+            result.errors.contains("allocation ledger could not grow")
+                && document["status"] as? String == "incomplete" && records(document).isEmpty
+                && String(contentsOf: teardown, encoding: .utf8) == "teardown",
+            "invalid backend evidence escaped or skipped teardown"
+        )
+    #endif
+}
+
 func runChecks() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-memory-integration-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -350,16 +393,9 @@ func runChecks() throws {
         try String(contentsOf: log, encoding: .utf8)
     }
 
-    let selfTest = try invoke(["--self-test"], executable: binary)
-    try require(selfTest.output.contains("SELF TEST PASSED"), "direct library self-test")
-    print(selfTest.output, terminator: "")
-
     let linked = root.appendingPathComponent("linked-memory")
     try FileManager.default.createSymbolicLink(atPath: linked.path, withDestinationPath: benchmarkBinary.path)
     _ = try invoke(["--only-memory", "--occurrence", "1", "--operations", "1"], executable: linked.path)
-
-    let invalid = try invoke(["--invalid-backend"], executable: binary, environment: ["CRITERION_MEMORY_TEST_LEDGER_LIMIT": "65536"])
-    try require(invalid.output.contains("INVALID BACKEND CHECK PASSED"), "invalid backend evidence escaped")
 
     let help = try invoke(["--operations=5", "-h", "--help"], environment: environment)
     try require(
@@ -515,80 +551,6 @@ func runChecks() throws {
         }
     }
 
-    let decoded = try invoke(["--decode", output.path], executable: binary)
-    try require(
-        equal(JSONSerialization.jsonObject(with: Data(decoded.output.utf8)) as! [String: Any], document),
-        "round trip"
-    )
-
-    var wide = document
-    mutateResult(&wide, key: "allocationEvents", value: "18446744073709551615")
-    mutateResult(&wide, key: "requestedBytes", value: "18446744073709551615")
-    func mutateResident(_ document: inout [String: Any], key: String, value: Any) {
-        var rows = records(document)
-        var resident = rows[0]["residentWorker"] as! [String: Any]
-        resident[key] = value
-        rows[0]["residentWorker"] = resident
-        document["records"] = rows
-    }
-    mutateResident(&wide, key: "processPeakResidentBytes", value: "18446744073709551615")
-    let wideURL = root.appendingPathComponent("wide.json")
-    try save(wide, to: wideURL)
-    let decodedWide = try invoke(["--decode", wideURL.path], executable: binary)
-    try require(
-        equal(JSONSerialization.jsonObject(with: Data(decodedWide.output.utf8)) as! [String: Any], wide),
-        "UInt64 precision"
-    )
-
-    let mutations: [(inout [String: Any]) -> Void] = [
-        { $0["schemaVersion"] = 2 },
-        { $0["method"] = "unknown" },
-        { $0["status"] = "incomplete" },
-        { $0["records"] = Array(records($0).reversed()) },
-        { mutateResult(&$0, key: "allocationEvents", value: 1) },
-        { mutateResult(&$0, key: "allocationEvents", value: "01") },
-        { mutateResult(&$0, key: "allocationEvents", value: "18446744073709551616") },
-        { mutateResult(&$0, key: "backend", value: "unknown") },
-        { mutateResult(&$0, key: "configuration", value: ["operations": 0, "warmup": 0]) },
-        { mutateResult(&$0, key: "allocationEvents", value: "0") },
-        { mutateResident(&$0, key: "processPeakResidentBytes", value: "0") },
-        { mutateResident(&$0, key: "processPeakResidentBytes", value: 1) },
-        { mutateResident(&$0, key: "residentSource", value: "unknown") },
-        { document in
-            var rows = records(document)
-            rows[0].removeValue(forKey: "residentWorker")
-            document["records"] = rows
-        },
-        { document in
-            var rows = records(document)
-            var resident = rows[0]["residentWorker"] as! [String: Any]
-            resident["provenance"] = rows[0]["provenance"]
-            rows[0]["residentWorker"] = resident
-            document["records"] = rows
-        },
-        { document in // a worker cannot share the parent's process token
-            var rows = records(document)
-            let parent = ((document["provenance"] as! [String: Any])["identity"] as! [String: Any])["processID"]!
-            var result = rows[0]["result"] as! [String: Any]
-            var identity = result["identity"] as! [String: Any]
-            identity["processID"] = parent
-            result["identity"] = identity
-            rows[0]["result"] = result
-            var provenance = rows[0]["provenance"] as! [String: Any]
-            provenance["identity"] = identity
-            rows[0]["provenance"] = provenance
-            document["records"] = rows
-        },
-    ]
-    for (index, mutate) in mutations.enumerated() {
-        var bad = document
-        mutate(&bad)
-        let url = root.appendingPathComponent("bad-\(index).json")
-        try save(bad, to: url)
-        // --decode deliberately catches malformed evidence and exits 1.
-        _ = try invoke(["--decode", url.path], executable: binary, status: 1)
-    }
-
     let before = try setupLog()
     _ = try invoke(["--filter", "allocate", "--output", output.path], environment: environment, status: 1)
     _ = try invoke(
@@ -687,8 +649,6 @@ func runChecks() throws {
             && ((timedOut["failure"] as! [String: Any])["message"] as! String).contains("--timeout 1 s"),
         "worker timeout must fail the run and keep earlier records"
     )
-
-    _ = try invoke(["--decode", partial.path], executable: binary)
 
     let crashed = root.appendingPathComponent("crashed.json")
     _ = try invoke(["--filter", "crash", "--output", crashed.path], environment: environment, status: 1)
@@ -820,7 +780,7 @@ func runChecks() throws {
         try require(!FileManager.default.fileExists(atPath: hangupWorker.transport.path), "transport survived SIGHUP")
     }
 
-    let replacedBinary = root.appendingPathComponent("ReplacedMemoryConsumer")
+    let replacedBinary = root.appendingPathComponent("ReplacedBenchmarks")
     let replacement = root.appendingPathComponent("replacement-memory")
     let replacementOutput = root.appendingPathComponent("replaced-memory.json")
     let rebuildLog = root.appendingPathComponent("rebuild-setup.log")
@@ -904,6 +864,7 @@ func runChecks() throws {
         try FileManager.default.removeItem(at: recoveryURL(signalled.errors))
     }
 
+    try checkMeasurementBoundaries(at: root)
     try checkUnifiedCommand(at: root)
     print("Memory integration passed: \(checks) checks")
 }

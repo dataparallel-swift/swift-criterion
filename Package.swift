@@ -22,7 +22,6 @@ let package = Package(
     products: [
         .library(name: "Criterion", targets: ["Criterion"]),
         .library(name: "CriterionCLI", targets: ["CriterionCLI"]),
-        .library(name: "CriterionMemory", targets: ["CriterionMemory"]),
         .library(name: "CriterionMemoryInterposer", type: .dynamic, targets: ["CCriterionMemory"]),
         .library(name: "CriterionReporting", targets: ["CriterionReporting"]),
         .executable(name: "criterion-plot", targets: ["CriterionPlot"]),
@@ -44,22 +43,9 @@ let package = Package(
             dependencies: [
                 "Criterion",
                 "CCriterionSupport",
-                "CriterionAllocation",
                 .target(name: "CCriterionMemory", condition: .when(platforms: [.macOS])),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
-        ),
-        .target(
-            name: "CriterionMemory",
-            dependencies: [
-                "Criterion",
-                "CCriterionMemory",
-                "CriterionAllocation",
-            ]
-        ),
-        .target(
-            name: "CriterionAllocation",
-            dependencies: ["Criterion", "CCriterionSupport"]
         ),
         .target(
             name: "CriterionReporting",

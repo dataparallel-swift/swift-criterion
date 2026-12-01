@@ -15,15 +15,12 @@ if [[ "$(uname -s)" == Linux ]]; then
     --product CriterionMemoryInterposer
 fi
 readonly BIN_DIR="$(swift build --package-path Tests/Fixtures/MemoryConsumer -c release --scratch-path "${SCRATCH}" --show-bin-path)"
-readonly MEMORY_SYMBOLS="$(nm "${BIN_DIR}/MemoryConsumer")"
-if [[ "${MEMORY_SYMBOLS}" != *criterion_memory_install* ]]; then
-  echo 'error: current-process memory consumer does not link the allocator backend' >&2
-  exit 1
-fi
 if [[ "$(uname -s)" == Linux ]]; then
-  readonly UNIFIED_SYMBOLS="$(nm "${BIN_DIR}/Benchmarks")"
-  if [[ "${UNIFIED_SYMBOLS}" == *criterion_memory_install* ]]; then
-    echo 'error: unified executable links the Linux interposer' >&2
+  readonly UNIFIED_SYMBOLS="$(nm --defined-only "${BIN_DIR}/Benchmarks")"
+  readonly DEPENDENCIES="$(readelf -d "${BIN_DIR}/Benchmarks")"
+  if [[ "${UNIFIED_SYMBOLS}" == *criterion_memory_install* || "${DEPENDENCIES}" == *libCriterionMemoryInterposer* ]] ||
+    grep -Eq ' (malloc|free|calloc|realloc|posix_memalign|aligned_alloc|memalign)$' <<< "${UNIFIED_SYMBOLS}"; then
+    echo 'error: benchmark executable links allocator overrides' >&2
     exit 1
   fi
   "${CC:-clang}" -fPIC -shared -pthread -DCRITERION_ALLOCATOR_REVISION=0 \
@@ -31,5 +28,5 @@ if [[ "$(uname -s)" == Linux ]]; then
     -o "${BIN_DIR}/libStaleCriterionMemoryInterposer.so"
 fi
 "${BIN_DIR}/Benchmarks" --smoke --filter allocate
-swift scripts/check-memory-integration.swift "${BIN_DIR}/MemoryConsumer"
+swift scripts/check-memory-integration.swift "${BIN_DIR}/Benchmarks"
 echo 'Memory/timing allocator link isolation passed'

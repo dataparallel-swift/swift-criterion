@@ -12,9 +12,4 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import FidelityKernels
-
-// The manifest links CriterionMemory to study inactive glibc wrappers.
-guard runFixedWorkIfRequested(adapter: "criterion-memory") else {
-    fatalError("select a fixed-work kernel with FIDELITY_KERNEL")
-}
+#include <stdlib.h>
