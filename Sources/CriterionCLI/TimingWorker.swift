@@ -185,6 +185,7 @@ extension TimingCommand {
         executable: WorkerProcess.Executable,
         manifest: [TimingUnitDescriptor],
         selection: [Int],
+        repetitions: Int,
         configuration: BenchmarkConfiguration,
         comparisonSeed: UInt64?,
         provenance: BenchmarkProvenance,
@@ -202,16 +203,15 @@ extension TimingCommand {
         )
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        var benchmarks: [BenchmarkRecord] = []
-        var order: [BenchmarkExecutionReference] = []
-        var comparisons: [BenchmarkComparisonRecord] = []
-        for unit in selection {
+        func collectUnit(_ unit: Int, pass: Int) async throws -> BenchmarkDocument {
             try Task.checkCancellation()
             let descriptor = manifest[unit]
-            progress(.started(name: descriptor.name))
+            let repetition = repetitions > 1 ? ", pass \(pass + 1)/\(repetitions)" : ""
+            progress(.started(name: repetitions > 1 ? "\(descriptor.name) [pass \(pass + 1)/\(repetitions)]" : descriptor.name))
 
             func launch(member: Int? = nil) async throws -> WorkerResult {
                 let stem = member.map { "\(unit).\($0)" } ?? "\(unit)"
+                let path = repetitions > 1 ? "\(pass).\(stem)" : stem
                 let request = WorkerRequest(
                     version: 1,
                     manifest: manifest,
@@ -219,14 +219,14 @@ extension TimingCommand {
                     member: member,
                     configuration: configuration,
                     comparisonSeed: comparisonSeed,
-                    resultURL: directory.appendingPathComponent("\(stem).result.json")
+                    resultURL: directory.appendingPathComponent("\(path).result.json")
                 )
                 let result = try await WorkerProcess.exchange(
                     request,
                     as: WorkerResult.self,
                     executable: executable,
                     flag: workerFlag,
-                    requestURL: directory.appendingPathComponent("\(stem).request.json"),
+                    requestURL: directory.appendingPathComponent("\(path).request.json"),
                     resultURL: request.resultURL
                 )
                 try result.validate(against: request)
@@ -283,27 +283,46 @@ extension TimingCommand {
                     comparisons: groups
                 )
                 try Task.checkCancellation()
-                benchmarks += document.benchmarks
-                order += document.executionOrder
-                comparisons += document.comparisons
-                progress(.completed(
-                    benchmarks: document.benchmarks,
-                    comparison: document.comparisons.first,
-                    estimates: document.comparisonEstimates
-                ))
+                if repetitions == 1 {
+                    progress(.completed(
+                        benchmarks: document.benchmarks,
+                        comparison: document.comparisons.first,
+                        estimates: document.comparisonEstimates
+                    ))
+                }
+                return document
             } catch is CancellationError, WorkerProcess.Error.interrupted {
                 throw CancellationError()
             } catch {
                 let member = launching.map { ", member \($0 + 1)" } ?? ""
-                throw TimingWorkerError("\(descriptor.name) [collection unit \(unit + 1)\(member)]: \(error)")
+                throw TimingWorkerError("\(descriptor.name) [collection unit \(unit + 1)\(member)\(repetition)]: \(error)")
             }
         }
+
+        var units = Array(repeating: [BenchmarkDocument](), count: selection.count)
+        var order: [BenchmarkExecutionReference] = []
+        // Keep the worker schedule independent of draws used for batch order.
+        var random = BenchmarkRandom(seed: configuration.scheduleSeed ^ 0xD4EA_82C7_F59B_3E01)
+        for pass in 0 ..< repetitions {
+            var positions = Array(selection.indices)
+            if repetitions > 1 {
+                random.shuffle(&positions)
+            }
+            for position in positions {
+                let unit = try await collectUnit(selection[position], pass: pass)
+                units[position].append(unit)
+                order += unit.executionOrder
+            }
+        }
+        let collected = units.flatMap { $0 }
         let document = try BenchmarkDocument(
             provenance: provenance,
             processPolicy: .freshWorkers,
-            benchmarks: benchmarks,
+            benchmarks: collected.flatMap(\.benchmarks),
             executionOrder: order,
-            comparisons: comparisons
+            comparisons: collected.flatMap(\.comparisons),
+            repeatedUnits: repetitions > 1
+                ? units.map { .init(repetitions: $0.map { $0.benchmarks.map(\.id) }) } : nil
         )
         try Task.checkCancellation()
         return document

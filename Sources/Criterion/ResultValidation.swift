@@ -135,6 +135,11 @@ public struct BenchmarkRecord: Codable, Sendable, Equatable {
         }
     }
 
+    package var unsupportedReason: String? {
+        if case let .unsupported(reason) = outcome { return reason }
+        return nil
+    }
+
     func validate() throws {
         try requireText(name, "benchmark name")
         switch outcome {

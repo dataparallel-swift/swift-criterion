@@ -37,7 +37,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     public let provenance: BenchmarkProvenance
     /// The allocation of collection units to processes.
     public let processPolicy: ProcessPolicy
-    /// Measured and unsupported records in declaration order.
+    /// Measured and unsupported records in declaration order, then by repetition within each unit.
     public let benchmarks: [BenchmarkRecord]
     /// The actual sequence of measured batch references.
     public let executionOrder: [BenchmarkExecutionReference]
@@ -45,6 +45,13 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     public let comparisons: [BenchmarkComparisonRecord]
     /// The validated ratios derived from recorded comparison rounds.
     public let comparisonEstimates: [BenchmarkComparisonEstimate]
+    /// Repetition membership in declaration order, or nil for a single pass.
+    public let repeatedUnits: [BenchmarkRepeatedUnit]?
+
+    /// Number of collection passes over the selected timing units.
+    public var workerRepetitions: Int {
+        repeatedUnits?.first?.repetitions.count ?? 1
+    }
 
     /// Validates complete run evidence and derives comparison estimates.
     ///
@@ -54,6 +61,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     ///   - benchmarks: Nonempty measured and unsupported records with unique IDs.
     ///   - executionOrder: Every measured batch exactly once, in actual execution order.
     ///   - comparisons: Explicit member IDs and complete contiguous matched rounds.
+    ///   - repeatedUnits: Membership of each repetition when using multiple passes.
     /// - Throws: ``BenchmarkDocumentError`` if evidence or provenance is inconsistent.
     ///   Validation recomputes statistical analysis, including bootstrap resampling.
     package init(
@@ -61,7 +69,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         processPolicy: ProcessPolicy = .inProcess,
         benchmarks: [BenchmarkRecord],
         executionOrder: [BenchmarkExecutionReference],
-        comparisons: [BenchmarkComparisonRecord] = []
+        comparisons: [BenchmarkComparisonRecord] = [],
+        repeatedUnits: [BenchmarkRepeatedUnit]? = nil
     ) throws {
         self.schemaVersion = Self.currentSchemaVersion
         self.method = .init()
@@ -70,6 +79,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         self.benchmarks = benchmarks
         self.executionOrder = executionOrder
         self.comparisons = comparisons
+        self.repeatedUnits = repeatedUnits
         self.comparisonEstimates = try Self.validate(
             provenance: provenance,
             processPolicy: processPolicy,
@@ -77,6 +87,9 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
             order: executionOrder,
             comparisons: comparisons
         )
+        if let repeatedUnits {
+            try validateRepetitions(repeatedUnits)
+        }
     }
 
     /// Builds a document for independently collected sequential benchmarks.
@@ -106,6 +119,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         case executionOrder
         case comparisons
         case comparisonEstimates
+        case repeatedUnits
     }
 
     /// Decodes the stored representation and checks its required fields.
@@ -126,7 +140,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
             processPolicy: policy,
             benchmarks: benchmarks,
             executionOrder: order,
-            comparisons: comparisons
+            comparisons: comparisons,
+            repeatedUnits: p.decodeIfPresent([BenchmarkRepeatedUnit].self, forKey: .repeatedUnits)
         )
         try requireDocument(
             comparisonEstimates.count == estimates.count

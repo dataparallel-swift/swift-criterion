@@ -18,9 +18,18 @@ import Foundation
 extension TimingCommand {
     static func render(_ document: BenchmarkDocument, view: BenchmarkArguments.View = .compact) -> String {
         let names = document.benchmarks.map(\.name)
-        let labels = Dictionary(uniqueKeysWithValues: document.benchmarks.enumerated().map {
+        var labels = Dictionary(uniqueKeysWithValues: document.benchmarks.enumerated().map {
             ($1.id, label($1.name, at: $0, names: names))
         })
+        if let repeatedUnits = document.repeatedUnits {
+            for unit in repeatedUnits {
+                for (pass, members) in unit.repetitions.enumerated() {
+                    for id in members {
+                        labels[id]! += " [pass \(pass + 1)/\(document.workerRepetitions)]"
+                    }
+                }
+            }
+        }
         let nameWidth = labels.values.map(\.count).max() ?? 0
         let records = Dictionary(uniqueKeysWithValues: document.benchmarks.map { ($0.id, $0) })
 

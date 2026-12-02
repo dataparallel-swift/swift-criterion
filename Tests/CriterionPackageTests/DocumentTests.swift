@@ -109,6 +109,53 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
 }
 
+@Test func repeatedWorkerDocumentsValidatePlacementAndPassOrder() throws {
+    let parent = BenchmarkRunIdentity()
+    let processes = try (0 ..< 4).map { _ in
+        try JSONDecoder().decode(BenchmarkRunIdentity.self, from: Data("""
+        {"runID":"\(UUID())","processID":"\(UUID())","startedAtUnixSeconds":1700000000}
+        """.utf8))
+    }
+    let records = try processes.enumerated().map { index, identity in
+        try BenchmarkRecord(result: fixtureResult(index < 2 ? "a" : "b", identity: identity))
+    }
+    func references(_ indices: [Int]) -> [BenchmarkExecutionReference] {
+        indices.flatMap { index in
+            records[index].result!.samples.indices.map { .init(benchmarkID: records[index].id, sampleIndex: $0) }
+        }
+    }
+    let units: [BenchmarkRepeatedUnit] = [
+        .init(repetitions: [[records[0].id], [records[1].id]]),
+        .init(repetitions: [[records[2].id], [records[3].id]]),
+    ]
+    let suite = try BenchmarkDocument(
+        provenance: provenance(parent),
+        processPolicy: .freshWorkers,
+        benchmarks: records,
+        executionOrder: references([2, 0, 1, 3]),
+        repeatedUnits: units
+    )
+    #expect(suite.workerRepetitions == 2)
+    #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: suite.json()) == suite)
+
+    #expect(throws: BenchmarkDocumentError.invalid("timing passes out of order")) {
+        try BenchmarkDocument(
+            provenance: suite.provenance,
+            processPolicy: .freshWorkers,
+            benchmarks: records,
+            executionOrder: references([0, 1, 2, 3]),
+            repeatedUnits: units
+        )
+    }
+    let incomplete = "repeated timing units must cover every occurrence in declaration and pass order"
+    #expect(throws: BenchmarkDocumentError.invalid(incomplete)) {
+        let data = try mutate(suite) {
+            $0["repeatedUnits"] = [["repetitions": [[records[0].id.uuidString], [records[1].id.uuidString]]]]
+        }
+        _ = try JSONDecoder().decode(BenchmarkDocument.self, from: data)
+    }
+}
+
 @Test func freshWorkerDocumentsValidateProcessPartitionAndTimeline() throws {
     func identity() throws -> BenchmarkRunIdentity {
         try JSONDecoder().decode(BenchmarkRunIdentity.self, from: Data("""

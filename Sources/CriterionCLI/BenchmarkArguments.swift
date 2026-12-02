@@ -59,6 +59,9 @@ struct BenchmarkArguments: ParsableCommand {
     @Flag(help: "Collect the full timing run in the invoking process.")
     var inProcess = false
 
+    @Option(help: "Fresh timing passes over the selected cases (default: 1).", transform: parseCount)
+    var workerRepetitions: Int?
+
     @Flag(help: "Show aligned timing rows (default).")
     var compact = false
 
@@ -141,6 +144,12 @@ struct BenchmarkArguments: ParsableCommand {
         guard occurrence != 0 else { throw ValidationError("--occurrence must be positive.") }
         guard operations != 0 else { throw ValidationError("--operations must be positive.") }
         guard timeout != 0 else { throw ValidationError("--timeout must be positive.") }
+        if let workerRepetitions {
+            guard workerRepetitions > 0 else { throw ValidationError("--worker-repetitions must be positive.") }
+            guard !inProcess, !onlyMemory, !list, !smoke else {
+                throw ValidationError("--worker-repetitions requires a full timing run in fresh workers.")
+            }
+        }
         let timingConfigurationSpecified = samples != nil || targetMs != nil || resamples != nil
             || bootstrapAttempts != nil || seed != nil || bootstrapSeed != nil || roundSeed != nil
             || maxIterations != nil || maxCalibrationBatches != nil

@@ -101,6 +101,10 @@ enum TimingCommand {
             manifest[index].members.contains { options.matches($0.name) }
         }
         guard !selection.isEmpty else { throw EmptySelection() }
+        let repetitions = options.workerRepetitions ?? 1
+        if repetitions > 1, executable == nil {
+            throw BenchmarkCommandError("Repeated timing collection requires a worker executable.")
+        }
         // Validate metadata before expensive work, without running discovery commands.
         let provenance = try metadata.provenance(.init(), commandLine: commandLine)
         let selected = selection.flatMap { manifest[$0].members }
@@ -177,6 +181,7 @@ enum TimingCommand {
                     executable: executable,
                     manifest: manifest,
                     selection: selection,
+                    repetitions: repetitions,
                     configuration: configuration,
                     comparisonSeed: comparisonSeed,
                     provenance: provenance,
@@ -195,8 +200,12 @@ enum TimingCommand {
             )
             document = try result.document(provenance: metadata.provenance(result.identity, commandLine: commandLine))
         }
+        let text = render(document, view: options.view)
+        if repetitions > 1 {
+            output?(text)
+        }
         return .init(
-            text: render(document, view: options.view),
+            text: text,
             document: document,
             outputURL: outputURL,
             overwrite: options.overwrite

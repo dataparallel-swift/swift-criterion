@@ -182,6 +182,28 @@ func checkUnifiedCommand(at root: URL) throws {
 
     let combinedPath = root.appendingPathComponent("combined.json")
     let quickTiming = ["--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
+    let repeatedPath = root.appendingPathComponent("repeated-timing.json")
+    let repeated = try invoke(
+        quickTiming + ["--only-timing", "--filter", "allocate", "--worker-repetitions", "3", "-o", repeatedPath.path],
+        executable: executable
+    )
+    let repeatedDocument = try object(repeatedPath)
+    let repeatedUnits = (repeatedDocument["repeatedUnits"] as! [[String: Any]]).map { $0["repetitions"] as! [[String]] }
+    let timeline = (repeatedDocument["executionOrder"] as! [[String: Any]]).map { $0["benchmarkID"] as! String }
+    let passByID = Dictionary(uniqueKeysWithValues: repeatedUnits.flatMap { unit in
+        unit.enumerated().flatMap { pass, members in members.map { ($0, pass) } }
+    })
+    try require(
+        repeatedUnits.map { $0.map(\.count) } == [[1, 1, 1], [2, 2, 2]]
+            && timeline.map { passByID[$0]! } == timeline.map { passByID[$0]! }.sorted()
+            && (repeatedDocument["comparisons"] as! [[String: Any]]).count == 3
+            && repeated.errors.contains("Running comparison [pass 3/3]"),
+        "timing repetitions did not preserve collection units and launch passes"
+    )
+    for options in [["--in-process"], ["--only-memory"], ["--list"], ["--smoke"]] {
+        let invalid = try invoke(options + ["--worker-repetitions", "2"], executable: executable, status: 64)
+        try require(invalid.errors.contains("--worker-repetitions requires"), "timing repetition accepted with \(options)")
+    }
     _ = try invoke(
         quickTiming + ["--filter", "allocate", "--operations", "5", "--warmup", "0", "-o", combinedPath.path],
         executable: executable

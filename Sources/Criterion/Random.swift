@@ -16,10 +16,10 @@
 /// the low bits of the source engine's LCG cycle poorly for power-of-two bounds.
 /// Recurrence: Sebastiano Vigna (2015), public domain,
 /// https://prng.di.unimi.it/splitmix64.c (see docs/EXTRACTION.md).
-struct BenchmarkRandom {
+package struct BenchmarkRandom {
     var state: UInt64
 
-    init(seed: UInt64) {
+    package init(seed: UInt64) {
         state = seed
     }
 
@@ -41,7 +41,7 @@ struct BenchmarkRandom {
         return Int(value % bound)
     }
 
-    mutating func shuffle(_ values: inout [some Any]) {
+    package mutating func shuffle(_ values: inout [some Any]) {
         guard values.count > 1 else { return }
         for index in stride(from: values.count - 1, through: 1, by: -1) {
             values.swapAt(index, self.index(upperBound: index + 1))
