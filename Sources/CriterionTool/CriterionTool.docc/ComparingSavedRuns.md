@@ -9,13 +9,14 @@ workload on the same machine and save the outputs separately. This example
 collects timing.
 
 ```sh
-./baseline-benchmarks --only-timing --output baseline.json
-./candidate-benchmarks --only-timing --output candidate.json
+./baseline-benchmarks --only-timing --worker-repetitions 10 --output baseline.json
+./candidate-benchmarks --only-timing --worker-repetitions 10 --output candidate.json
 ```
 
 Keep the comparison key stable across revisions for each benchmark that declares
 one. Otherwise, keep the qualified name stable. Each key or unkeyed name must
-occur once per run to match. Adding a key to an existing definition requires a
+identify one placement per run. Worker repetitions belong to that placement.
+Adding a key to an existing definition requires a
 new keyed baseline to compare it. If the suite runs a keyed definition both
 independently and in a comparison group, give each declaration a distinct key
 to compare those occurrences across runs.
@@ -36,12 +37,22 @@ The HTML report includes download links to both and renders a ratio chart if
 the pinned `vl-convert` is available on `PATH` or supplied with `--renderer`.
 
 A speedup of `1.25×` means the baseline took 1.25 times as long per operation
-as the candidate. The interval reflects batch uncertainty in these two runs.
+as the candidate. For each repeated run, the point estimate uses the median
+worker slope. When both sides have at least ten workers with valid estimates,
+the approximate 95% interval resamples workers independently on each side.
+Two single-pass runs use the batch-level interval conditional on those two
+observations. With too few workers on either side of a repeated comparison,
+the table shows the point estimate and explains why the interval is unavailable.
+
+The worker interval is conditional on the machine conditions and binary
+layouts of the two collections. An interval excluding `1×` can occur with
+unchanged code. For a small difference, repeat both collections to see
+whether it persists and judge its size against what matters for the workload.
+
 Operating system, hardware, build and compiler differences appear as warnings.
 A compiler upgrade can be the difference you intend to measure. For a
 comparison across revisions with a fixed compiler, check that the toolchain
-and build provenance agree. If run-to-run conditions could explain a result,
-repeat the comparison with fresh runs.
+and build provenance agree.
 
 Rows show cases that were added, removed, unsupported or ambiguous. If declared
 workload counts or settings differ, the comparison shows the differing fields

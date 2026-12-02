@@ -193,17 +193,40 @@ func checkUnifiedCommand(at root: URL) throws {
     let passByID = Dictionary(uniqueKeysWithValues: repeatedUnits.flatMap { unit in
         unit.enumerated().flatMap { pass, members in members.map { ($0, pass) } }
     })
+    let timelinePasses = timeline.map { passByID[$0]! }
+    let firstInPass = Dictionary(zip(timelinePasses, timeline), uniquingKeysWith: { first, _ in first })
+    let independentStarts = repeatedUnits[0].enumerated().map { pass, members in firstInPass[pass] == members[0] }
+    let processByID = Dictionary(uniqueKeysWithValues: (repeatedDocument["benchmarks"] as! [[String: Any]]).map { record in
+        let outcome = record["outcome"] as! [String: Any]
+        let result = outcome["result"] as! [String: Any]
+        let identity = result["identity"] as! [String: Any]
+        return (record["id"] as! String, identity["processID"] as! String)
+    })
+    let workersByUnit = repeatedUnits.flatMap { unit in unit.map { Set($0.map { processByID[$0]! }) } }
     let workerSummaries = repeatedDocument["workerSummaries"] as! [[String: Any]]
     try require(
         repeatedUnits.map { $0.map(\.count) } == [[1, 1, 1], [2, 2, 2]]
-            && timeline.map { passByID[$0]! } == timeline.map { passByID[$0]! }.sorted()
+            && timelinePasses == timelinePasses.sorted()
+            && Set(independentStarts) == [false, true]
             && (repeatedDocument["comparisons"] as! [[String: Any]]).count == 3
+            && workersByUnit.allSatisfy { $0.count == 1 } && Set(workersByUnit.flatMap { $0 }).count == 6
             && workerSummaries.count == 4
             && workerSummaries.last?["comparisonID"] != nil
             && workerSummaries.allSatisfy { $0["workerCount"] as? Int == 3 }
             && repeated.errors.contains("Running comparison [pass 3/3]")
             && repeated.output.contains("3 workers"),
         "timing repetitions did not preserve collection units and launch passes"
+    )
+    let nextTiming = root.appendingPathComponent("repeated-combined.json")
+    _ = try invoke(
+        quickTiming + ["--filter", "allocate", "--worker-repetitions", "2", "-o", nextTiming.path],
+        executable: executable
+    )
+    let repeatedBundle = try object(nextTiming)
+    try require(
+        ((repeatedBundle["timing"] as! [String: Any])["benchmarks"] as! [[String: Any]]).count == 6
+            && records(repeatedBundle["memory"] as! [String: Any]).count == 3,
+        "combined collection repeated memory passes or lost repeated timing evidence"
     )
     for options in [["--in-process"], ["--only-memory"], ["--list"], ["--smoke"]] {
         let invalid = try invoke(options + ["--worker-repetitions", "2"], executable: executable, status: 64)
@@ -384,6 +407,42 @@ func checkUnifiedCommand(at root: URL) throws {
         )
         try require(stray.errors.contains("outside the allocation worker"), "timing proceeded with interposer loaded")
     #endif
+}
+
+func checkDisturbedTimingWorker(at root: URL) throws {
+    let path = root.appendingPathComponent("timing-with-slow-worker.json")
+    let arguments = [
+        "--only-timing", "--worker-repetitions", "5", "--samples", "8", "--target-ms", "8",
+        "--resamples", "50", "-o", path.path,
+    ]
+    // Transport paths use a zero-based pass index.
+    let environment = ["TIMING_DISTURB_PASS": "2"]
+    let completed = try invoke(arguments, executable: benchmarkBinary.path, environment: environment)
+    let document = try object(path)
+    let summaries = document["workerSummaries"] as! [[String: Any]]
+    let summary = summaries[0]
+    let median = summary["median"] as! Double
+    let range = summary["range"] as! [Double]
+    try require(
+        summary["unusualPasses"] as? [Int] == [3]
+            && median < 4_000_000 && range[1] > 7_000_000
+            && completed.output.contains("unusual passes 3"),
+        "sustained slow worker was dropped or hidden from the repeated timing estimate"
+    )
+
+    let original = try Data(contentsOf: path)
+    let failed = try invoke(
+        arguments + ["--force"],
+        executable: benchmarkBinary.path,
+        environment: environment.merging(["TIMING_FAIL_DISTURBED_PASS": "1"]) { _, replacement in replacement },
+        status: 1
+    )
+    try require(
+        failed.errors.contains("worker-delay [collection unit 1, pass 3/5]")
+            && !failed.errors.contains("pass 4/5")
+            && Data(contentsOf: path) == original,
+        "a late worker failure lost its pass number or replaced prior evidence"
+    )
 }
 
 func checkMeasurementBoundaries(at root: URL) throws {
@@ -923,6 +982,7 @@ func runChecks() throws {
 
     try checkMeasurementBoundaries(at: root)
     try checkUnifiedCommand(at: root)
+    try checkDisturbedTimingWorker(at: root)
     print("Memory integration passed: \(checks) checks")
 }
 

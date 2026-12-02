@@ -32,10 +32,10 @@ publishing a document.
 Calibration may overshoot it or stop below it at a configured limit.
 Sample duration and total run time can exceed the threshold.
 
-The command writes “Running …” status to stderr and streams each completed
-benchmark's result to stdout once. A comparison delivers its member timings and
-ratios together after the whole group finishes teardown. Writes are immediate,
-including when stdout is redirected. If a later benchmark fails, earlier rows
+The command writes “Running …” status to stderr. On a single pass it streams
+each completed benchmark's result to stdout once. A comparison delivers its
+member timings and ratios together after teardown. Writes are immediate even
+when stdout is redirected. If a later benchmark fails, earlier rows
 remain visible. Optional JSON publication starts only after the whole run
 succeeds.
 
@@ -52,6 +52,30 @@ Detailed distribution statistics describe **batch-average ns/op**, not individua
 invocation latencies. Batch sizes vary, so these summaries also depend on the
 collection schedule. Only the slope and comparison estimates have confidence
 intervals; descriptive summaries and R² do not.
+
+## Repeat timing in fresh workers
+
+```sh
+./Benchmarks --only-timing --worker-repetitions 10 -o timing.json
+```
+
+Each pass launches fresh workers, with its own setup, warmup, calibration,
+measurement and teardown. The command shuffles selected units within each
+pass using `--seed` and runs workers sequentially. Matched comparisons stay
+together within a pass. The default is one pass in declaration order. Repetition
+requires a full timing run with worker isolation and works in combined timing
+and memory runs. The timing work grows with the number of passes. The memory
+pass still runs once.
+
+With multiple passes, progress names the pass and the command prints one
+timing summary per placement after collection. The summary shows the median
+worker slope, the observed range and the worker count. Ten or more workers
+with valid estimates give an approximate 95% interval over workers. An
+unavailable worker estimate leaves the aggregate median and interval
+unavailable. The summary flags unusually fast or slow workers and keeps their
+evidence. Use `--detailed` to see each worker's timing and diagnostics.
+
+## Stamp build evidence
 
 Before timing or smoke execution, the command warns if Criterion was compiled
 with the `DEBUG` conditional enabled. This describes Criterion's build, not the

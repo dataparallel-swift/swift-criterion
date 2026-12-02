@@ -147,6 +147,22 @@ See the
 [timing command guide](../Sources/CriterionCLI/CriterionCLI.docc/TimingCommand.md)
 for filtering, `--in-process` and publication behavior.
 
+With `--worker-repetitions N`, the parent repeats the full selection in N
+sequential passes. It uses a separate SplitMix64 stream seeded from the
+multiplier-schedule seed to shuffle the units within each pass. The unit
+reconstructs its suite and calibrates anew on every launch. The existing
+matched-round and multiplier schedules still apply within each worker. The
+parent keeps declaration order for results and actual launch order for the
+batch timeline.
+
+Worker repetition measures sensitivity to process state under the conditions
+of one collection. It can expose a worker that is slow throughout even if
+its own batch-level interval is narrow. A shift that affects every worker,
+such as changed code layout or a different production execution context, may
+remain stable across passes. Interleaving units across passes distributes
+each case across the run but workers can still share time-varying conditions.
+See [worker evidence and estimators](RESULTS.md#repeated-timing-workers).
+
 The collector observes the OS thread role and the process's OS thread count
 once per measured occurrence before its first statistical batch. Both reads sit
 outside the clock interval, and the count is read without heap allocation,

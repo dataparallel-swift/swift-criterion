@@ -31,6 +31,11 @@ unchanged from `criterion plot`'s form. The page follows the system light or dar
 appearance. Without JavaScript, tables, provenance and source downloads remain
 available.
 
+Repeated timing runs open with one worker summary per benchmark and matched
+comparison. Expand the within-process section to inspect a worker's samples,
+fit, interval and plots. `criterion plot` exports these diagnostics separately
+for every worker pass.
+
 The converter is needed during generation when timing charts are available.
 Memory-only and wholly unsupported timing reports need no converter. Rendering
 uses the same enlarged hover targets and specifications as <doc:PlottingResults>.

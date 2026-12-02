@@ -1066,6 +1066,8 @@ section.benchmark h4 { margin: 0; font-size: 1.05rem; }
 .headline .muted { color: var(--muted); }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem 1.5rem; }
 figure { margin: 0; min-width: 0; } .chart { width: 100%; min-height: 3rem; } .chart.overview, .chart.forest { margin: .4rem 0 .6rem; }
+/* Reserve space for the 240px plot, title, and axes before Vega renders. */
+.grid .chart { min-height: 320px; }
 .unavailable { color: var(--muted); font-size: .9rem; }
 details { margin-top: .8rem; } summary { cursor: pointer; color: var(--accent); }
 details[open] > summary { margin-bottom: .6rem; }
@@ -1125,16 +1127,34 @@ function render(element) {
 const observer = 'IntersectionObserver' in window ? new IntersectionObserver(seen => {
     for (const item of seen) if (item.isIntersecting) { observer.unobserve(item.target); render(item.target); }
 }, {rootMargin: '300px'}) : null;
-for (const element of document.querySelectorAll('[data-chart]')) {
-    if (element.closest('details')) continue;
+const closedDetails = 'details:not([open])';
+function queueChart(element) {
+    if (element.dataset.rendered || element.closest(closedDetails)) return;
     if (observer) observer.observe(element); else render(element);
 }
+document.querySelectorAll('[data-chart]').forEach(queueChart);
 for (const detail of document.querySelectorAll('details')) {
     detail.addEventListener('toggle', () => {
-        if (!detail.open) return;
-        for (const element of detail.querySelectorAll('[data-chart]')) if (!element.parentElement.closest('details:not([open])')) render(element);
+        if (detail.open) detail.querySelectorAll('[data-chart]').forEach(queueChart);
     });
 }
+function revealFragment(hash) {
+    const target = document.getElementById(hash.slice(1));
+    let detail = target?.closest(closedDetails);
+    if (!detail) return;
+    do {
+        detail.open = true;
+        detail = detail.parentElement?.closest(closedDetails);
+    } while (detail);
+    target.scrollIntoView();
+}
+document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href^="#"]');
+    if (link) revealFragment(link.hash);
+});
+window.addEventListener('hashchange', () => revealFragment(window.location.hash));
+revealFragment(window.location.hash);
 for (const link of document.querySelectorAll('a[data-chart-spec]')) {
     link.addEventListener('click', () => {
         const entry = charts.get(link.dataset.chartSpec);

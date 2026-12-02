@@ -79,6 +79,20 @@ package func definitions() throws -> BenchmarkSuite {
     if environment["MEMORY_CHECK_PRELOAD_ENVIRONMENT"] != nil {
         try check(environment["LD_PRELOAD"] == nil, "allocator preload escaped into the benchmark environment")
     }
+    if let pass = environment["TIMING_DISTURB_PASS"] {
+        let disturbed = isTiming && URL(fileURLWithPath: CommandLine.arguments.last!).lastPathComponent
+            .hasPrefix("\(pass).")
+        let fail = disturbed && environment["TIMING_FAIL_DISTURBED_PASS"] != nil
+        let benchmark = Benchmark("worker-delay", setup: {
+            if fail { throw Expected.operation }
+            return disturbed ? Duration.milliseconds(8) : .milliseconds(2)
+        }) { delay in
+            let clock = ContinuousClock()
+            let deadline = clock.now + delay
+            while clock.now < deadline {}
+        }
+        return try BenchmarkSuite(benchmarks: [benchmark])
+    }
     if let path = environment["MEMORY_RSS_TEARDOWN_LOG"] {
         let benchmark = Benchmark(
             "rss-boundary",

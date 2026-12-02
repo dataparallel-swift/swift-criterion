@@ -56,6 +56,12 @@ comparison key identifies the case across saved runs. When supplied, the key and
 declared workload are retained in timing records and memory descriptors, including
 unsupported cases. See <doc:DefinitionsAndLifecycle> for an example.
 
+When a standalone timing command collects multiple fresh workers per
+placement, ``BenchmarkDocument/repeatedUnits`` groups their occurrence IDs
+by pass. ``BenchmarkDocument/workerSummaries`` contains the derived
+between-process estimates. Read each occurrence's result for its individual
+fit, samples and process identity.
+
 An explicitly declared ``BenchmarkComparison`` collects matched rounds when all
 members are selected. Ordinary groups and sequential arrays never imply pairing.
 The comparison estimator is a median of within-round ratios; absolute timing uses

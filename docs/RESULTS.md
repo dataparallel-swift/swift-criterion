@@ -154,13 +154,52 @@ evidence. Comparison applies the saved-run rules independently to each shared
 kind. See [Compose an HTML report](../Sources/CriterionTool/CriterionTool.docc/ComposingReports.md)
 for the jq assembly command.
 
+## Repeated timing workers
+
+`repeatedUnits` is present for multiple fresh timing passes. Each unit is in
+declaration order and holds a `repetitions` array with one array of occurrence
+IDs per pass. Member order starts with the baseline for a comparison.
+`benchmarks` and `comparisons` retain the original records and raw analysis
+for each pass. `executionOrder` retains actual batch chronology. The reader
+checks that grouping covers every occurrence, input metadata agrees across
+passes, comparisons keep their within-worker membership, and passes are in
+chronological order. One-pass documents omit the two repetition fields.
+
+Within each unit, passes reuse the multiplier schedule, matched-round
+member-order seed, and per-worker bootstrap configuration. Calibration runs
+anew in each worker. The parent uses a separate random stream to shuffle
+the units within each pass. The worker interval describes variation under
+one within-unit schedule, so an effect from that schedule can persist across
+workers.
+
+`workerSummaries` refers to each placement by its first-pass occurrence ID.
+A matched ratio summary also refers to the first-pass comparison ID. A timing
+observation is one worker's positive OLS slope. A matched comparison
+observation is one worker's median matched-round ratio. The median gives
+every worker equal weight. The range covers available observations, and any
+unavailable observation leaves the median and interval unavailable. The range
+and interval encode as two-element arrays from lower to upper bound. Workers
+whose estimate differs by a factor of at least 1.25 from the median of the
+other estimates are flagged when there are at least five valid observations.
+Flagged workers participate in all summaries.
+
+With at least ten valid observations and no missing estimates, an approximate
+95% percentile bootstrap interval resamples whole worker estimates with
+replacement using the standard deterministic resampling budget and seed.
+Batch-level intervals remain with individual fits. The worker interval
+describes the estimated median, while the observed range describes the
+collected workers. It assumes workers are treated as independent draws from
+similar conditions. Small samples and drift can limit this interpretation.
+The reader checks the stored summaries against the evidence.
+
 ## Comparing saved timing runs
 
 `criterion compare` derives an unpaired comparison from two validated timing
 documents with distinct run IDs and compatible method identifiers. Both timing
 and memory use the same matcher. An explicit comparison key identifies a case
 across group or display-name changes. Unkeyed cases match by qualified name
-within their own namespace. Repeated matching identities are ambiguous.
+within their own namespace. Worker repetitions are grouped before matching.
+Distinct declarations with the same matching identity are ambiguous.
 Unsupported, unmatched and unidentifiable results retain their reasons.
 
 A workload declaration records exact positive counts per operation and a
@@ -171,7 +210,9 @@ both declarations is required for a relative result. Timing record metadata
 must agree with its measured result. Memory selections carry the metadata in
 the descriptor, including for occurrences without worker results.
 
-The point estimate divides the baseline OLS slope by the candidate OLS slope.
+The point estimate divides the baseline time by the candidate time, using
+the median of worker slopes on each repeated side.
+For two single-pass runs, these times are the individual OLS slopes.
 Each bootstrap attempt independently draws a full resample of batches with
 replacement from each run and refits both slopes with intercepts. The analysis
 uses the standard deterministic resampling budget and seed, independently of
@@ -180,8 +221,14 @@ to 97.5th percentiles of the resulting ratios, conditional on identifiable
 fits in both runs. Exhausting the attempt budget or encountering a nonpositive
 slope in a jointly identifiable draw makes the interval unavailable. A
 positive point estimate remains available. The interval captures batch-level
-uncertainty in the two observed runs. Estimating between-run variation would
-require repeated runs on each side.
+uncertainty in the two observed runs.
+
+When both sides have at least ten workers with valid slopes, the ratio
+interval independently resamples each side's workers and takes the
+2.5th and 97.5th percentiles of the ratios of the resampled medians.
+With repetitions on either side and fewer than ten workers on either side,
+the comparison reports a point estimate when available and leaves the
+interval unavailable.
 
 Differences in recorded machine, operating system, toolchain, build,
 environment or material per-case collection evidence appear as warnings.

@@ -25,7 +25,8 @@ private func fixtureResult(
     firstBatchThread: BenchmarkThreadRole = .main,
     zero: Bool = false,
     offset: UInt64 = 0,
-    slope: Int? = nil
+    slope: Int? = nil,
+    sampleSlopes: [Int]? = nil
 ) throws -> BenchmarkResult {
     let config = try BenchmarkConfiguration(
         samples: 4,
@@ -41,7 +42,7 @@ private func fixtureResult(
     let samples = try multipliers.enumerated().map { index, count in
         try BatchObservation(
             iterations: count,
-            elapsedNanoseconds: zero ? 0 : UInt64((slope ?? (index + 1) * 10) * count) + offset
+            elapsedNanoseconds: zero ? 0 : UInt64((sampleSlopes?[index] ?? slope ?? (index + 1) * 10) * count) + offset
         )
     }
 
@@ -55,6 +56,12 @@ private func fixtureResult(
         multipliers: multipliers,
         samples: samples
     )
+}
+
+private func fixtureWorkerIdentity() throws -> BenchmarkRunIdentity {
+    try JSONDecoder().decode(BenchmarkRunIdentity.self, from: Data("""
+    {"runID":"\(UUID())","processID":"\(UUID())","startedAtUnixSeconds":1700000000}
+    """.utf8))
 }
 
 private func provenance(_ identity: BenchmarkRunIdentity) throws -> BenchmarkProvenance {
@@ -114,11 +121,7 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
 
 @Test func repeatedWorkerDocumentsValidatePlacementAndPassOrder() throws {
     let parent = BenchmarkRunIdentity()
-    let processes = try (0 ..< 4).map { _ in
-        try JSONDecoder().decode(BenchmarkRunIdentity.self, from: Data("""
-        {"runID":"\(UUID())","processID":"\(UUID())","startedAtUnixSeconds":1700000000}
-        """.utf8))
-    }
+    let processes = try (0 ..< 4).map { _ in try fixtureWorkerIdentity() }
     let records = try processes.enumerated().map { index, identity in
         try BenchmarkRecord(result: fixtureResult(index < 2 ? "a" : "b", identity: identity))
     }
@@ -163,9 +166,7 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     func run(_ slopes: [Int], name: String = "case") throws -> BenchmarkDocument {
         let parent = BenchmarkRunIdentity()
         let records = try slopes.map { slope in
-            let worker = try JSONDecoder().decode(BenchmarkRunIdentity.self, from: Data("""
-            {"runID":"\(UUID())","processID":"\(UUID())","startedAtUnixSeconds":1700000000}
-            """.utf8))
+            let worker = try fixtureWorkerIdentity()
             return try BenchmarkRecord(result: fixtureResult(name, identity: worker, slope: slope))
         }
         return try BenchmarkDocument(
@@ -225,15 +226,43 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     #expect(String(decoding: last, as: UTF8.self).contains("\"workerPass\" : 10"))
 }
 
-@Test func freshWorkerDocumentsValidateProcessPartitionAndTimeline() throws {
-    func identity() throws -> BenchmarkRunIdentity {
-        try JSONDecoder().decode(BenchmarkRunIdentity.self, from: Data("""
-        {"runID":"\(UUID())","processID":"\(UUID())","startedAtUnixSeconds":1700000000}
-        """.utf8))
+@Test func matchedWorkerSummaryWeightsWorkersEqually() throws {
+    var records: [BenchmarkRecord] = []
+    var comparisons: [BenchmarkComparisonRecord] = []
+    for slopes in [[10, 10, 10, 10], [20, 20, 20, 20], [10, 10, 30, 30]] {
+        let worker = try fixtureWorkerIdentity()
+        let baseline = try fixtureResult("base", identity: worker, sampleSlopes: slopes)
+        let contender = try fixtureResult("contender", identity: worker, slope: 10)
+        let rounds = baseline.samples.indices.map { index in
+            BenchmarkComparisonRound(
+                multiplier: baseline.batchMultipliers[index],
+                executionOrder: [baseline.id, contender.id].map { .init(benchmarkID: $0, sampleIndex: index) }
+            )
+        }
+        try records += [BenchmarkRecord(result: baseline), BenchmarkRecord(result: contender)]
+        comparisons.append(.init(name: "pair", baselineID: baseline.id, contenderIDs: [contender.id], rounds: rounds))
     }
+    let document = try BenchmarkDocument(
+        provenance: provenance(BenchmarkRunIdentity()),
+        processPolicy: .freshWorkers,
+        benchmarks: records,
+        executionOrder: comparisons.flatMap { $0.rounds.flatMap(\.executionOrder) },
+        comparisons: comparisons,
+        repeatedUnits: [.init(repetitions: comparisons.map { [$0.baselineID] + $0.contenderIDs })]
+    )
+    let matched = try #require(document.workerSummaries?.first { $0.comparisonID != nil })
+    // The median of all twelve round ratios would be 1.5.
+    #expect(matched.median == 2)
+    #expect(matched.range == 1 ... 2)
+    #expect(matched.workerCount == 3)
+    #expect(matched.interval == nil)
+    #expect(TimingCommand.render(document).contains("2.00× median matched ratio"))
+}
+
+@Test func freshWorkerDocumentsValidateProcessPartitionAndTimeline() throws {
     let parent = BenchmarkRunIdentity()
-    let individual = try identity()
-    let worker = try identity()
+    let individual = try fixtureWorkerIdentity()
+    let worker = try fixtureWorkerIdentity()
     let single = try fixtureResult("single", identity: individual, firstBatchThread: .main)
     let a = try fixtureResult("same", identity: worker, firstBatchThread: .secondary)
     let b = try fixtureResult("same", identity: worker, firstBatchThread: .secondary)
