@@ -39,21 +39,22 @@ struct BenchmarkRunComparison: Sendable {
     struct Row: Sendable, Equatable {
         /// Display name or rename, with the comparison key when supplied.
         let name: String
-        /// The baseline OLS time per operation when available.
+        /// The baseline time per operation when available.
         let baselineNanoseconds: Double?
-        /// The candidate OLS time per operation when available.
+        /// The candidate time per operation when available.
         let candidateNanoseconds: Double?
-        /// Baseline OLS slope divided by candidate OLS slope, when both are positive.
+        /// Baseline time divided by candidate time, when both are positive.
         let ratio: Double?
-        /// Batch-level 95% confidence interval conditional on these two runs.
+        /// Approximate 95% interval based on batches or workers as described in the row.
         let interval: ClosedRange<Double>?
         /// The reason the ratio or interval is unavailable, when applicable.
         let status: String?
         /// Differences in workload, execution mode and collection settings.
         let notices: [Notice]
         /// Each run's own interval, which sets the display precision of its time.
-        let baselineInterval: SlopeBootstrap?
-        let candidateInterval: SlopeBootstrap?
+        let baselineInterval: ClosedRange<Double>?
+        let candidateInterval: ClosedRange<Double>?
+        let workerLevel: Bool
     }
 
     /// Rows ordered by label. Duplicate matching identities produce an ambiguous row.
@@ -62,9 +63,8 @@ struct BenchmarkRunComparison: Sendable {
     let notices: [Notice]
 
     /// Compares unique keys or qualified names from distinct validated timing runs.
-    /// Ratios have no between-run uncertainty estimate. Environment differences
-    /// produce notices, so intentional changes such as a compiler upgrade can
-    /// be compared directly.
+    /// Environment differences produce notices, so intentional changes such as
+    /// a compiler upgrade can be compared directly.
     /// - Throws: If both documents identify the same run or use different methods.
     init(baseline: BenchmarkDocument, candidate: BenchmarkDocument) throws {
         guard baseline.method == candidate.method else {
@@ -76,18 +76,21 @@ struct BenchmarkRunComparison: Sendable {
             )
         }
 
-        rows = savedRunMatches(baseline.benchmarks, candidate.benchmarks, name: \.name, key: \.comparisonKey).map { match in
+        rows = savedRunMatches(
+            baseline.timingPlacements, candidate.timingPlacements, name: \.first.name, key: \.first.comparisonKey
+        ).map { match in
             Self.compare(match.name, baseline: match.baseline, candidate: match.candidate)
         }
         var process = Notices()
         process.difference("Process policy", baseline.processPolicy.rawValue, candidate.processPolicy.rawValue)
+        process.difference("Timing passes", baseline.workerRepetitions, candidate.workerRepetitions)
         notices = process.values + provenanceDifferences(baseline.provenance, candidate.provenance)
     }
 
     private static func compare(
         _ name: String,
-        baseline: [BenchmarkRecord],
-        candidate: [BenchmarkRecord]
+        baseline: [BenchmarkDocument.TimingPlacement],
+        candidate: [BenchmarkDocument.TimingPlacement]
     ) -> Row {
         if baseline.count > 1 || candidate.count > 1 {
             return Row(
@@ -99,19 +102,23 @@ struct BenchmarkRunComparison: Sendable {
                 status: "Ambiguous (\(baseline.count) baseline, \(candidate.count) candidate occurrences)",
                 notices: [],
                 baselineInterval: nil,
-                candidateInterval: nil
+                candidateInterval: nil,
+                workerLevel: false
             )
         }
-        let a = baseline.first?.result
-        let b = candidate.first?.result
-        let baselineNS = a?.estimate.nanosecondsPerOperation
-        let candidateNS = b?.estimate.nanosecondsPerOperation
-        let workloadChanges = if let before = baseline.first, let after = candidate.first {
-            workloadDifferences(before.workload, after.workload)
+        let before = baseline.first
+        let after = candidate.first
+        let a = before?.first.result
+        let b = after?.first.result
+        let baselineNS = before?.nanoseconds
+        let candidateNS = after?.nanoseconds
+        let workerLevel = before?.summary != nil || after?.summary != nil
+        let workloadChanges = if let before, let after {
+            workloadDifferences(before.first.workload, after.first.workload)
         } else {
             [Notice]()
         }
-        let notices = workloadChanges + collectionNotices(baseline.first, candidate.first)
+        let notices = workloadChanges + collectionNotices(before, after)
         let ratio: Double?
         let interval: ClosedRange<Double>?
         let status: String?
@@ -119,6 +126,14 @@ struct BenchmarkRunComparison: Sendable {
             ratio = nil
             interval = nil
             status = "Speedup withheld because workload metadata differs"
+        } else if workerLevel, let before, let after, let baselineNS, let candidateNS {
+            ratio = baselineNS / candidateNS
+            interval = BenchmarkStatistics.workerRatioInterval(
+                baseline: before.records.compactMap { $0.result?.estimate.nanosecondsPerOperation },
+                candidate: after.records.compactMap { $0.result?.estimate.nanosecondsPerOperation }
+            )
+            let minimum = BenchmarkStatistics.minimumWorkerIntervalCount
+            status = interval == nil ? "Worker interval requires at least \(minimum) workers on each side" : nil
         } else if let a, let b, let baselineNS, let candidateNS {
             ratio = baselineNS / candidateNS
             switch BenchmarkStatistics.unpairedRatioInterval(baseline: a.samples, candidate: b.samples) {
@@ -136,8 +151,8 @@ struct BenchmarkRunComparison: Sendable {
             ratio = nil
             interval = nil
             status = [
-                unavailable(baseline.first).map { "Baseline: \($0)" },
-                unavailable(candidate.first).map { "Candidate: \($0)" },
+                unavailable(before).map { "Baseline: \($0)" },
+                unavailable(after).map { "Candidate: \($0)" },
             ].compactMap { $0 }.joined(separator: " · ")
         }
 
@@ -149,30 +164,42 @@ struct BenchmarkRunComparison: Sendable {
             interval: interval,
             status: status,
             notices: notices,
-            baselineInterval: a?.estimate.interval,
-            candidateInterval: b?.estimate.interval
+            baselineInterval: before?.displayInterval,
+            candidateInterval: after?.displayInterval,
+            workerLevel: workerLevel
         )
     }
 
-    private static func unavailable(_ record: BenchmarkRecord?) -> String? {
-        switch record?.outcome {
+    private static func unavailable(_ placement: BenchmarkDocument.TimingPlacement?) -> String? {
+        if let passes = placement?.summary?.unavailablePasses, !passes.isEmpty {
+            return "OLS unavailable in passes " + passes.map(String.init).joined(separator: ", ")
+        }
+        return switch placement?.first.outcome {
         case nil: "absent"
         case let .unsupported(reason): "unsupported (\(reason))"
         case let .measured(result): result.estimate.unavailableReason.map { "OLS unavailable (\($0.rawValue))" }
         }
     }
 
-    private static func collectionNotices(_ a: BenchmarkRecord?, _ b: BenchmarkRecord?) -> [Notice] {
-        guard let a, let b else { return [] }
+    private static func collectionNotices(
+        _ before: BenchmarkDocument.TimingPlacement?,
+        _ after: BenchmarkDocument.TimingPlacement?
+    ) -> [Notice] {
+        guard let before, let after else { return [] }
         var notices = Notices()
+        let a = before.first
+        let b = after.first
         notices.difference("Workload description", a.description ?? "unrecorded", b.description ?? "unrecorded")
         if let a = a.result, let b = b.result {
             notices.difference("Execution mode", a.execution.rawValue, b.execution.rawValue)
-            notices.difference("First batch OS thread", a.firstBatchThread.rawValue, b.firstBatchThread.rawValue)
+            notices.difference(
+                "First batch OS thread", before.workerEvidence { $0.firstBatchThread.rawValue },
+                after.workerEvidence { $0.firstBatchThread.rawValue }
+            )
             notices.difference(
                 "First batch process threads",
-                a.firstBatchProcessThreadCount,
-                b.firstBatchProcessThreadCount
+                before.workerEvidence { $0.firstBatchProcessThreadCount.map(String.init) },
+                after.workerEvidence { $0.firstBatchProcessThreadCount.map(String.init) }
             )
             let x = a.configuration
             let y = b.configuration
@@ -183,7 +210,36 @@ struct BenchmarkRunComparison: Sendable {
             notices.difference("Batch iteration limit", x.maximumIterationsPerBatch, y.maximumIterationsPerBatch)
             notices.difference("Batch multipliers", x.batchMultipliers, y.batchMultipliers)
         }
+        let unusual = [before, after].map { placement in
+            placement.summary?.unusualPasses.map(String.init).joined(separator: ", ") ?? ""
+        }
+        if unusual.contains(where: { !$0.isEmpty }) {
+            notices.values.append(.init(
+                field: "Unusual worker passes",
+                baseline: unusual[0].isEmpty ? "none flagged" : unusual[0],
+                candidate: unusual[1].isEmpty ? "none flagged" : unusual[1],
+                isWarning: true
+            ))
+        }
         return notices.values
+    }
+}
+
+private extension BenchmarkDocument.TimingPlacement {
+    var nanoseconds: Double? {
+        if let summary { return summary.median }
+        return first.result?.estimate.nanosecondsPerOperation
+    }
+
+    var displayInterval: ClosedRange<Double>? {
+        if let summary { return summary.interval ?? summary.range }
+        if case let .available(lower, upper, _)? = first.result?.estimate.interval { return lower ... upper }
+        return nil
+    }
+
+    func workerEvidence(_ value: (BenchmarkResult) -> String?) -> String? {
+        let values = Set(records.compactMap(\.result).map { value($0) ?? "unrecorded" })
+        return values.sorted().joined(separator: ", ")
     }
 }
 
@@ -241,9 +297,9 @@ struct Notices {
 }
 
 let runComparisonExplanation =
-    "Unpaired comparison of two saved timing runs. Speedup is baseline OLS time ÷ candidate OLS time. "
-        + "Above 1× means the candidate is faster. The 95% interval reflects batch uncertainty within these runs. "
-        + "It does not capture run-to-run variation."
+    "Unpaired comparison of two saved timing runs. Speedup is baseline time ÷ candidate time. "
+        + "Above 1× means the candidate is faster. Repeated runs use median worker slopes and resample workers. "
+        + "Single-worker comparisons resample batches within the two observations."
 
 extension BenchmarkRunComparison.Row {
     var baselineText: String {
@@ -265,8 +321,9 @@ extension BenchmarkRunComparison.Row {
     var reading: String {
         if let status { return status }
         guard let interval else { return "" }
-        if interval.contains(1) { return "Interval includes 1×" }
-        return interval.lowerBound > 1 ? "Interval favours candidate" : "Interval favours baseline"
+        let label = workerLevel ? "Worker interval" : "Interval"
+        if interval.contains(1) { return "\(label) includes 1×" }
+        return label + (interval.lowerBound > 1 ? " favours candidate" : " favours baseline")
     }
 
     private var ratioFormat: RatioFormat {
@@ -275,9 +332,9 @@ extension BenchmarkRunComparison.Row {
 }
 
 /// A run's time per operation in the shared duration format, with its unit.
-private func durationText(_ nanoseconds: Double?, interval: SlopeBootstrap?) -> String {
+private func durationText(_ nanoseconds: Double?, interval: ClosedRange<Double>?) -> String {
     guard let nanoseconds else { return "—" }
-    let duration = DurationFormat(nanoseconds, interval: interval)
+    let duration = DurationFormat(nanoseconds, bounds: interval)
     return duration.estimate(nanoseconds) + " " + duration.unit
 }
 

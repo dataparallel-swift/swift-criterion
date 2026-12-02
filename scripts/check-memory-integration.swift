@@ -193,11 +193,16 @@ func checkUnifiedCommand(at root: URL) throws {
     let passByID = Dictionary(uniqueKeysWithValues: repeatedUnits.flatMap { unit in
         unit.enumerated().flatMap { pass, members in members.map { ($0, pass) } }
     })
+    let workerSummaries = repeatedDocument["workerSummaries"] as! [[String: Any]]
     try require(
         repeatedUnits.map { $0.map(\.count) } == [[1, 1, 1], [2, 2, 2]]
             && timeline.map { passByID[$0]! } == timeline.map { passByID[$0]! }.sorted()
             && (repeatedDocument["comparisons"] as! [[String: Any]]).count == 3
-            && repeated.errors.contains("Running comparison [pass 3/3]"),
+            && workerSummaries.count == 4
+            && workerSummaries.last?["comparisonID"] != nil
+            && workerSummaries.allSatisfy { $0["workerCount"] as? Int == 3 }
+            && repeated.errors.contains("Running comparison [pass 3/3]")
+            && repeated.output.contains("3 workers"),
         "timing repetitions did not preserve collection units and launch passes"
     )
     for options in [["--in-process"], ["--only-memory"], ["--list"], ["--smoke"]] {

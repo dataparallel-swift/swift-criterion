@@ -26,6 +26,13 @@ public struct BenchmarkRepeatedUnit: Codable, Sendable, Equatable {
 }
 
 extension BenchmarkDocument {
+    package var passByOccurrence: [UUID: Int] {
+        guard let repeatedUnits else { return [:] }
+        return Dictionary(uniqueKeysWithValues: repeatedUnits.flatMap { unit in
+            unit.repetitions.enumerated().flatMap { index, members in members.map { ($0, index + 1) } }
+        })
+    }
+
     func validateRepetitions(_ units: [BenchmarkRepeatedUnit]) throws {
         try requireDocument(processPolicy == .freshWorkers, "repeated timing units require fresh workers")
         try requireDocument(

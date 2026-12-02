@@ -348,12 +348,18 @@ private struct ReportBuilder {
         header("Timing", source: source, provenance: document.provenance, downloadAs: filename)
         body += "<p class=\"lede\">Time per operation is the OLS slope of total batch time against operations per batch, "
         body += "with a 95% pairs-bootstrap interval. Run <code>\(document.provenance.identity.runID)</code>.</p>"
+        let passes = document.passByOccurrence
+        if !passes.isEmpty {
+            workerSummaries(document, prefix: prefix)
+            body += "<details class=\"evidence\"><summary>Within-process timing and diagnostic plots</summary>"
+        }
 
         var points: [[String: Any]] = []
         var rows: [String] = []
         for (index, record) in document.benchmarks.enumerated() {
-            let label = "\(index + 1). \(record.name)"
-            let link = "<a href=\"#\(prefix)-benchmark-\(index + 1)\">\(escape(record.name))</a>"
+            let name = record.name + (passes[record.id].map { " [pass \($0)]" } ?? "")
+            let label = "\(index + 1). \(name)"
+            let link = "<a href=\"#\(prefix)-benchmark-\(index + 1)\">\(escape(name))</a>"
             guard let result = record.result else {
                 if case let .unsupported(reason) = record.outcome {
                     rows.append(
@@ -405,23 +411,60 @@ private struct ReportBuilder {
             )
         }
         body += table(["#", "Benchmark", "Time/op", "95% CI", "±", "R²"], numeric: [0, 2, 3, 4, 5], rows)
-        try comparisons(document, prefix: prefix)
+        try comparisons(document, passes: passes)
 
         let plots = try BenchmarkPlots.make(document: document, source: filename)
+        let plotsByOccurrence = Dictionary(grouping: plots, by: \.occurrence)
         for (index, record) in document.benchmarks.enumerated() {
-            try benchmark(record, index: index, plots: plots.filter { $0.occurrence == index + 1 }, prefix: prefix)
+            try benchmark(
+                record, index: index, plots: plotsByOccurrence[index + 1] ?? [], prefix: prefix, pass: passes[record.id]
+            )
         }
+        if !passes.isEmpty { body += "</details>" }
         body += try encodedDetails(
             "Provenance and methods",
             [("Provenance", document.provenance), ("Method identifiers", document.method)]
         )
     }
 
-    mutating func comparisons(_ document: BenchmarkDocument, prefix _: String) throws {
+    private mutating func workerSummaries(_ document: BenchmarkDocument, prefix: String) {
+        let positions = Dictionary(uniqueKeysWithValues: document.benchmarks.enumerated().map { ($1.id, $0 + 1) })
+        let placements = document.timingPlacements
+        let labels = Dictionary(uniqueKeysWithValues: placements.enumerated().map { ($1.first.id, "\($0 + 1). \($1.first.name)") })
+        let rows = placements.map { placement in
+            let detail = placement.summary?.timingText ?? "Unsupported: \(placement.first.unsupportedReason!)"
+            let links = placement.records.enumerated().map { pass, record in
+                "<a href=\"#\(prefix)-benchmark-\(positions[record.id]!)\">\(pass + 1)</a>"
+            }.joined(separator: ", ")
+            return "<tr><th scope=\"row\">\(escape(labels[placement.first.id]!))</th><td>\(escape(detail))</td>"
+                + "<td>\(links)</td></tr>"
+        }
+        body += "<h4 class=\"section\">Between-process timing</h4>"
+        body += table(["Benchmark", "Worker estimates", "Passes"], numeric: [], rows)
+
+        let matched = Dictionary(grouping: document.workerSummaries ?? [], by: \.comparisonID)
+        let comparisons = document.firstPassComparisons
+        guard !comparisons.isEmpty else { return }
+        let pairs = comparisons.flatMap { comparison -> [String] in
+            let name = "<tr><th scope=\"row\">\(escape(comparison.name))</th>"
+            if comparison.rounds.isEmpty {
+                return [name + "<td colspan=\"2\">Matched comparison unavailable (unsupported member)</td></tr>"]
+            }
+            return (matched[comparison.id] ?? []).map { summary in
+                let pair = "\(labels[summary.benchmarkID]!) vs \(labels[comparison.baselineID]!)"
+                return name + "<td>\(escape(pair))</td><td>\(escape(summary.matchedRatioText))</td></tr>"
+            }
+        }
+        body += "<h4 class=\"section\">Between-process matched comparisons</h4>"
+        body += table(["Comparison", "Contender vs baseline", "Worker estimates"], numeric: [], pairs)
+    }
+
+    mutating func comparisons(_ document: BenchmarkDocument, passes: [UUID: Int]) throws {
         guard !document.comparisons.isEmpty else { return }
         func member(_ id: UUID) -> String {
             guard let index = document.benchmarks.firstIndex(where: { $0.id == id }) else { return "unknown" }
-            return "\(index + 1). \(document.benchmarks[index].name)"
+            let pass = passes[id].map { " [pass \($0)]" } ?? ""
+            return "\(index + 1). \(document.benchmarks[index].name)\(pass)"
         }
 
         var rows: [String] = []
@@ -495,9 +538,12 @@ private struct ReportBuilder {
         return try encodedDetails(workload == nil ? "Comparison key" : "Workload", fields)
     }
 
-    mutating func benchmark(_ record: BenchmarkRecord, index: Int, plots: [BenchmarkPlot], prefix: String) throws {
+    mutating func benchmark(
+        _ record: BenchmarkRecord, index: Int, plots: [BenchmarkPlot], prefix: String, pass: Int?
+    ) throws {
+        let name = record.name + (pass.map { " [pass \($0)]" } ?? "")
         body += "<section class=\"benchmark\" id=\"\(prefix)-benchmark-\(index + 1)\">"
-            + "<h4>\(index + 1). \(escape(record.name))</h4>"
+            + "<h4>\(index + 1). \(escape(name))</h4>"
         if let description = record.description {
             body += "<p class=\"description\">\(escape(description))</p>"
         }

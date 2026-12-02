@@ -13,6 +13,8 @@
 // limitations under the License.
 
 @testable import Criterion
+@testable import CriterionCLI
+@testable import CriterionTool
 import Foundation
 import Testing
 
@@ -22,7 +24,8 @@ private func fixtureResult(
     execution: BenchmarkExecution = .synchronous,
     firstBatchThread: BenchmarkThreadRole = .main,
     zero: Bool = false,
-    offset: UInt64 = 0
+    offset: UInt64 = 0,
+    slope: Int? = nil
 ) throws -> BenchmarkResult {
     let config = try BenchmarkConfiguration(
         samples: 4,
@@ -38,7 +41,7 @@ private func fixtureResult(
     let samples = try multipliers.enumerated().map { index, count in
         try BatchObservation(
             iterations: count,
-            elapsedNanoseconds: zero ? 0 : UInt64((index + 1) * 10 * count) + offset
+            elapsedNanoseconds: zero ? 0 : UInt64((slope ?? (index + 1) * 10) * count) + offset
         )
     }
 
@@ -154,6 +157,72 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
         }
         _ = try JSONDecoder().decode(BenchmarkDocument.self, from: data)
     }
+}
+
+@Test func workerSummariesKeepSlowWorkersAndCompareByPlacement() throws {
+    func run(_ slopes: [Int], name: String = "case") throws -> BenchmarkDocument {
+        let parent = BenchmarkRunIdentity()
+        let records = try slopes.map { slope in
+            let worker = try JSONDecoder().decode(BenchmarkRunIdentity.self, from: Data("""
+            {"runID":"\(UUID())","processID":"\(UUID())","startedAtUnixSeconds":1700000000}
+            """.utf8))
+            return try BenchmarkRecord(result: fixtureResult(name, identity: worker, slope: slope))
+        }
+        return try BenchmarkDocument(
+            provenance: provenance(parent),
+            processPolicy: .freshWorkers,
+            benchmarks: records,
+            executionOrder: records.flatMap { record in
+                record.result!.samples.indices.map { .init(benchmarkID: record.id, sampleIndex: $0) }
+            },
+            repeatedUnits: slopes.count > 1 ? [.init(repetitions: records.map { [$0.id] })] : nil
+        )
+    }
+
+    let baseline = try run([60] + Array(repeating: 20, count: 9))
+    let summary = try #require(baseline.workerSummaries?.first)
+    #expect(summary.workerCount == 10)
+    #expect(summary.median == 20)
+    #expect(summary.range == 20 ... 60)
+    #expect(summary.interval == 20 ... 20)
+    #expect(summary.unusualPasses == [1])
+    let encoded = try baseline.json()
+    #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: encoded) == baseline)
+    let tampered = try mutate(baseline) { json in
+        var summaries = json["workerSummaries"] as! [[String: Any]]
+        summaries[0]["unusualPasses"] = []
+        json["workerSummaries"] = summaries
+    }
+    #expect(throws: BenchmarkDocumentError.invalid("worker summaries disagree with timing evidence")) {
+        try JSONDecoder().decode(BenchmarkDocument.self, from: tampered)
+    }
+
+    let candidate = try run(Array(repeating: 10, count: 10))
+    let ratio = try #require(BenchmarkRunComparison(baseline: baseline, candidate: candidate).rows.first)
+    #expect(ratio.ratio == 2)
+    #expect(ratio.interval == 2 ... 2)
+    #expect(ratio.reading == "Worker interval favours candidate")
+    #expect(ratio.notices.map(\.field) == ["Unusual worker passes"])
+
+    let single = try run([10])
+    let mixed = try #require(BenchmarkRunComparison(baseline: baseline, candidate: single).rows.first)
+    #expect(mixed.ratio == 2)
+    #expect(mixed.interval == nil)
+    #expect(mixed.reading.contains("at least 10 workers on each side"))
+
+    let invalid = try run([0, 20, 20])
+    #expect(invalid.workerSummaries?.first?.unavailablePasses == [1])
+    #expect(invalid.workerSummaries?.first?.median == nil)
+    #expect(try BenchmarkRunComparison(baseline: baseline, candidate: invalid).rows.first?.ratio == nil)
+
+    let compact = TimingCommand.render(baseline)
+    #expect(compact.contains("median") && compact.contains("approx. 95% worker CI"))
+    #expect(compact.contains("unusual passes 1"))
+    #expect(TimingCommand.render(baseline, view: .detailed).contains("case [occurrence 10] [pass 10/10]"))
+    let plots = try BenchmarkPlots.make(document: baseline, kinds: [.fit])
+    #expect(plots.count == 10)
+    let last = try #require(plots.last?.specification)
+    #expect(String(decoding: last, as: UTF8.self).contains("\"workerPass\" : 10"))
 }
 
 @Test func freshWorkerDocumentsValidateProcessPartitionAndTimeline() throws {

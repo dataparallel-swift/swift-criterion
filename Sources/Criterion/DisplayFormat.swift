@@ -26,6 +26,15 @@ package struct DurationFormat: Sendable {
     package let decimals: Int
 
     package init(_ nanoseconds: Double, interval: SlopeBootstrap? = nil) {
+        let bounds: ClosedRange<Double>? = if case let .available(lower, upper, _)? = interval, lower <= upper {
+            lower ... upper
+        } else {
+            nil
+        }
+        self.init(nanoseconds, bounds: bounds)
+    }
+
+    package init(_ nanoseconds: Double, bounds: ClosedRange<Double>?) {
         switch nanoseconds.magnitude {
         case 1e9...: (scale, unit) = (1e9, "s")
         case 1e6...: (scale, unit) = (1e6, "ms")
@@ -34,7 +43,8 @@ package struct DurationFormat: Sendable {
         }
 
         let limit = max(3, significantDecimals(nanoseconds / scale))
-        if case let .available(lower, upper, _)? = interval, upper > lower {
+        if let bounds, bounds.upperBound > bounds.lowerBound {
+            let (lower, upper) = (bounds.lowerBound, bounds.upperBound)
             decimals = max(0, min(limit, 1 - Int(floor(log10((upper - lower) / scale)))))
         } else {
             decimals = limit
@@ -49,6 +59,49 @@ package struct DurationFormat: Sendable {
     /// An estimate in this format's unit, without the unit.
     package func estimate(_ nanoseconds: Double) -> String {
         fixedPoint(nanoseconds / scale, max(decimals, significantDecimals(nanoseconds / scale)))
+    }
+}
+
+package extension BenchmarkWorkerSummary {
+    var timingText: String {
+        guard let reference = median ?? range?.lowerBound else { return "Timing unavailable · \(details)" }
+        let format = DurationFormat(reference, bounds: interval ?? range)
+        func bounds(_ value: ClosedRange<Double>) -> String {
+            "\(format.estimate(value.lowerBound))–\(format.estimate(value.upperBound)) \(format.unit)/op"
+        }
+        let center = median.map { "\(format.estimate($0)) \(format.unit)/op median" } ?? "Median unavailable"
+        return ([center] + evidence(bounds)).joined(separator: " · ")
+    }
+
+    var matchedRatioText: String {
+        let format = if let bounds = interval ?? range {
+            RatioFormat(lower: bounds.lowerBound, upper: bounds.upperBound)
+        } else {
+            RatioFormat()
+        }
+        let center = median.map { "\(format.estimate($0))× median matched ratio" } ?? "Median matched ratio unavailable"
+        return ([center] + evidence { "\(format($0.lowerBound))–\(format($0.upperBound))×" }).joined(separator: " · ")
+    }
+
+    private func evidence(_ bounds: (ClosedRange<Double>) -> String) -> [String] {
+        var statistics: [String] = []
+        if let range { statistics.append("observed \(bounds(range))") }
+        if let interval {
+            statistics.append("approx. 95% worker CI \(bounds(interval))")
+        } else if unavailablePasses.isEmpty {
+            statistics.append("worker CI requires \(BenchmarkStatistics.minimumWorkerIntervalCount) workers")
+        }
+        return statistics + [details]
+    }
+
+    private var details: String {
+        var information = ["\(workerCount) workers"]
+        func passes(_ values: [Int]) -> String {
+            values.map(String.init).joined(separator: ", ")
+        }
+        if !unavailablePasses.isEmpty { information.append("estimate unavailable in passes \(passes(unavailablePasses))") }
+        if !unusualPasses.isEmpty { information.append("unusual passes \(passes(unusualPasses))") }
+        return information.joined(separator: " · ")
     }
 }
 

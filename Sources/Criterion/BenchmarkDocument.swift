@@ -47,6 +47,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     public let comparisonEstimates: [BenchmarkComparisonEstimate]
     /// Repetition membership in declaration order, or nil for a single pass.
     public let repeatedUnits: [BenchmarkRepeatedUnit]?
+    /// Between-process estimates and diagnostic flags, present with repeated units.
+    public private(set) var workerSummaries: [BenchmarkWorkerSummary]?
 
     /// Number of collection passes over the selected timing units.
     public var workerRepetitions: Int {
@@ -89,6 +91,9 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         )
         if let repeatedUnits {
             try validateRepetitions(repeatedUnits)
+            workerSummaries = Self.summarizeWorkers(
+                repeatedUnits, benchmarks: benchmarks, comparisons: comparisons, estimates: comparisonEstimates
+            )
         }
     }
 
@@ -120,6 +125,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         case comparisons
         case comparisonEstimates
         case repeatedUnits
+        case workerSummaries
     }
 
     /// Decodes the stored representation and checks its required fields.
@@ -148,6 +154,17 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
                 && zip(comparisonEstimates, estimates).allSatisfy { $0.agrees(with: $1) },
             "comparison estimates disagree with raw rounds"
         )
+        let summaries = try p.decodeIfPresent([BenchmarkWorkerSummary].self, forKey: .workerSummaries)
+        switch (workerSummaries, summaries) {
+        case (nil, nil): break
+        case let (derived?, stored?):
+            try requireDocument(
+                derived.count == stored.count && zip(derived, stored).allSatisfy { $0.agrees(with: $1) },
+                "worker summaries disagree with timing evidence"
+            )
+        default:
+            throw BenchmarkDocumentError.invalid("worker summaries must accompany repeated units")
+        }
     }
 
     /// Encodes the document as readable JSON with sorted keys.

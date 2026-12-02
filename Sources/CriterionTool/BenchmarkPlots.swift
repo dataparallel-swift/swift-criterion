@@ -76,6 +76,7 @@ enum BenchmarkPlots {
         let positions = Dictionary(uniqueKeysWithValues: document.executionOrder.enumerated().map {
             ($0.element, $0.offset + 1)
         })
+        let passes = document.passByOccurrence
 
         return try document.benchmarks.enumerated().flatMap { index, record in
             try kinds.map { kind in
@@ -97,6 +98,10 @@ enum BenchmarkPlots {
                             "statistics": JSONSerialization.jsonObject(with: JSONEncoder().encode(result.statistics)),
                         ]
                         metadata["source"] = source
+                        let pass = passes[record.id]
+                        metadata["workerPass"] = pass
+                        let occurrence = pass.map { "Occurrence \(index + 1), worker pass \($0)" }
+                            ?? "Occurrence \(index + 1)"
 
                         var spec = chart
                         spec["$schema"] = "https://vega.github.io/schema/vega-lite/v6.json"
@@ -105,7 +110,7 @@ enum BenchmarkPlots {
                         spec["title"] = [
                             "text": record.name + " — " + kind.rawValue,
                             "subtitle": [
-                                "Occurrence \(index + 1); \(rows.count) batches; not invocation latency",
+                                "\(occurrence); \(rows.count) batches; not invocation latency",
                                 estimateLabel(result),
                             ],
                         ]
