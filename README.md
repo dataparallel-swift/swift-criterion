@@ -1,12 +1,14 @@
 # Criterion
 
-Robust, reliable performance measurement and analysis.
+Criterion is a Swift benchmarking library and command-line toolkit inspired by
+[Haskell Criterion](https://hackage.haskell.org/package/criterion).
 
 Requires Swift 6.2 or newer on Linux or macOS 14 or newer.
+Before 1.0, the API and saved result format may change.
 
-This package is under development. `Criterion` provides sync/async calibrated
-timing, statistical analysis and a library runner. Define an operation with
-deferred setup; the harness owns repetition and output observation:
+`Criterion` provides synchronous and asynchronous calibrated timing, statistical
+analysis and a library runner. Define an operation with deferred setup. The
+harness owns repetition and output observation.
 
 ```swift
 import Criterion
@@ -52,9 +54,11 @@ scripts/run-example.sh --samples=10 --target-ms=10 --resamples 200 -o results.js
 For shared definitions, concrete operations and matched comparisons, see
 `Examples/Comparisons` or run `scripts/run-example.sh --advanced --list`.
 
-Memory runs the same fixed workload in two workers. One measures allocations
-and tracked heap, and the other measures peak RSS without allocator hooks. On
-Linux, build the separate `CriterionMemoryInterposer` library for memory runs.
+Memory runs the same fixed workload in two workers. One measures allocation
+traffic, and the other measures peak RSS without allocator hooks. Allocation
+collection is experimental and uses allocator-private interfaces. On Linux,
+build the separate `CriterionMemoryInterposer` library for memory runs. See the
+[memory backend guide](docs/MEMORY.md#backend-coverage) for coverage.
 
 ```sh
 scripts/run-example.sh --only-timing --filter sum -o timing.json
@@ -67,9 +71,7 @@ Use `criterion plot` to generate KDE/ECDF, fitted-time, residual and sample-orde
 diagnostics from saved timing JSON. Export editable Vega-Lite specifications,
 SVG, or bundled per-chart HTML.
 See the [plotting guide](Sources/CriterionTool/CriterionTool.docc/PlottingResults.md)
-and [renderer setup](docs/PLOTTING.md). See the
-[architecture](docs/ARCHITECTURE.md), [measurement internals](docs/MEASUREMENT.md), and the
-[contributor guide](docs/DEVELOPMENT.md).
+and [renderer setup](docs/PLOTTING.md).
 
 Generate an offline interactive report from saved timing and memory evidence:
 
@@ -112,3 +114,10 @@ JSON inputs. Use `bash` or `fish` in place of `zsh` when generating for those
 shells. Generate a script for each benchmark executable you use. Its
 installed name determines which command the shell completes. Names that
 cannot be embedded in the generated shell code use the fallback `benchmarks`.
+
+## Contributing
+
+Use `swift build` and `swift test` to build and test with your local toolchain.
+The [contributor guide](docs/DEVELOPMENT.md) covers release validation in the
+Noble Swift container. See the [architecture](docs/ARCHITECTURE.md) and
+[measurement internals](docs/MEASUREMENT.md) for the harness design.

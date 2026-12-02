@@ -4,9 +4,10 @@ Turn saved timing and memory evidence into one portable, interactive HTML file.
 
 ## Generate a report
 
-Build the `criterion` executable and install the pinned converter as
-explained in the [contributor setup guide](../../../docs/PLOTTING.md).
-Then run:
+Build the `criterion` executable with `swift build -c release --product criterion`.
+Download [vl-convert 1.9.0](https://github.com/vega/vl-convert/releases/tag/v1.9.0)
+for your platform. You can also run `scripts/install-vl-convert.sh` from the
+Criterion checkout. Pass the renderer's path when generating the report.
 
 ```sh
 criterion report timing.json memory.json -o report.html \

@@ -1,6 +1,6 @@
 # Build and run a benchmark executable
 
-Use one suite factory with the timing and memory commands.
+Use one suite factory to collect timing and memory.
 
 ## Register a benchmark
 
@@ -39,7 +39,8 @@ swift build -c release --product CriterionMemoryInterposer
 
 Keep `libCriterionMemoryInterposer.so` beside the executable and rebuild both
 after updating Criterion. On macOS the allocation worker enables the built-in
-system allocator logger.
+system allocator logger. Allocation collection is experimental. It relies on
+private interfaces in glibc and macOS libmalloc.
 
 ```sh
 .build/release/Benchmarks --filter sum -o run.json
