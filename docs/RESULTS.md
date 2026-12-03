@@ -17,6 +17,16 @@ keys are ignored for forward-compatible annotations; unknown method
 identifiers, execution modes, statuses and units are rejected. There is no
 migration or legacy native-protocol importer.
 
+After a timing worker failure, the CLI can recover a prefix in a separate
+`criterion-timing-recovery` envelope. It contains the original unit selection,
+configuration and pass count, the completed unit visits and their member IDs
+in launch order, and the next failed visit. Readers replay the seeded worker
+schedule through that visit and validate membership, timeline and matched
+rounds in the recovered evidence. A partially completed pass can contribute
+whole units. Recovery retains per-worker estimates without between-process
+summaries. The envelope is distinct from a complete timing document or result
+bundle.
+
 The representation uses explicit tags and named payload keys. Outcomes use
 `{"status":"measured","result":{...}}` or
 `{"status":"unsupported","reason":"missing backend"}`. Regression uses `status:

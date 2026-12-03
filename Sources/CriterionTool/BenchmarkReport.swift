@@ -345,11 +345,37 @@ private struct ReportBuilder {
 
     mutating func timing(_ document: BenchmarkDocument, source: BenchmarkReportSource, prefix: String) throws {
         let filename = "\(prefix)-source.json"
-        header("Timing", source: source, provenance: document.provenance, downloadAs: filename)
+        let recovery = source.timingRecovery
+        header(
+            "Timing", status: recovery.map { _ in "incomplete" },
+            source: source, provenance: document.provenance, downloadAs: filename
+        )
+        if let recovery {
+            let failure = recovery.failure
+            body += "<p class=\"failure\">Incomplete timing run. \(escape(failure.message))</p>"
+            body += "<h4 class=\"section\">Collection progress</h4>"
+            let completions = Dictionary(grouping: recovery.completed, by: \.visit.unit)
+            let rows = recovery.selected.map { entry in
+                let count = completions[entry.unit]?.count ?? 0
+                let status = if entry.unit == failure.visit.unit {
+                    "Failed in pass \(failure.visit.pass)"
+                } else if count == 0 {
+                    "Not attempted"
+                } else if count == recovery.workerRepetitions {
+                    "Complete"
+                } else {
+                    "Stopped before pass \(count + 1)"
+                }
+                return "<tr><td class=\"num\">\(entry.unit)</td><td>\(escape(entry.descriptor.name))</td>"
+                    + "<td class=\"num\">\(count) / \(recovery.workerRepetitions)</td><td>\(status)</td></tr>"
+            }
+            body += table(["Unit", "Selection", "Completed passes", "Status"], numeric: [0, 2], rows)
+        }
         body += "<p class=\"lede\">Time per operation is the OLS slope of total batch time against operations per batch, "
         body += "with a 95% pairs-bootstrap interval. Run <code>\(document.provenance.identity.runID)</code>.</p>"
-        let passes = document.passByOccurrence
-        if !passes.isEmpty {
+        let passes = recovery?.passByOccurrence ?? document.passByOccurrence
+        let showsWorkerSummaries = document.repeatedUnits != nil
+        if showsWorkerSummaries {
             workerSummaries(document, prefix: prefix)
             body += "<details class=\"evidence\"><summary>Within-process timing and diagnostic plots</summary>"
         }
@@ -413,14 +439,14 @@ private struct ReportBuilder {
         body += table(["#", "Benchmark", "Time/op", "95% CI", "±", "R²"], numeric: [0, 2, 3, 4, 5], rows)
         try comparisons(document, passes: passes)
 
-        let plots = try BenchmarkPlots.make(document: document, source: filename)
+        let plots = try BenchmarkPlots.make(document: document, source: filename, workerPasses: passes)
         let plotsByOccurrence = Dictionary(grouping: plots, by: \.occurrence)
         for (index, record) in document.benchmarks.enumerated() {
             try benchmark(
                 record, index: index, plots: plotsByOccurrence[index + 1] ?? [], prefix: prefix, pass: passes[record.id]
             )
         }
-        if !passes.isEmpty { body += "</details>" }
+        if showsWorkerSummaries { body += "</details>" }
         body += try encodedDetails(
             "Provenance and methods",
             [("Provenance", document.provenance), ("Method identifiers", document.method)]

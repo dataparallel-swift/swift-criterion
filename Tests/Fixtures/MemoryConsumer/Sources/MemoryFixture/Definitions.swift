@@ -73,6 +73,11 @@ package func definitions() throws -> BenchmarkSuite {
     if isRSS, environment["MEMORY_FAIL_RSS_FACTORY"] == "1" {
         throw Expected.suiteFactory
     }
+    if isTiming, let request = environment["TIMING_FAIL_REQUEST"],
+       URL(fileURLWithPath: CommandLine.arguments.last!).lastPathComponent == request
+    {
+        throw Expected.operation
+    }
     if isRSS || isTiming {
         try check(memory_fixture_has_plain_allocator() == 1, "clean worker interposes on allocator entry points")
     }

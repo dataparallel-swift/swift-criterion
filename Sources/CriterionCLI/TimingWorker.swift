@@ -15,50 +15,6 @@
 import Criterion
 import Foundation
 
-/// The deterministic description of a collection unit that parent and worker compare.
-struct TimingUnitDescriptor: Codable, Equatable, Sendable {
-    struct Member: Codable, Equatable, Sendable {
-        let name: String
-        let description: String?
-        let comparisonKey: String?
-        let workload: BenchmarkWorkload?
-        let execution: BenchmarkExecution?
-        let unsupportedReason: String?
-    }
-
-    struct Comparison: Codable, Equatable, Sendable {
-        let description: String?
-        let seed: UInt64
-    }
-
-    let name: String
-    let members: [Member]
-    let comparison: Comparison?
-
-    init(_ unit: BenchmarkCollectionUnit) {
-        name = unit.name
-        members = unit.definitions.map {
-            Member(
-                name: $0.name,
-                description: $0.description,
-                comparisonKey: $0.comparisonKey,
-                workload: $0.workload,
-                execution: $0.execution,
-                unsupportedReason: $0.unsupportedReason
-            )
-        }
-        if case let .comparison(comparison) = unit {
-            self.comparison = .init(description: comparison.description, seed: comparison.orderSeed)
-        } else {
-            comparison = nil
-        }
-    }
-
-    var hasUnsupportedMember: Bool {
-        members.contains { $0.unsupportedReason != nil }
-    }
-}
-
 private struct WorkerRequest: Codable {
     let version: Int
     let manifest: [TimingUnitDescriptor]
@@ -95,12 +51,7 @@ private struct WorkerResult: Codable {
             else {
                 throw TimingWorkerError("worker measurement does not match its request or identity")
             }
-            guard record.name == expected.name,
-                  record.description == expected.description,
-                  record.comparisonKey == expected.comparisonKey,
-                  record.workload == expected.workload,
-                  result.execution == expected.execution
-            else {
+            guard expected.matches(record) else {
                 throw TimingWorkerError("worker result does not match requested member \(expected.name)")
             }
         }
@@ -111,7 +62,8 @@ private struct WorkerResult: Codable {
                   comparison.description == expected.description,
                   comparison.baselineID == benchmarks.first?.id,
                   comparison.contenderIDs == benchmarks.dropFirst().map(\.id),
-                  comparison.ordering == .shuffledRoundsV1(seed: request.comparisonSeed ?? expected.seed)
+                  comparison.ordering == (request.comparisonSeed.map(BenchmarkComparisonOrdering.shuffledRoundsV1)
+                      ?? expected.ordering)
             else {
                 throw TimingWorkerError("worker comparison does not match its request")
             }
@@ -126,6 +78,10 @@ struct TimingWorkerError: Error, CustomStringConvertible {
     init(_ description: String) {
         self.description = description
     }
+}
+
+struct TimingCollectionFailed: Error {
+    let recovery: BenchmarkTimingRecovery
 }
 
 extension TimingCommand {
@@ -203,15 +159,32 @@ extension TimingCommand {
         )
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        func collectUnit(_ unit: Int, pass: Int) async throws -> BenchmarkDocument {
+        let orderingOverride = comparisonSeed.map(BenchmarkComparisonOrdering.shuffledRoundsV1)
+        func location(_ visit: TimingUnitVisit, member: Int? = nil) -> String {
+            let name = manifest[visit.unit - 1].name
+            let member = member.map { ", member \($0 + 1)" } ?? ""
+            let pass = repetitions > 1 ? ", pass \(visit.pass)/\(repetitions)" : ""
+            return "\(name) [collection unit \(visit.unit)\(member)\(pass)]"
+        }
+
+        func validateExecutable(at visit: TimingUnitVisit) throws {
+            do {
+                try executable.validate()
+            } catch {
+                throw TimingWorkerError("\(location(visit)): \(error)")
+            }
+        }
+
+        func collectUnit(_ visit: TimingUnitVisit) async throws -> BenchmarkDocument {
             try Task.checkCancellation()
+            let unit = visit.unit - 1
+            let pass = visit.pass
             let descriptor = manifest[unit]
-            let repetition = repetitions > 1 ? ", pass \(pass + 1)/\(repetitions)" : ""
-            progress(.started(name: repetitions > 1 ? "\(descriptor.name) [pass \(pass + 1)/\(repetitions)]" : descriptor.name))
+            progress(.started(name: repetitions > 1 ? "\(descriptor.name) [pass \(pass)/\(repetitions)]" : descriptor.name))
 
             func launch(member: Int? = nil) async throws -> WorkerResult {
                 let stem = member.map { "\(unit).\($0)" } ?? "\(unit)"
-                let path = repetitions > 1 ? "\(pass).\(stem)" : stem
+                let path = repetitions > 1 ? "\(pass - 1).\(stem)" : stem
                 let request = WorkerRequest(
                     version: 1,
                     manifest: manifest,
@@ -264,7 +237,7 @@ extension TimingCommand {
                             baselineID: records[0].id,
                             contenderIDs: records.dropFirst().map(\.id),
                             rounds: [],
-                            ordering: .shuffledRoundsV1(seed: comparisonSeed ?? comparison.seed)
+                            ordering: orderingOverride ?? comparison.ordering
                         ))
                     }
                 } else {
@@ -293,38 +266,72 @@ extension TimingCommand {
                 return document
             } catch is CancellationError, WorkerProcess.Error.interrupted {
                 throw CancellationError()
+            } catch let error as WorkerProcess.ExecutableChanged {
+                throw error
             } catch {
-                let member = launching.map { ", member \($0 + 1)" } ?? ""
-                throw TimingWorkerError("\(descriptor.name) [collection unit \(unit + 1)\(member)\(repetition)]: \(error)")
+                throw TimingWorkerError("\(location(visit, member: launching)): \(error)")
             }
         }
 
-        var units = Array(repeating: [BenchmarkDocument](), count: selection.count)
-        var order: [BenchmarkExecutionReference] = []
-        // Keep the worker schedule independent of draws used for batch order.
-        var random = BenchmarkRandom(seed: configuration.scheduleSeed ^ 0xD4EA_82C7_F59B_3E01)
-        for pass in 0 ..< repetitions {
-            var positions = Array(selection.indices)
-            if repetitions > 1 {
-                random.shuffle(&positions)
-            }
-            for position in positions {
-                let unit = try await collectUnit(selection[position], pass: pass)
-                units[position].append(unit)
-                order += unit.executionOrder
+        let selected = selection.map { $0 + 1 }
+        var schedule = TimingWorkerSchedule(
+            selection: selected, repetitions: repetitions, scheduleSeed: configuration.scheduleSeed
+        )
+        var completed: [(visit: TimingUnitVisit, document: BenchmarkDocument)] = []
+        func buildRecovery(_ failure: BenchmarkTimingRecovery.Failure) throws -> BenchmarkTimingRecovery {
+            let collected = completed.map(\.document)
+            let evidence = try BenchmarkDocument(
+                provenance: provenance,
+                processPolicy: .freshWorkers,
+                benchmarks: collected.flatMap(\.benchmarks),
+                executionOrder: collected.flatMap(\.executionOrder),
+                comparisons: collected.flatMap(\.comparisons)
+            )
+            return try BenchmarkTimingRecovery(
+                selected: selected.map { .init(unit: $0, descriptor: manifest[$0 - 1]) },
+                workerRepetitions: repetitions,
+                configuration: configuration,
+                comparisonOrderingOverride: orderingOverride,
+                completed: completed.map { .init(visit: $0.visit, members: $0.document.benchmarks.map(\.id)) },
+                failure: failure,
+                evidence: evidence
+            )
+        }
+
+        while let visit = schedule.next() {
+            do {
+                let document = try await collectUnit(visit)
+                completed.append((visit, document))
+            } catch let error as TimingWorkerError where !completed.isEmpty {
+                try Task.checkCancellation()
+                try validateExecutable(at: visit)
+                let recovery = Swift.Result { try buildRecovery(.init(visit: visit, message: error.description)) }
+                try Task.checkCancellation()
+                try validateExecutable(at: visit)
+                switch recovery {
+                case let .success(document):
+                    throw TimingCollectionFailed(recovery: document)
+                case let .failure(assemblyError):
+                    throw TimingWorkerError("\(error)\nerror: timing recovery could not be assembled: \(assemblyError)")
+                }
+            } catch let error as WorkerProcess.ExecutableChanged {
+                throw TimingWorkerError("\(location(visit)): \(error)")
             }
         }
+        let byUnit = Dictionary(grouping: completed, by: \.visit.unit)
+        let units = selected.map { byUnit[$0]!.map(\.document) }
         let collected = units.flatMap { $0 }
         let document = try BenchmarkDocument(
             provenance: provenance,
             processPolicy: .freshWorkers,
             benchmarks: collected.flatMap(\.benchmarks),
-            executionOrder: order,
+            executionOrder: completed.flatMap(\.document.executionOrder),
             comparisons: collected.flatMap(\.comparisons),
             repeatedUnits: repetitions > 1
                 ? units.map { .init(repetitions: $0.map { $0.benchmarks.map(\.id) }) } : nil
         )
         try Task.checkCancellation()
+        try validateExecutable(at: completed.last!.visit)
         return document
     }
 }

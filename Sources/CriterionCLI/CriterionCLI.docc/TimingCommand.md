@@ -117,15 +117,25 @@ Use the actor or executor your production code uses when its execution context
 affects performance. Criterion's **Measure native async work** guide describes
 how to match the context and whether to include executor hops in the measurement.
 
-## Recover from publication failure
+## Recover saved evidence
+
+If a timing worker fails after earlier units completed, the command exits
+nonzero and recovers an incomplete timing file. It records the planned
+selection and pass count, the completed units in launch order, and the failed
+unit and pass. A comparison contributes evidence only after the whole group
+finishes. In a combined run, a timing failure stops collection before memory.
+Caller-process failures, parent interruption and executable changes abort
+without a timing recovery file.
 
 If the requested write fails, the command saves complete JSON to a uniquely
-named file in the system temporary directory and prints its path to stderr.
-Move or copy that file before the system cleans temporary storage. If recovery
-also fails, it prints the complete JSON between BEGIN/END markers on stderr so
-it can be copied to a file. Both publication failure paths exit nonzero; an
-existing destination is never replaced. Neither execution nor teardown failure
-publishes or recovers a successful document.
+named recovery file. Both recovery paths use the system temporary directory
+and print the path to stderr. Move or copy the file before the system cleans
+temporary storage. If the recovery write fails, copy the JSON between the
+BEGIN/END markers on stderr. The requested destination is preserved even
+with `--force`.
+
+Use `criterion report` or `criterion plot` to inspect recovered timing
+evidence. Saved-run timing comparisons require a complete collection.
 
 ## Replace saved results
 

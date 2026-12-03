@@ -93,6 +93,12 @@ public enum BenchmarkCommand {
             }
             CommandOutput.standardError(diagnostic.text)
             exit(diagnostic.status)
+        } catch let failure as TimingCollectionFailed {
+            CommandOutput.standardError("error: \(failure.recovery.failure.message)")
+            let count = failure.recovery.completed.count
+            CommandOutput.standardError("Recovering \(count) completed collection unit\(count == 1 ? "" : "s").")
+            TimingCommand.recover(failure.recovery, errorOutput: CommandOutput.standardError)
+            exit(1)
         } catch is CancellationError {
             CommandOutput.standardError("error: interrupted")
             exit(1)

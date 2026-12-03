@@ -66,17 +66,19 @@ enum BenchmarkPlots {
     ///   - document: Validated timing evidence for one run.
     ///   - kinds: Views to generate; defaults to all views. Repeated kinds are retained.
     ///   - source: Optional evidence label included as metadata, never loaded as a URL.
+    ///   - workerPasses: Recovered pass labels, when the source is an incomplete collection.
     /// - Returns: Available and unavailable artifacts for every requested occurrence/view.
     /// - Throws: An encoding error if derived coordinates cannot be represented as JSON.
     static func make(
         document: BenchmarkDocument,
         kinds: [BenchmarkPlotKind] = BenchmarkPlotKind.allCases,
-        source: String? = nil
+        source: String? = nil,
+        workerPasses: [UUID: Int]? = nil
     ) throws -> [BenchmarkPlot] {
         let positions = Dictionary(uniqueKeysWithValues: document.executionOrder.enumerated().map {
             ($0.element, $0.offset + 1)
         })
-        let passes = document.passByOccurrence
+        let passes = workerPasses ?? document.passByOccurrence
 
         return try document.benchmarks.enumerated().flatMap { index, record in
             try kinds.map { kind in

@@ -50,8 +50,10 @@ The command runs timing first and then measures allocation traffic and
 peak RSS in separate workers. Filtering a comparison selects the whole
 group for both passes. `--warmup` sets the unmeasured operation count for
 each pass. The JSON bundle keeps both documents and their
-provenance. If memory fails after timing finishes, the command exits nonzero
-and recovers the completed timing with any incomplete memory document. If
+provenance. If timing fails, the command stops before memory and can recover
+earlier completed timing units on their own. If memory fails after timing
+finishes, the command exits nonzero and recovers the completed timing with
+any incomplete memory document. If
 publishing fails, recovery includes both completed documents. The command
 prints the temporary file path, or prints the JSON on stderr if writing
 the recovery file also fails.

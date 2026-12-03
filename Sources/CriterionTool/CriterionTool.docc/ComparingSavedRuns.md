@@ -35,6 +35,8 @@ The terminal command needs only the two files. Run `criterion compare --help`
 to see its usage. Put `--` before the two paths if either starts with a dash.
 The HTML report includes download links to both and renders a ratio chart if
 the pinned `vl-convert` is available on `PATH` or supplied with `--renderer`.
+Timing comparison requires two complete collections. To inspect recovered
+timing evidence, use `criterion report` without `--compare`.
 
 A speedup of `1.25×` means the baseline took 1.25 times as long per operation
 as the candidate. For each repeated run, the point estimate uses the median

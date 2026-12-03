@@ -15,15 +15,16 @@
 import Criterion
 import Foundation
 
-/// A validated standalone result or result bundle, with its original bytes for download.
+/// Validated saved evidence, with its original bytes for download.
 struct BenchmarkReportSource: Sendable {
     /// Display label only; never interpreted as a URL or HTML.
     let name: String
     let data: Data
     let timing: BenchmarkDocument?
     let memory: MemoryDocument?
+    let timingRecovery: BenchmarkTimingRecovery?
 
-    /// Validates a timing document, memory document or bundle, retaining exact input.
+    /// Validates a timing document, memory document, bundle or timing recovery file.
     /// A bundle must contain one valid document of each kind. Unknown kinds,
     /// unsupported versions and inconsistent evidence throw.
     init(name: String, data: Data) throws {
@@ -34,14 +35,22 @@ struct BenchmarkReportSource: Sendable {
         case nil:
             timing = try decoder.decode(BenchmarkDocument.self, from: data)
             memory = nil
+            timingRecovery = nil
+        case BenchmarkTimingRecovery.documentKind:
+            let recovery = try decoder.decode(BenchmarkTimingRecovery.self, from: data)
+            timing = recovery.evidence
+            memory = nil
+            timingRecovery = recovery
         case "criterion-memory":
             timing = nil
             memory = try MemoryDocument.decode(data)
+            timingRecovery = nil
         case BenchmarkResultBundle.documentKind:
             do {
                 let bundle = try decoder.decode(BenchmarkResultBundle.self, from: data)
                 timing = bundle.timing
                 memory = bundle.memory
+                timingRecovery = nil
             } catch {
                 throw BenchmarkPlotError(String(describing: error))
             }
@@ -96,6 +105,9 @@ struct SavedRunComparison {
     let missingEvidence: String?
 
     init(baseline: BenchmarkReportSource, candidate: BenchmarkReportSource) throws {
+        if let source = [baseline, candidate].first(where: { $0.timingRecovery != nil }) {
+            throw BenchmarkPlotError("\(source.name): saved-run comparison requires complete timing results")
+        }
         var sections: [Section] = []
         if let a = baseline.timing, let b = candidate.timing {
             try sections.append(.timing(a, b, BenchmarkRunComparison(baseline: a, candidate: b)))

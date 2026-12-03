@@ -443,6 +443,84 @@ func checkDisturbedTimingWorker(at root: URL) throws {
             && Data(contentsOf: path) == original,
         "a late worker failure lost its pass number or replaced prior evidence"
     )
+    let recovered = try timingRecoveryURL(failed.errors)
+    defer { try? FileManager.default.removeItem(at: recovered) }
+    try require(
+        (object(recovered)["completed"] as? [[String: Any]])?.count == 2,
+        "timing failure lost the two completed worker passes"
+    )
+}
+
+func timingRecoveryURL(_ errors: String) throws -> URL {
+    let prefix = "Incomplete benchmark JSON recovered to: "
+    guard let line = errors.split(separator: "\n").first(where: { $0.hasPrefix(prefix) }) else {
+        throw CheckFailure(description: "timing failure did not recover evidence: \(errors)")
+    }
+    return URL(fileURLWithPath: String(line.dropFirst(prefix.count)))
+}
+
+func checkShuffledTimingRecovery(at root: URL) throws {
+    let output = root.appendingPathComponent("interrupted-combined.json")
+    let existing = Data("previous results".utf8)
+    let arguments = [
+        "--samples", "5", "--target-ms", "0.001", "--resamples", "10",
+        "--filter", "allocate", "--filter", "async", "--filter", "gpu",
+        "--worker-repetitions", "3", "--seed", "1", "--round-seed", "18446744073709551615", "-o", output.path,
+    ]
+    for mode in [["--only-timing"], ["--force"]] {
+        let combined = mode == ["--force"]
+        if combined {
+            try existing.write(to: output)
+        }
+        let result = try invoke(
+            arguments + mode,
+            executable: benchmarkBinary.path,
+            environment: ["TIMING_FAIL_REQUEST": "1.0.request.json"],
+            status: 1
+        )
+        try require(
+            result.errors.contains("allocate [collection unit 1, pass 2/3]: operation")
+                && result.errors.contains("Recovering 6 completed collection units.")
+                && !result.errors.contains("pass 3/3")
+                && !result.output.split(separator: "\n").contains("Memory"),
+            "collection continued after the timing failure or lost its diagnostic"
+        )
+        if combined {
+            try require(Data(contentsOf: output) == existing, "combined failure changed the forced destination")
+        } else {
+            try require(!FileManager.default.fileExists(atPath: output.path), "timing failure published to the requested path")
+        }
+
+        let url = try timingRecoveryURL(result.errors)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recovery = try object(url)
+        let selection = recovery["selected"] as! [[String: Any]]
+        let completed = recovery["completed"] as! [[String: Any]]
+        let visits = completed.map { $0["visit"] as! [String: Int] }
+        let failure = recovery["failure"] as! [String: Any]
+        let evidence = recovery["evidence"] as! [String: Any]
+        let benchmarks = evidence["benchmarks"] as! [[String: Any]]
+        let comparisons = evidence["comparisons"] as! [[String: Any]]
+        let ordering = recovery["comparisonOrderingOverride"] as? [String: String]
+        try require(
+            recovery["kind"] as? String == "criterion-timing-recovery"
+                && recovery["workerRepetitions"] as? Int == 3 && selection.compactMap { $0["unit"] as? Int } == [1, 2, 6, 10]
+                && ordering?["seed"] == "18446744073709551615",
+            "timing recovery lost the original plan"
+        )
+        try require(
+            visits.compactMap { $0["unit"] } == [10, 6, 2, 1, 2, 6]
+                && visits.compactMap { $0["pass"] } == [1, 1, 1, 1, 2, 2]
+                && failure["visit"] as? [String: Int] == ["unit": 1, "pass": 2],
+            "timing recovery did not retain the exact prefix of the shuffled schedule"
+        )
+        try require(
+            completed.flatMap { $0["members"] as! [String] } == benchmarks.compactMap { $0["id"] as? String }
+                && comparisons.count == 1 && (comparisons[0]["rounds"] as? [[String: Any]])?.count == 5
+                && evidence["workerSummaries"] == nil,
+            "timing recovery lost matched rounds or pooled the uneven prefix"
+        )
+    }
 }
 
 func checkMeasurementBoundaries(at root: URL) throws {
@@ -944,6 +1022,26 @@ func runChecks() throws {
         try FileManager.default.removeItem(at: replacedBinary)
     }
 
+    // The timing worker must reject a replacement even with a recoverable prefix.
+    try FileManager.default.copyItem(at: benchmarkBinary, to: replacedBinary)
+    try FileManager.default.copyItem(at: benchmarkBinary, to: replacement)
+    let replacedTiming = try invoke(
+        [
+            "--only-timing", "--filter", "allocate", "--filter", "async",
+            "--samples", "5", "--target-ms", "0.001", "--resamples", "10",
+        ] + destination,
+        executable: replacedBinary.path,
+        environment: ["MEMORY_REPLACEMENT_EXECUTABLE": replacement.path],
+        status: 1
+    )
+    try require(
+        replacedTiming.output.hasPrefix("allocate ")
+            && replacedTiming.errors.contains("async [collection unit 2]: worker executable changed during collection")
+            && !replacedTiming.errors.contains("recovered to:") && !replacedTiming.errors.contains("BEGIN CRITERION")
+            && !FileManager.default.fileExists(atPath: replacementOutput.path),
+        "timing recovery accepted a changed executable"
+    )
+
     let rssReady = root.appendingPathComponent("rss-ready.pid")
     let cancelledRSSURL = root.appendingPathComponent("cancelled-rss.json")
     _ = try invoke(
@@ -983,6 +1081,7 @@ func runChecks() throws {
     try checkMeasurementBoundaries(at: root)
     try checkUnifiedCommand(at: root)
     try checkDisturbedTimingWorker(at: root)
+    try checkShuffledTimingRecovery(at: root)
     print("Memory integration passed: \(checks) checks")
 }
 

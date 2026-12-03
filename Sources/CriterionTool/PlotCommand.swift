@@ -132,7 +132,9 @@ private func generatePlots(_ options: PlotCommand) throws {
     let sourceName = prefix + "-source.json"
     let manifestName = prefix + "-manifest.json"
     let kinds = options.kinds.isEmpty ? BenchmarkPlotKind.allCases : options.kinds
-    let plots = try BenchmarkPlots.make(document: document, kinds: kinds, source: sourceName).filter { plot in
+    let plots = try BenchmarkPlots.make(
+        document: document, kinds: kinds, source: sourceName, workerPasses: source.timingRecovery?.passByOccurrence
+    ).filter { plot in
         (options.occurrence == nil || plot.occurrence == options.occurrence)
             && (options.filters.isEmpty || options.filters.contains { plot.name.contains($0) })
     }
@@ -164,7 +166,8 @@ private func generatePlots(_ options: PlotCommand) throws {
 
     // Publish specifications and evidence before invoking the converter. A renderer
     // failure leaves a recoverable export, with its manifest still marked prepared.
-    try document.json().write(to: output.appendingPathComponent(sourceName), options: .withoutOverwriting)
+    let sourceData = try source.timingRecovery == nil ? document.json() : source.data
+    try sourceData.write(to: output.appendingPathComponent(sourceName), options: .withoutOverwriting)
     var entries: [[String: Any]] = []
     for plot in plots {
         var entry: [String: Any] = [

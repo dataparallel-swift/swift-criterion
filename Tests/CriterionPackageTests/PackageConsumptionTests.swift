@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import Criterion
+@testable import CriterionCLI
 @testable import CriterionTool
 import Foundation
 import Testing
@@ -253,6 +254,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(laterFailure.status == 1 && laterFailure.output.contains("later failed during warmup"))
     #expect(laterFailure.output.split(separator: "\n").contains { $0.hasPrefix("first ") })
     #expect(!laterFailure.output.contains("Running gpu") && !FileManager.default.fileExists(atPath: failed.path))
+    try verifyTimingRecovery(laterFailure.output, complete: output, scratch: scratch)
 
     // A signal to the worker alone fails its unit with that signal; the parent was not interrupted.
     let terminated = try invoke(
@@ -264,6 +266,9 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
         "\(terminated.output)"
     )
     #expect(!terminated.output.contains("interrupted") && !FileManager.default.fileExists(atPath: failed.path))
+    let recoveredSignal = try timingRecoveryFile(terminated.output)
+    defer { try? FileManager.default.removeItem(at: recoveredSignal) }
+    #expect(try BenchmarkReportSource.read(from: recoveredSignal).timingRecovery?.failure.message.contains("signal 15") == true)
     // Workers keep the executable's other signal settings: a blocked signal stays pending, as in-process.
     for policy in [[], ["--in-process"]] {
         let blocked = try invoke([executable] + arguments + policy, environment: ["CRITERION_BLOCK_SIGUSR1": "1"])
@@ -368,6 +373,44 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
             }
         }
     }
+}
+
+private func verifyTimingRecovery(_ output: String, complete: URL, scratch: URL) throws {
+    let recoveredFailure = try timingRecoveryFile(output)
+    defer { try? FileManager.default.removeItem(at: recoveredFailure) }
+    let source = try BenchmarkReportSource.read(from: recoveredFailure)
+    let timing = try #require(source.timingRecovery)
+    #expect(timing.selected.map(\.descriptor.name) == ["first", "later", "gpu"])
+    #expect(timing.evidence.benchmarks.map(\.name) == ["first"])
+    #expect(timing.failure.visit.unit == 2 && timing.failure.visit.pass == 1)
+    #expect(throws: (any Error).self) { try BenchmarkDocument.read(from: recoveredFailure) }
+    #expect(throws: BenchmarkPlotError.self) {
+        try SavedRunComparison(baseline: BenchmarkReportSource.read(from: complete), candidate: source)
+    }
+
+    var diagnostics: [String] = []
+    TimingCommand.recover(timing, temporaryDirectory: scratch.appendingPathComponent("missing")) {
+        diagnostics.append($0)
+    }
+    #expect(diagnostics.first?.contains("recovery file could not be saved") == true)
+    #expect(diagnostics.dropFirst().first == "----- BEGIN CRITERION RESULT JSON -----")
+    #expect(diagnostics.last == "----- END CRITERION RESULT JSON -----")
+    let fallback = try #require(diagnostics.first { $0.hasPrefix("{") })
+    #expect(Data(fallback.utf8) == source.data)
+
+    var invalid = try #require(JSONSerialization.jsonObject(with: source.data) as? [String: Any])
+    var failedVisit = try #require(invalid["failure"] as? [String: Any])
+    failedVisit["visit"] = ["unit": 3, "pass": 1] // Unit 2 has no result and cannot be skipped.
+    invalid["failure"] = failedVisit
+    #expect(throws: BenchmarkDocumentError.invalid("timing failure is not the next scheduled unit")) {
+        try BenchmarkReportSource(name: "modified", data: JSONSerialization.data(withJSONObject: invalid))
+    }
+}
+
+private func timingRecoveryFile(_ diagnostics: String) throws -> URL {
+    let prefix = "Incomplete benchmark JSON recovered to: "
+    let line = try #require(diagnostics.split(separator: "\n").first { $0.hasPrefix(prefix) })
+    return URL(fileURLWithPath: String(line.dropFirst(prefix.count)))
 }
 
 private func readWorkerMarker(at ready: URL) throws -> (pid: Int32, transport: URL) {

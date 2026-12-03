@@ -43,20 +43,41 @@ extension TimingCommand {
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         errorOutput: (String) -> Void
     ) {
+        recover(document, status: "Complete", temporaryDirectory: temporaryDirectory, errorOutput: errorOutput)
+    }
+
+    static func recover(
+        _ document: BenchmarkTimingRecovery,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        errorOutput: (String) -> Void
+    ) {
+        recover(document, status: "Incomplete", temporaryDirectory: temporaryDirectory, errorOutput: errorOutput)
+    }
+
+    private static func recover(
+        _ document: some Encodable,
+        status: String,
+        temporaryDirectory: URL,
+        errorOutput: (String) -> Void
+    ) {
+        let json: Data
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            json = try encoder.encode(document)
+        } catch {
+            errorOutput("error: benchmark JSON could not be encoded: \(error)")
+            return
+        }
         let recovery = temporaryDirectory.appendingPathComponent("criterion-recovery-\(UUID().uuidString).json")
         do {
-            try document.write(to: recovery)
-            errorOutput("Complete benchmark JSON recovered to: \(recovery.path)")
+            try BenchmarkFilePublication.write(json, to: recovery)
+            errorOutput("\(status) benchmark JSON recovered to: \(recovery.path)")
         } catch {
             errorOutput("error: recovery file could not be saved: \(error)")
-            do {
-                let json = try document.json()
-                errorOutput("----- BEGIN CRITERION RESULT JSON -----")
-                errorOutput(String(decoding: json, as: UTF8.self))
-                errorOutput("----- END CRITERION RESULT JSON -----")
-            } catch {
-                errorOutput("error: benchmark JSON could not be encoded: \(error)")
-            }
+            errorOutput("----- BEGIN CRITERION RESULT JSON -----")
+            errorOutput(String(decoding: json, as: UTF8.self))
+            errorOutput("----- END CRITERION RESULT JSON -----")
         }
     }
 }
