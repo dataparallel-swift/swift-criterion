@@ -59,6 +59,9 @@ struct BenchmarkArguments: ParsableCommand {
     @Flag(help: "Collect the full timing run in the invoking process.")
     var inProcess = false
 
+    @Flag(help: "Record CPU constraints and system conditions around timing collection.")
+    var observeEnvironment = false
+
     @Option(help: "Fresh timing passes over the selected cases (default: 1).", transform: parseCount)
     var workerRepetitions: Int?
 
@@ -144,6 +147,9 @@ struct BenchmarkArguments: ParsableCommand {
         guard occurrence != 0 else { throw ValidationError("--occurrence must be positive.") }
         guard operations != 0 else { throw ValidationError("--operations must be positive.") }
         guard timeout != 0 else { throw ValidationError("--timeout must be positive.") }
+        if observeEnvironment, onlyMemory || list || smoke {
+            throw ValidationError("--observe-environment requires a full timing run.")
+        }
         if let workerRepetitions {
             guard workerRepetitions > 0 else { throw ValidationError("--worker-repetitions must be positive.") }
             guard !inProcess, !onlyMemory, !list, !smoke else {

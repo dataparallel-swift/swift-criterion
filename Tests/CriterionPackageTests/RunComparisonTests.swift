@@ -144,6 +144,49 @@ private func comparisonRun(candidate: Bool, workloadCases: Bool = false) throws 
     #expect(throws: BenchmarkPlotError.self) { try BenchmarkRunComparison(baseline: baseline, candidate: baseline) }
 }
 
+@Test func savedTimingComparesConditionsAndPreservesOneSidedWarnings() throws {
+    let before = try comparisonRun(candidate: false)
+    let after = try comparisonRun(candidate: true)
+    func observed(_ document: BenchmarkDocument, cpuList: String, periods: UInt64) throws -> BenchmarkDocument {
+        func snapshot(_ periods: UInt64) -> TimingEnvironment.Snapshot {
+            let group = TimingEnvironment.Cgroup.Group(
+                id: .init(device: 1, inode: 2),
+                cpuQuota: .known(.init(quotaMicroseconds: 50000, periodMicroseconds: 100_000)),
+                throttling: .known(.init(periods: periods, microseconds: periods * 100))
+            )
+            return .init(linux: .init(
+                sampledThreadCPUList: .known(cpuList),
+                cgroup: .known(.init(effectiveCPUList: .known("0-3"), groups: [group], ancestorsMayBeHidden: true))
+            ))
+        }
+        return try BenchmarkDocument(
+            provenance: document.provenance,
+            benchmarks: document.benchmarks,
+            executionOrder: document.executionOrder,
+            timingEnvironment: [
+                .init(identity: document.provenance.identity, before: snapshot(0), after: snapshot(periods)),
+            ]
+        )
+    }
+
+    let baseline = try observed(before, cpuList: "0-3", periods: 0)
+    let candidate = try observed(after, cpuList: "1,3", periods: 3)
+    let both = try BenchmarkRunComparison(baseline: baseline, candidate: candidate)
+    let row = try #require(both.rows.first { $0.name == "sum/loop" })
+    #expect(both.notices.contains { $0.text == "Sampled thread CPU list: 0-3 → 1,3" && $0.isWarning })
+    #expect(both.rows.allSatisfy { row in
+        !row.notices.contains { $0.field == "Sampled thread CPU list" || $0.field.contains("Cgroup CPU throttling") }
+    })
+    #expect(row.ratio != nil)
+    let oneSided = try BenchmarkRunComparison(baseline: before, candidate: candidate)
+    let warnings = oneSided.notices
+    #expect(warnings.contains {
+        $0.isWarning && $0.field.contains("Cgroup CPU throttling")
+            && $0.baseline == "unrecorded" && $0.candidate == "observed"
+    })
+    #expect(!warnings.contains { $0.field == "Sampled thread CPU list" })
+}
+
 @Test func savedTimingComparesKeysAndRequiresCompatibleDeclaredWorkloads() throws {
     let a = try comparisonRun(candidate: false, workloadCases: true)
     let b = try comparisonRun(candidate: true, workloadCases: true)

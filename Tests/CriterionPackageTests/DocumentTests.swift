@@ -119,6 +119,58 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
 }
 
+@Test func timingEnvironmentPlacesSharedAndWorkerSpecificNoticesAtTheirScope() throws {
+    func run(quota: UInt64, secondMask: String, secondThrottledPeriods: UInt64) throws -> BenchmarkDocument {
+        let workers = try ["first", "second"].map { name in
+            try BenchmarkRecord(result: fixtureResult(name, identity: fixtureWorkerIdentity()))
+        }
+        let observations = workers.enumerated().map { index, worker in
+            func snapshot(_ periods: UInt64) -> TimingEnvironment.Snapshot {
+                let group = TimingEnvironment.Cgroup.Group(
+                    id: .init(device: 1, inode: 2),
+                    cpuQuota: .known(.init(quotaMicroseconds: quota, periodMicroseconds: 100_000)),
+                    throttling: .known(.init(periods: periods, microseconds: periods * 100))
+                )
+                return .init(linux: .init(
+                    sampledThreadCPUList: .known(index == 0 ? "0-3" : secondMask),
+                    cgroup: .known(.init(effectiveCPUList: .known("0-3"), groups: [group], ancestorsMayBeHidden: true))
+                ))
+            }
+            return TimingEnvironment(
+                identity: worker.result!.identity,
+                before: snapshot(0),
+                after: snapshot(index == 0 ? 0 : secondThrottledPeriods)
+            )
+        }
+        return try BenchmarkDocument(
+            provenance: provenance(.init()),
+            processPolicy: .freshWorkers,
+            benchmarks: workers,
+            executionOrder: workers.flatMap { worker in
+                worker.result!.samples.indices.map { .init(benchmarkID: worker.id, sampleIndex: $0) }
+            },
+            timingEnvironment: observations
+        )
+    }
+
+    let baseline = try run(quota: 100_000, secondMask: "0-3", secondThrottledPeriods: 0)
+    let candidate = try run(quota: 50000, secondMask: "1,3", secondThrottledPeriods: 3)
+    let comparison = try BenchmarkRunComparison(baseline: baseline, candidate: candidate)
+    let quota = "Visible cgroup CPU quotas"
+    let affinity = "Sampled thread CPU list"
+    let throttling = "Cgroup CPU throttling was observed during collection"
+    #expect(comparison.notices.contains { $0.field == quota && $0.isWarning })
+    #expect(!comparison.notices.contains { $0.field == affinity || $0.field == throttling })
+    let first = try #require(comparison.rows.first { $0.name == "first" })
+    let second = try #require(comparison.rows.first { $0.name == "second" })
+    #expect(first.notices.isEmpty)
+    #expect(second.notices.map(\.field) == [affinity, throttling])
+
+    var diagnostics: [String] = []
+    TimingCommand.environmentWarnings(candidate) { diagnostics.append($0) }
+    #expect(diagnostics == ["warning: \(throttling) in 1/2 workers."])
+}
+
 @Test func repeatedWorkerDocumentsValidatePlacementAndPassOrder() throws {
     let parent = BenchmarkRunIdentity()
     let processes = try (0 ..< 4).map { _ in try fixtureWorkerIdentity() }

@@ -96,6 +96,28 @@ occurrences have explicit reasons and no timing values. Unavailable
 fits/intervals retain their measured evidence. Other schema versions are
 rejected without implicit migration.
 
+### Timing environment
+
+`timingEnvironment` is optional timing evidence collected by
+`--observe-environment`. Entries identify the measured process and follow
+actual launch order. There is one entry per measured process, shared by
+members of a matched comparison. An in-process run has one observation for
+the whole measured selection. Unsupported cases have no observation of their
+own. The section is empty when observation was requested and every case was
+unsupported. A recovery keeps the observations for its validated prefix.
+
+The `before` and `after` snapshots bracket the collection lifecycle, including
+setup, warmup, calibration, statistical batches, analysis and teardown. Linux
+records the sampling thread's allowed CPU list and visible cgroup v2 evidence.
+The cgroup snapshot has the leaf's effective cpuset and lists the leaf and its
+visible ancestors in that order. Each group records directory identity,
+`cpu.max` quota and period, and cumulative throttled periods and microseconds
+from `cpu.stat`, where available. These integers use decimal strings. A
+known unlimited (`max`) quota omits `quotaMicroseconds`. Mount and namespace
+boundaries can hide ancestor limits. Throttling deltas use matching group identities
+and nondecreasing counters. macOS records system thermal state and Low Power
+Mode. Failed or unsupported probes carry a reason.
+
 ## Measurement meaning
 
 Method identifiers pin calibrated batches, nanoseconds, declared operations,

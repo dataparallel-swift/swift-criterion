@@ -233,12 +233,20 @@ public struct BenchmarkSuiteResult: Sendable {
     /// - Returns: A document including comparison estimates derived from raw rounds.
     /// - Throws: ``BenchmarkDocumentError`` if provenance or evidence is inconsistent.
     public func document(provenance: BenchmarkProvenance) throws -> BenchmarkDocument {
+        try document(provenance: provenance, timingEnvironment: nil)
+    }
+
+    package func document(
+        provenance: BenchmarkProvenance,
+        timingEnvironment: [TimingEnvironment]?
+    ) throws -> BenchmarkDocument {
         try requireDocument(provenance.identity == identity, "suite provenance identity mismatch")
         return try .init(
             provenance: provenance,
             benchmarks: benchmarks,
             executionOrder: executionOrder,
-            comparisons: comparisons
+            comparisons: comparisons,
+            timingEnvironment: timingEnvironment
         )
     }
 }

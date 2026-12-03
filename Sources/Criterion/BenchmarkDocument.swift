@@ -41,6 +41,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     public let benchmarks: [BenchmarkRecord]
     /// The actual sequence of measured batch references.
     public let executionOrder: [BenchmarkExecutionReference]
+    /// Conditions sampled in measured processes, in their actual launch order.
+    package let timingEnvironment: [TimingEnvironment]?
     /// The comparison membership and recorded matched rounds.
     public let comparisons: [BenchmarkComparisonRecord]
     /// The validated ratios derived from recorded comparison rounds.
@@ -72,7 +74,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         benchmarks: [BenchmarkRecord],
         executionOrder: [BenchmarkExecutionReference],
         comparisons: [BenchmarkComparisonRecord] = [],
-        repeatedUnits: [BenchmarkRepeatedUnit]? = nil
+        repeatedUnits: [BenchmarkRepeatedUnit]? = nil,
+        timingEnvironment: [TimingEnvironment]? = nil
     ) throws {
         self.schemaVersion = Self.currentSchemaVersion
         self.method = .init()
@@ -82,6 +85,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         self.executionOrder = executionOrder
         self.comparisons = comparisons
         self.repeatedUnits = repeatedUnits
+        self.timingEnvironment = timingEnvironment
         self.comparisonEstimates = try Self.validate(
             provenance: provenance,
             processPolicy: processPolicy,
@@ -89,6 +93,24 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
             order: executionOrder,
             comparisons: comparisons
         )
+        if let timingEnvironment {
+            let identitiesByBenchmark = Dictionary(uniqueKeysWithValues: benchmarks.compactMap { record in
+                record.result.map { (record.id, $0.identity) }
+            })
+            var seen = Set<BenchmarkRunIdentity>()
+            let actualOrder = executionOrder.compactMap { reference -> BenchmarkRunIdentity? in
+                guard let identity = identitiesByBenchmark[reference.benchmarkID], seen.insert(identity).inserted
+                else { return nil }
+                return identity
+            }
+            try requireDocument(
+                timingEnvironment.map(\.identity) == actualOrder,
+                "environment observations must follow the measured process order"
+            )
+            for observation in timingEnvironment {
+                try observation.validate()
+            }
+        }
         if let repeatedUnits {
             try validateRepetitions(repeatedUnits)
             workerSummaries = Self.summarizeWorkers(
@@ -126,6 +148,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         case comparisonEstimates
         case repeatedUnits
         case workerSummaries
+        case timingEnvironment
     }
 
     /// Decodes the stored representation and checks its required fields.
@@ -147,7 +170,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
             benchmarks: benchmarks,
             executionOrder: order,
             comparisons: comparisons,
-            repeatedUnits: p.decodeIfPresent([BenchmarkRepeatedUnit].self, forKey: .repeatedUnits)
+            repeatedUnits: p.decodeIfPresent([BenchmarkRepeatedUnit].self, forKey: .repeatedUnits),
+            timingEnvironment: p.decodeIfPresent([TimingEnvironment].self, forKey: .timingEnvironment)
         )
         try requireDocument(
             comparisonEstimates.count == estimates.count

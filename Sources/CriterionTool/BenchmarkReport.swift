@@ -451,10 +451,38 @@ private struct ReportBuilder {
             )
         }
         if showsWorkerSummaries { body += "</details>" }
+        try timingEnvironment(document, passes: passes)
         body += try encodedDetails(
             "Provenance and methods",
             [("Provenance", document.provenance), ("Method identifiers", document.method)]
         )
+    }
+
+    private mutating func timingEnvironment(_ document: BenchmarkDocument, passes: [UUID: Int]) throws {
+        guard let observations = document.timingEnvironment, !observations.isEmpty else { return }
+        let records = Dictionary(grouping: document.benchmarks.filter { $0.result != nil }) { $0.result!.identity }
+        let scope = document.processPolicy == .freshWorkers ? "Worker" : "Process"
+        body += "<details class=\"evidence\"><summary>Timing environment</summary>"
+        body += "<p>Snapshots bracket timing collection. CPU masks describe the sampling thread, "
+            + "quotas cover visible cgroups, and throttling deltas describe activity in those groups.</p>"
+        let rows = try observations.enumerated().map { index, observation in
+            let members = (records[observation.identity] ?? []).map { record in
+                record.name + (passes[record.id].map { " [pass \($0)]" } ?? "")
+            }
+            let conditions = observation.before.comparableSettings.sorted { $0.key < $1.key }
+                .map { "\($0.key): \($0.value)" }
+            let deltas = observation.throttlingDeltas.filter { $0.periods > 0 || $0.microseconds > 0 }.map { delta in
+                let group = delta.ancestorDepth == 0 ? "Leaf cgroup" : "Ancestor \(delta.ancestorDepth)"
+                return "\(group): \(delta.periods) throttled periods, \(delta.microseconds) µs throttled"
+            }
+            let evidence = try encodedDetails(
+                "Snapshots", [("Before", observation.before), ("After", observation.after)]
+            )
+            return "<tr><td class=\"num\">\(index + 1)</td><td>\(escape(members.joined(separator: ", ")))</td>"
+                + "<td>\(noteList(conditions + observation.warnings + deltas))\(evidence)</td></tr>"
+        }
+        body += table([scope, "Benchmarks", "Conditions at entry and observed changes"], numeric: [0], rows)
+        body += "</details>"
     }
 
     private mutating func workerSummaries(_ document: BenchmarkDocument, prefix: String) {

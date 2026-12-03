@@ -76,21 +76,37 @@ struct BenchmarkRunComparison: Sendable {
             )
         }
 
+        let baselineEnvironment = baseline.timingEnvironment ?? []
+        let candidateEnvironment = candidate.timingEnvironment ?? []
+        let runEnvironment = Self.environmentNotices(baselineEnvironment, candidateEnvironment, sharedOnly: true)
+        let sharedFields = Set(runEnvironment.map(\.field))
+        let baselineByWorker = Dictionary(uniqueKeysWithValues: baselineEnvironment.map { ($0.identity, $0) })
+        let candidateByWorker = Dictionary(uniqueKeysWithValues: candidateEnvironment.map { ($0.identity, $0) })
         rows = savedRunMatches(
             baseline.timingPlacements, candidate.timingPlacements, name: \.first.name, key: \.first.comparisonKey
         ).map { match in
-            Self.compare(match.name, baseline: match.baseline, candidate: match.candidate)
+            Self.compare(
+                match.name,
+                baseline: match.baseline,
+                candidate: match.candidate,
+                baselineEnvironment: baselineByWorker,
+                candidateEnvironment: candidateByWorker,
+                sharedEnvironmentFields: sharedFields
+            )
         }
         var process = Notices()
         process.difference("Process policy", baseline.processPolicy.rawValue, candidate.processPolicy.rawValue)
         process.difference("Timing passes", baseline.workerRepetitions, candidate.workerRepetitions)
-        notices = process.values + provenanceDifferences(baseline.provenance, candidate.provenance)
+        notices = process.values + provenanceDifferences(baseline.provenance, candidate.provenance) + runEnvironment
     }
 
     private static func compare(
         _ name: String,
         baseline: [BenchmarkDocument.TimingPlacement],
-        candidate: [BenchmarkDocument.TimingPlacement]
+        candidate: [BenchmarkDocument.TimingPlacement],
+        baselineEnvironment: [BenchmarkRunIdentity: TimingEnvironment],
+        candidateEnvironment: [BenchmarkRunIdentity: TimingEnvironment],
+        sharedEnvironmentFields: Set<String>
     ) -> Row {
         if baseline.count > 1 || candidate.count > 1 {
             return Row(
@@ -118,7 +134,11 @@ struct BenchmarkRunComparison: Sendable {
         } else {
             [Notice]()
         }
-        let notices = workloadChanges + collectionNotices(before, after)
+        let workerNotices = environmentNotices(
+            before?.records.compactMap { $0.result.flatMap { baselineEnvironment[$0.identity] } } ?? [],
+            after?.records.compactMap { $0.result.flatMap { candidateEnvironment[$0.identity] } } ?? []
+        ).filter { !sharedEnvironmentFields.contains($0.field) }
+        let notices = workloadChanges + collectionNotices(before, after) + workerNotices
         let ratio: Double?
         let interval: ClosedRange<Double>?
         let status: String?
@@ -218,6 +238,73 @@ struct BenchmarkRunComparison: Sendable {
                 field: "Unusual worker passes",
                 baseline: unusual[0].isEmpty ? "none flagged" : unusual[0],
                 candidate: unusual[1].isEmpty ? "none flagged" : unusual[1],
+                isWarning: true
+            ))
+        }
+        return notices.values
+    }
+
+    private static func environmentNotices(
+        _ before: [TimingEnvironment],
+        _ after: [TimingEnvironment],
+        sharedOnly: Bool = false
+    ) -> [Notice] {
+        guard !before.isEmpty || !after.isEmpty else { return [] }
+
+        func settings(_ observations: [TimingEnvironment]) -> [String: Set<String>] {
+            let byWorker = observations.map { observation in
+                var result: [String: Set<String>] = [:]
+                for snapshot in [observation.before, observation.after] {
+                    for (key, value) in snapshot.comparableSettings {
+                        result[key, default: []].insert(value)
+                    }
+                }
+                return result
+            }
+            if sharedOnly {
+                return (byWorker.first ?? [:]).filter { field, values in
+                    byWorker.dropFirst().allSatisfy { $0[field] == values }
+                }
+            }
+            return byWorker.reduce(into: [:]) { $0.merge($1) { $0.union($1) } }
+        }
+
+        func warningCounts(_ observations: [TimingEnvironment]) -> [String: Int] {
+            var counts: [String: Int] = [:]
+            for observation in observations {
+                for field in observation.warnings {
+                    counts[field, default: 0] += 1
+                }
+            }
+            return counts
+        }
+
+        func warningStatus(observed: Int, total: Int) -> String {
+            if total == 0 { return "unrecorded" }
+            return observed == 0 ? "not observed" : "observed"
+        }
+        let a = settings(before)
+        let b = settings(after)
+        var notices = Notices()
+        for field in a.keys.sorted() {
+            guard let baseline = a[field], let candidate = b[field] else { continue }
+            notices.difference(
+                field, baseline.sorted().joined(separator: "; "), candidate.sorted().joined(separator: "; ")
+            )
+        }
+        let baselineWarnings = warningCounts(before)
+        let candidateWarnings = warningCounts(after)
+        for field in Set(baselineWarnings.keys).union(candidateWarnings.keys).sorted() {
+            let baseline = baselineWarnings[field, default: 0]
+            let candidate = candidateWarnings[field, default: 0]
+            // Partial coverage belongs with the affected benchmark workers.
+            if sharedOnly, (baseline > 0 && baseline < before.count) || (candidate > 0 && candidate < after.count) {
+                continue
+            }
+            notices.values.append(.init(
+                field: field,
+                baseline: warningStatus(observed: baseline, total: before.count),
+                candidate: warningStatus(observed: candidate, total: after.count),
                 isWarning: true
             ))
         }

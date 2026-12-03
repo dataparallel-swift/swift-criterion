@@ -185,6 +185,7 @@ enum TimingCommand {
                     repetitions: repetitions,
                     configuration: configuration,
                     comparisonSeed: comparisonSeed,
+                    observeEnvironment: options.observeEnvironment,
                     provenance: provenance,
                     progress: progress,
                     isolation: isolation
@@ -197,9 +198,12 @@ enum TimingCommand {
                 diagnostics("error: \(recovery.failure?.message ?? "interrupted")")
                 let count = recovery.completed.count
                 diagnostics("Recovering \(count) completed collection unit\(count == 1 ? "" : "s").")
+                environmentWarnings(recovery.evidence, emit: diagnostics)
                 recover(recovery, outputURL: recoveryOutputURL ?? outputURL, errorOutput: diagnostics)
             }
         } else {
+            let before = options.observeEnvironment && selected.contains { $0.unsupportedReason == nil }
+                ? TimingEnvironmentProbe.snapshot() : nil
             let result = try await BenchmarkRunner.runAsync(
                 BenchmarkSuite(units: selection.map { units[$0] }),
                 configuration: options.benchmarkConfiguration,
@@ -207,8 +211,15 @@ enum TimingCommand {
                 isolation: isolation,
                 progress: progress
             )
-            document = try result.document(provenance: metadata.provenance(result.identity, commandLine: commandLine))
+            let observation = before.map {
+                TimingEnvironment(identity: result.identity, before: $0, after: TimingEnvironmentProbe.snapshot())
+            }
+            document = try result.document(
+                provenance: metadata.provenance(result.identity, commandLine: commandLine),
+                timingEnvironment: options.observeEnvironment ? observation.map { [$0] } ?? [] : nil
+            )
         }
+        if let errorOutput { environmentWarnings(document, emit: errorOutput) }
         let text = render(document, view: options.view)
         if repetitions > 1 {
             output?(text)
@@ -232,5 +243,14 @@ enum TimingCommand {
 
     static func debugWarning(isDebugBuild: Bool) -> String? {
         isDebugBuild ? "warning: Criterion was compiled with DEBUG enabled; benchmark timings may be affected." : nil
+    }
+
+    static func environmentWarnings(_ document: BenchmarkDocument, emit: (String) -> Void) {
+        guard let observations = document.timingEnvironment else { return }
+        let warnings = Dictionary(grouping: observations.flatMap(\.warnings), by: { $0 })
+        let scope = document.processPolicy == .freshWorkers ? "workers" : "processes"
+        for warning in warnings.keys.sorted() {
+            emit("warning: \(warning) in \(warnings[warning]!.count)/\(observations.count) \(scope).")
+        }
     }
 }

@@ -170,6 +170,23 @@ since glibc's allocator behaves differently once a process has other threads.
 An async operation can move between OS threads while maintaining actor
 isolation.
 
+## Interpreting worker conditions
+
+For parallel workloads, check the timing environment alongside the declared
+task count. On Linux, affinity determines where the sampling thread can run.
+Its mask can differ from other threads' masks. The effective cpuset describes
+the CPUs granted to the cgroup. A CPU quota is a shared time budget across
+eligible CPUs. For example, a 250 ms budget per 100 ms period allows an
+average of 2.5 CPUs' worth of time even if eight CPUs are eligible. An
+ancestor may further constrain that budget.
+
+An increase in throttling counters means the cgroup reported throttling
+during the observation window. Other members can contribute to it. If the
+quota or cpuset differs across runs, repeat with the same constraints to
+compare code under the same scheduling conditions. On macOS, compare under
+the same power mode and check for thermal pressure. Snapshots can miss
+changes between reads, and the reads themselves add work around collection.
+
 ## Calibration and schedule
 
 Warmup executes a configured number of whole operations without clock reads.

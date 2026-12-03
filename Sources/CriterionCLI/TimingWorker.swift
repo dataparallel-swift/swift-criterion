@@ -22,6 +22,7 @@ private struct WorkerRequest: Codable {
     let member: Int?
     let configuration: BenchmarkConfiguration
     let comparisonSeed: UInt64?
+    let observeEnvironment: Bool
     let resultURL: URL
 }
 
@@ -30,15 +31,20 @@ private struct WorkerResult: Codable {
     let benchmarks: [BenchmarkRecord]
     let executionOrder: [BenchmarkExecutionReference]
     let comparisons: [BenchmarkComparisonRecord]
+    let environment: TimingEnvironment?
 
-    init(_ suite: BenchmarkSuiteResult) {
+    init(_ suite: BenchmarkSuiteResult, environment: TimingEnvironment?) {
         identity = suite.identity
         benchmarks = suite.benchmarks
         executionOrder = suite.executionOrder
         comparisons = suite.comparisons
+        self.environment = environment
     }
 
     func validate(against request: WorkerRequest) throws {
+        guard request.observeEnvironment == (environment != nil),
+              environment == nil || environment?.identity == identity
+        else { throw TimingWorkerError("worker environment observation does not match request or identity") }
         let unit = request.manifest[request.unit]
         let members = request.member.map { [unit.members[$0]] } ?? unit.members
         guard benchmarks.count == members.count else {
@@ -122,13 +128,18 @@ extension TimingCommand {
                 }
                 selection = try BenchmarkSuite(units: [units[request.unit]])
             }
+            let before = request.observeEnvironment ? TimingEnvironmentProbe.snapshot() : nil
             let result = try await BenchmarkRunner.runAsync(
                 selection,
                 configuration: request.configuration,
                 comparisonSeed: request.comparisonSeed,
                 isolation: isolation
             )
-            try JSONEncoder().encode(WorkerResult(result)).write(to: request.resultURL, options: .withoutOverwriting)
+            let environment = before.map {
+                TimingEnvironment(identity: result.identity, before: $0, after: TimingEnvironmentProbe.snapshot())
+            }
+            try JSONEncoder().encode(WorkerResult(result, environment: environment))
+                .write(to: request.resultURL, options: .withoutOverwriting)
         } catch {
             if WorkerProcess.recordFailure(error, resultURL: request.resultURL) {
                 exit(1)
@@ -144,6 +155,7 @@ extension TimingCommand {
         repetitions: Int,
         configuration: BenchmarkConfiguration,
         comparisonSeed: UInt64?,
+        observeEnvironment: Bool,
         provenance: BenchmarkProvenance,
         progress: (BenchmarkProgressEvent) -> Void,
         isolation _: isolated (any Actor)?
@@ -192,6 +204,7 @@ extension TimingCommand {
                     member: member,
                     configuration: configuration,
                     comparisonSeed: comparisonSeed,
+                    observeEnvironment: observeEnvironment,
                     resultURL: directory.appendingPathComponent("\(path).result.json")
                 )
                 let result = try await WorkerProcess.exchange(
@@ -212,6 +225,7 @@ extension TimingCommand {
                 var records: [BenchmarkRecord] = []
                 var timeline: [BenchmarkExecutionReference] = []
                 var groups: [BenchmarkComparisonRecord] = []
+                var environment: [TimingEnvironment] = []
                 if descriptor.hasUnsupportedMember {
                     for (index, member) in descriptor.members.enumerated() {
                         if let reason = member.unsupportedReason {
@@ -228,6 +242,7 @@ extension TimingCommand {
                             launching = nil
                             records += result.benchmarks
                             timeline += result.executionOrder
+                            if let observation = result.environment { environment.append(observation) }
                         }
                     }
                     if let comparison = descriptor.comparison {
@@ -245,6 +260,7 @@ extension TimingCommand {
                     records = result.benchmarks
                     timeline = result.executionOrder
                     groups = result.comparisons
+                    if let observation = result.environment { environment.append(observation) }
                 }
 
                 // Validate each unit before display; the final document checks identities across units.
@@ -253,7 +269,8 @@ extension TimingCommand {
                     processPolicy: .freshWorkers,
                     benchmarks: records,
                     executionOrder: timeline,
-                    comparisons: groups
+                    comparisons: groups,
+                    timingEnvironment: observeEnvironment ? environment : nil
                 )
                 try Task.checkCancellation()
                 if repetitions == 1 {
@@ -288,7 +305,8 @@ extension TimingCommand {
                 processPolicy: .freshWorkers,
                 benchmarks: collected.flatMap(\.benchmarks),
                 executionOrder: collected.flatMap(\.executionOrder),
-                comparisons: collected.flatMap(\.comparisons)
+                comparisons: collected.flatMap(\.comparisons),
+                timingEnvironment: observeEnvironment ? collected.flatMap { $0.timingEnvironment ?? [] } : nil
             )
             return try BenchmarkTimingRecovery(
                 selected: selected.map { .init(unit: $0, descriptor: manifest[$0 - 1]) },
@@ -344,7 +362,8 @@ extension TimingCommand {
                 executionOrder: completed.flatMap(\.document.executionOrder),
                 comparisons: collected.flatMap(\.comparisons),
                 repeatedUnits: repetitions > 1
-                    ? units.map { .init(repetitions: $0.map { $0.benchmarks.map(\.id) }) } : nil
+                    ? units.map { .init(repetitions: $0.map { $0.benchmarks.map(\.id) }) } : nil,
+                timingEnvironment: observeEnvironment ? completed.flatMap { $0.document.timingEnvironment ?? [] } : nil
             )
             try executable.validate()
             try Task.checkCancellation()

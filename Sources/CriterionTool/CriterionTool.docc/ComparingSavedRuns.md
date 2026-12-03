@@ -52,6 +52,9 @@ unchanged code. For a small difference, repeat both collections to see
 whether it persists and judge its size against what matters for the workload.
 
 Operating system, hardware, build and compiler differences appear as warnings.
+Conditions and warnings shared across each run's workers appear once in the
+run-level notices. Matched timing rows show worker-specific differences and
+warnings.
 A compiler upgrade can be the difference you intend to measure. For a
 comparison across revisions with a fixed compiler, check that the toolchain
 and build provenance agree.

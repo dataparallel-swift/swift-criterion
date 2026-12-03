@@ -36,6 +36,78 @@ private let quickArguments = [
 ]
 
 @Test @MainActor
+func timingEnvironmentInProcessUsesTheCollectionIdentity() async throws {
+    let suite = try commandSuite()
+    let result = try await TimingCommand.run(suite, arguments: quickArguments + ["--observe-environment"])
+    let document = try #require(result.document)
+    let observations = try #require(document.timingEnvironment)
+    #expect(observations.map(\.identity) == [document.provenance.identity])
+    let encoded = try document.json()
+    #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: encoded).timingEnvironment == observations)
+
+    var changed = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    changed["timingEnvironment"] = []
+    let invalid = try JSONSerialization.data(withJSONObject: changed)
+    #expect(throws: BenchmarkDocumentError.self) { try JSONDecoder().decode(BenchmarkDocument.self, from: invalid) }
+}
+
+#if os(Linux)
+    @Test func linuxEnvironmentResolvesVisibleMountsAndControllerValues() throws {
+        let mounts = #"""
+        21 20 0:29 /group /sys/fs/cgroup\040visible rw - cgroup2 cgroup rw
+        22 20 0:29 /group/job /job rw - cgroup2 cgroup rw
+        23 20 0:29 /g /other rw - cgroup2 cgroup rw
+        24 20 0:30 / /legacy rw - cgroup cgroup rw
+        """#
+        #expect(CgroupMount.locations(of: "/group/job", in: mounts) == [
+            .init(root: "/group", point: "/sys/fs/cgroup visible", leaf: "/sys/fs/cgroup visible/job"),
+            .init(root: "/group/job", point: "/job", leaf: "/job"),
+        ])
+        #expect(CgroupMount.locations(of: "/group/../elsewhere", in: mounts).isEmpty)
+        let finite = try #require(LinuxEnvironmentProbe.quota("250000 100000\n"))
+        #expect(finite.quotaMicroseconds?.value == 250_000)
+        #expect(finite.periodMicroseconds.value == 100_000)
+        #expect(LinuxEnvironmentProbe.quota("max 100000")?.quotaMicroseconds == nil)
+        #expect(LinuxEnvironmentProbe.quota("1 0") == nil)
+        #expect(LinuxEnvironmentProbe.throttling("usage_usec 8\nnr_throttled 0\nthrottled_usec 0") == .init(
+            periods: 0, microseconds: 0
+        ))
+        #expect(LinuxEnvironmentProbe.throttling("usage_usec 8") == nil)
+    }
+#endif
+
+@Test func throttlingDeltasRequireTheSameGroupAndMonotoneCounters() {
+    func snapshot(leafID: UInt64, leafPeriods: UInt64, ancestorPeriods: UInt64) -> TimingEnvironment.Snapshot {
+        let groupCounters = [(leafID, leafPeriods), (10, ancestorPeriods)]
+        let groups: [TimingEnvironment.Cgroup.Group] = groupCounters.map { inode, periods in
+            .init(
+                id: .init(device: 1, inode: inode),
+                cpuQuota: .unavailable(reason: "test"),
+                throttling: .known(.init(periods: periods, microseconds: periods * 100))
+            )
+        }
+        return .init(linux: .init(
+            sampledThreadCPUList: .known("0-3"),
+            cgroup: .known(.init(effectiveCPUList: .known("0-3"), groups: groups, ancestorsMayBeHidden: true))
+        ))
+    }
+
+    let before = snapshot(leafID: 1, leafPeriods: 4, ancestorPeriods: 8)
+    let after = snapshot(leafID: 1, leafPeriods: 3, ancestorPeriods: 10)
+    let observation = TimingEnvironment(identity: .init(), before: before, after: after)
+    #expect(observation.throttlingDeltas.map(\.ancestorDepth) == [1])
+    #expect(observation.throttlingDeltas.map(\.periods) == [2])
+    #expect(observation.throttlingDeltas.map(\.microseconds) == [200])
+    #expect(observation.warnings.contains("Cgroup CPU throttling was observed during collection"))
+
+    let moved = TimingEnvironment(
+        identity: .init(), before: before, after: snapshot(leafID: 2, leafPeriods: 9, ancestorPeriods: 10)
+    )
+    #expect(moved.throttlingDeltas.isEmpty)
+    #expect(moved.warnings.contains("The sampled cgroup changed during collection"))
+}
+
+@Test @MainActor
 func commandRejectsMissingOutputParentBeforeSetup() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let output = directory.appendingPathComponent("run.json")

@@ -184,7 +184,10 @@ func checkUnifiedCommand(at root: URL) throws {
     let quickTiming = ["--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--max-iterations", "10"]
     let repeatedPath = root.appendingPathComponent("repeated-timing.json")
     let repeated = try invoke(
-        quickTiming + ["--only-timing", "--filter", "allocate", "--worker-repetitions", "3", "-o", repeatedPath.path],
+        quickTiming + [
+            "--only-timing", "--observe-environment", "--filter", "allocate",
+            "--worker-repetitions", "3", "-o", repeatedPath.path,
+        ],
         executable: executable
     )
     let repeatedDocument = try object(repeatedPath)
@@ -204,6 +207,7 @@ func checkUnifiedCommand(at root: URL) throws {
     })
     let workersByUnit = repeatedUnits.flatMap { unit in unit.map { Set($0.map { processByID[$0]! }) } }
     let workerSummaries = repeatedDocument["workerSummaries"] as! [[String: Any]]
+    try checkTimingEnvironment(repeatedDocument)
     try require(
         repeatedUnits.map { $0.map(\.count) } == [[1, 1, 1], [2, 2, 2]]
             && timelinePasses == timelinePasses.sorted()
@@ -231,6 +235,24 @@ func checkUnifiedCommand(at root: URL) throws {
     for options in [["--in-process"], ["--only-memory"], ["--list"], ["--smoke"]] {
         let invalid = try invoke(options + ["--worker-repetitions", "2"], executable: executable, status: 64)
         try require(invalid.errors.contains("--worker-repetitions requires"), "timing repetition accepted with \(options)")
+    }
+    for mode in ["--list", "--smoke", "--only-memory"] {
+        let invalid = try invoke([mode, "--observe-environment"], executable: executable, status: 64)
+        try require(
+            invalid.errors.contains("--observe-environment requires a full timing run."),
+            "environment observation accepted with \(mode)"
+        )
+    }
+    for mode in [[], ["--in-process"]] {
+        let path = root.appendingPathComponent("unsupported-environment\(mode.first ?? "").json")
+        _ = try invoke(
+            ["--only-timing", "--observe-environment", "--filter", "gpu", "-o", path.path] + mode,
+            executable: executable
+        )
+        try require(
+            (object(path)["timingEnvironment"] as? [[String: Any]])?.isEmpty == true,
+            "unsupported-only timing observation should be empty with \(mode)"
+        )
     }
     _ = try invoke(
         quickTiming + ["--filter", "allocate", "--operations", "5", "--warmup", "0", "-o", combinedPath.path],
@@ -463,11 +485,39 @@ func timingRecoveryURL(_ errors: String) throws -> URL {
     return URL(fileURLWithPath: String(line.dropFirst(prefix.count)))
 }
 
+func checkTimingEnvironment(_ document: [String: Any]) throws {
+    let benchmarks = document["benchmarks"] as! [[String: Any]]
+    let timeline = document["executionOrder"] as! [[String: Any]]
+    let identities = Dictionary(uniqueKeysWithValues: benchmarks.compactMap { record -> (String, String)? in
+        let outcome = record["outcome"] as! [String: Any]
+        guard let result = outcome["result"] as? [String: Any], let identity = result["identity"] as? [String: Any]
+        else { return nil }
+        return (record["id"] as! String, identity["runID"] as! String)
+    })
+    var seen = Set<String>()
+    let ordered = timeline.compactMap { identities[$0["benchmarkID"] as! String] }.filter { seen.insert($0).inserted }
+    guard let observations = document["timingEnvironment"] as? [[String: Any]] else {
+        throw CheckFailure(description: "timing environment is missing")
+    }
+    #if os(Linux)
+        let platform = "linux"
+    #else
+        let platform = "macOS"
+    #endif
+    try require(
+        observations.compactMap { ($0["identity"] as? [String: Any])?["runID"] as? String } == ordered
+            && observations.allSatisfy {
+                ($0["before"] as? [String: Any])?[platform] != nil && ($0["after"] as? [String: Any])?[platform] != nil
+            },
+        "timing environment does not describe the completed processes in launch order"
+    )
+}
+
 func checkShuffledTimingRecovery(at root: URL) throws {
     let output = root.appendingPathComponent("interrupted-combined.json")
     let existing = Data("previous results".utf8)
     let arguments = [
-        "--samples", "5", "--target-ms", "0.001", "--resamples", "10",
+        "--samples", "5", "--target-ms", "0.001", "--resamples", "10", "--observe-environment",
         "--filter", "allocate", "--filter", "async", "--filter", "gpu",
         "--worker-repetitions", "3", "--seed", "1", "--round-seed", "18446744073709551615", "-o", output.path,
     ]
@@ -507,6 +557,7 @@ func checkShuffledTimingRecovery(at root: URL) throws {
         let visits = completed.map { $0["visit"] as! [String: Int] }
         let failure = recovery["failure"] as! [String: Any]
         let evidence = recovery["evidence"] as! [String: Any]
+        try checkTimingEnvironment(evidence)
         let benchmarks = evidence["benchmarks"] as! [[String: Any]]
         let comparisons = evidence["comparisons"] as! [[String: Any]]
         let ordering = recovery["comparisonOrderingOverride"] as? [String: String]
@@ -548,6 +599,7 @@ func checkShuffledTimingRecovery(at root: URL) throws {
     let visits = completed.map { $0["visit"] as! [String: Int] }
     let interruption = recovery["interruption"] as! [String: Any]
     let evidence = recovery["evidence"] as! [String: Any]
+    try checkTimingEnvironment(evidence)
     let comparisons = evidence["comparisons"] as! [[String: Any]]
     let worker = try readWorkerMarker(at: ready)
     try require(

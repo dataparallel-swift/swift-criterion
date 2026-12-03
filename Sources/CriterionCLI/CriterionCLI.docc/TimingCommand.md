@@ -91,6 +91,22 @@ To handle results in your own code instead, call Criterion's
 measured results; suite runs additionally retain unsupported and comparison
 evidence.
 
+## Record timing conditions
+
+Use `--observe-environment` on a full timing or combined run to save
+conditions observed before and after timing collection.
+
+```sh
+./Benchmarks --only-timing --observe-environment -o timing.json
+```
+
+In fresh-worker mode, each measured worker supplies its own snapshots. With
+`--in-process`, the snapshots bracket the full measured selection. Linux
+records the sampling thread's allowed CPUs, visible cgroup v2 CPU limits
+and throttling. macOS records thermal state and Low Power Mode. The command
+summarizes observed changes and warnings on stderr. Expand **Timing
+environment** in the HTML report for individual observations.
+
 ## Match the production execution context
 
 Each ``BenchmarkCommand`` `main` overload defaults to the caller's actor

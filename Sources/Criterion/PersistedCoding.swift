@@ -16,14 +16,14 @@
 // labels. Full-width unsigned integers are canonical decimal strings so that
 // JSON tooling can copy evidence without binary64 precision loss.
 
-struct DecimalUInt64: Codable {
-    let value: UInt64
+package struct DecimalUInt64: Codable, Hashable, Sendable {
+    package let value: UInt64
 
-    init(_ value: UInt64) {
+    package init(_ value: UInt64) {
         self.value = value
     }
 
-    init(from decoder: any Decoder) throws {
+    package init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
         let text = try container.decode(String.self)
         guard let value = UInt64(text), String(value) == text else {
@@ -32,7 +32,7 @@ struct DecimalUInt64: Codable {
         self.value = value
     }
 
-    func encode(to encoder: any Encoder) throws {
+    package func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(String(value))
     }

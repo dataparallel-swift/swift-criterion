@@ -395,11 +395,17 @@ private func check() throws {
         }
     }
     object["benchmarks"] = benchmarks
+    let provenance = object["provenance"] as! [String: Any]
+    let macOS: [String: Any] = [
+        "thermalState": ["status": "known", "value": "nominal"],
+        "lowPowerMode": true,
+    ]
+    let snapshot = ["macOS": macOS]
+    object["timingEnvironment"] = [["identity": provenance["identity"]!, "before": snapshot, "after": snapshot]]
     let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         + Data("\n".utf8)
     try data.write(to: timing)
 
-    let provenance = object["provenance"] as! [String: Any]
     let descriptor: [String: Any] = ["occurrence": 1, "name": "same", "execution": "synchronous", "role": "independent"]
     let failed: [String: Any] = ["occurrence": 2, "name": "same", "execution": "synchronous", "role": "independent"]
     let unattempted: [String: Any] = ["occurrence": 3, "name": "later", "execution": "synchronous", "role": "independent"]
@@ -472,6 +478,12 @@ private func check() throws {
     try require(
         html.contains("Recorded timing comparisons") && html.contains("Full statistical diagnostics"),
         "timing summary/details missing"
+    )
+    try require(
+        html.contains("<summary>Timing environment</summary>")
+            && html.contains("<summary>Snapshots</summary>")
+            && html.contains("Low Power Mode: on"),
+        "timing environment and snapshot details missing"
     )
     let charts = try chartPayload(html)
     let plotKinds: Set = ["kde", "ecdf", "fit", "residuals", "residuals-fitted", "order"]
