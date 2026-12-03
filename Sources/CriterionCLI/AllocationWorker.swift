@@ -93,6 +93,7 @@ extension MemoryCommand {
         flag: String,
         pass: String,
         allocator: WorkerProcess.Executable? = nil,
+        diagnosticProfile: BenchmarkDiagnosticProfile? = nil,
         descriptor: MemoryBenchmarkDescriptor,
         manifest: [MemoryBenchmarkDescriptor],
         configuration: MemoryConfiguration,
@@ -100,11 +101,18 @@ extension MemoryCommand {
         commandLine: [String],
         timeout: Int?
     ) async throws -> MemoryWorkerResponse<Value> {
-        var environment = allocator.map { _ in ProcessInfo.processInfo.environment }
-        let inheritedPreload = environment?["LD_PRELOAD"]
-        if environment != nil {
+        var environment = if allocator != nil || diagnosticProfile != nil {
+            ProcessInfo.processInfo.environment
+        } else {
+            nil as [String: String]?
+        }
+        let inheritedPreload = allocator != nil ? environment?["LD_PRELOAD"] : nil
+        if allocator != nil {
             let preload = "$ORIGIN/\(interposerName)"
             environment?["LD_PRELOAD"] = [preload, inheritedPreload].compactMap { $0 }.joined(separator: ":")
+        }
+        if diagnosticProfile != nil {
+            environment?["CRITERION_HARDWARE_DIAGNOSTICS"] = diagnosticProfile == .hardware ? "1" : nil
         }
         let fileStem = "\(descriptor.occurrence)-\(pass)"
         let request = MemoryWorkerRequest(
@@ -114,7 +122,8 @@ extension MemoryCommand {
             resultURL: directory.appendingPathComponent("\(fileStem).result.json"),
             commandLine: commandLine,
             allocatorPath: allocator?.path,
-            inheritedPreload: inheritedPreload
+            inheritedPreload: inheritedPreload,
+            diagnosticProfile: diagnosticProfile
         )
         let response: MemoryWorkerResponse<Value>
         do {

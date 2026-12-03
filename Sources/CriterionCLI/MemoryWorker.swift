@@ -28,6 +28,7 @@ struct MemoryWorkerRequest: Codable {
     let commandLine: [String]
     let allocatorPath: String?
     let inheritedPreload: String?
+    let diagnosticProfile: BenchmarkDiagnosticProfile?
 
     init(
         manifest: [MemoryBenchmarkDescriptor],
@@ -36,7 +37,8 @@ struct MemoryWorkerRequest: Codable {
         resultURL: URL,
         commandLine: [String],
         allocatorPath: String? = nil,
-        inheritedPreload: String? = nil
+        inheritedPreload: String? = nil,
+        diagnosticProfile: BenchmarkDiagnosticProfile? = nil
     ) {
         protocolVersion = 1
         self.manifest = manifest
@@ -48,6 +50,7 @@ struct MemoryWorkerRequest: Codable {
         self.commandLine = commandLine
         self.allocatorPath = allocatorPath
         self.inheritedPreload = inheritedPreload
+        self.diagnosticProfile = diagnosticProfile
     }
 
     func select(in suite: BenchmarkSuite) throws -> (MemoryBenchmarkDescriptor, Benchmark) {

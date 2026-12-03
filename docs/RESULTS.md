@@ -189,6 +189,15 @@ decimal string, uses the monotonic clock immediately around the operation
 batch between two process counter reads. OS counters include runtime
 activity on all threads in that worker during the bracket.
 
+The `hardware` profile also records a hardware outcome per supported worker.
+An available outcome contains source `linux.perf_event_open.user-space-group-v1`,
+the selected PMU, the worker's initial logical CPU IDs, and grouped cycles and
+retired instruction readings. Each reading contains raw `value`,
+`enabledNanoseconds` and `runningNanoseconds` as decimal strings. Running
+time must be positive and no greater than enabled time. A shorter running
+time indicates multiplexing within the validated CPU scope. An unavailable
+outcome contains a reason and no counts.
+
 ## Result bundles
 
 A result bundle is a JSON object with `kind` set to `"criterion-bundle"`

@@ -14,6 +14,7 @@
 
 import CMemoryFixture
 import Criterion
+import Dispatch
 import Foundation
 
 package struct CheckFailure: Error {
@@ -93,6 +94,41 @@ package func definitions() throws -> BenchmarkSuite {
     }
     if environment["MEMORY_CHECK_PRELOAD_ENVIRONMENT"] != nil {
         try check(environment["LD_PRELOAD"] == nil, "allocator preload escaped into the benchmark environment")
+    }
+    if environment["HARDWARE_CANARY"] == "1" {
+        return try BenchmarkSuite(benchmarks: [
+            Benchmark("hardware-serial") { memory_fixture_instructions(64_000_000) },
+            Benchmark("hardware-dispatch") {
+                DispatchQueue.concurrentPerform(iterations: 4) { _ in
+                    let value = memory_fixture_instructions(16_000_000)
+                    if value == 0 { fatalError("unexpected digest") }
+                }
+            },
+            Benchmark("hardware-async") {
+                await withTaskGroup(of: UInt64.self) { group in
+                    for _ in 0 ..< 4 {
+                        group.addTask {
+                            let first = memory_fixture_instructions(8_000_000)
+                            await Task.yield()
+                            return first &+ memory_fixture_instructions(8_000_000)
+                        }
+                    }
+                    var digest: UInt64 = 0
+                    for await result in group {
+                        digest &+= result
+                    }
+                    return digest
+                }
+            },
+            Benchmark("hardware-child") {
+                let child = Process()
+                child.executableURL = Bundle.main.executableURL!
+                child.arguments = ["--diagnostic-child"]
+                try child.run()
+                child.waitUntilExit()
+                try check(child.terminationStatus == 0, "diagnostic child failed")
+            },
+        ])
     }
     if environment["DIAGNOSTIC_CANARY"] == "1" {
         return try BenchmarkSuite(benchmarks: [
@@ -282,4 +318,8 @@ package func definitions() throws -> BenchmarkSuite {
             .init("comparison", baseline: allocate, contenders: [allocate]),
         ]
     )
+}
+
+package func runDiagnosticChild() throws {
+    try check(memory_fixture_instructions(64_000_000) != 0, "unexpected digest")
 }

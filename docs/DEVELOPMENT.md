@@ -259,3 +259,19 @@ The introductory example builds one `Benchmarks` executable.
 Pass `--only-memory` or `--only-timing` for one kind of evidence. Pass
 `--advanced` first to select the comparison example. Use
 `scripts/build-docs.sh --serve --module CriterionCLI` for the unified guide.
+
+## Check hardware counter coverage
+
+On an ARM Linux host with permitted process-local performance events, choose
+one PMU's logical CPUs. Pin the integration check to that mask and request the
+hardware canaries:
+
+```sh
+taskset -c "$PMU_CPUS" env CRITERION_TEST_HARDWARE=1 scripts/check-memory-integration.sh
+```
+
+The check compares retired instructions for the same fixed loop work in a
+serial worker, dispatch workers, and a suspending Swift task group. It covers
+cold and warmed executions and checks that a subprocess's instructions are
+excluded. It requires fully scheduled groups for the canaries. Run again with
+a one-CPU mask to stress preemption.

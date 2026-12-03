@@ -26,6 +26,7 @@ enum DiagnosticCommand {
         metadata: BenchmarkCommandMetadata,
         isolation _: isolated (any Actor)?
     ) async throws {
+        let profile = options.diagnostics!.evidence
         let manifest = MemoryBenchmarkDescriptor.manifest(suite)
         let selected = try MemoryCommand.selection(manifest, options: options)
         if BenchmarkRunner.isDebugBuild {
@@ -44,6 +45,7 @@ enum DiagnosticCommand {
                 executable,
                 manifest: manifest,
                 selected: selected,
+                profile: profile,
                 options: options,
                 commandLine: commandLine
             )
@@ -52,6 +54,7 @@ enum DiagnosticCommand {
         let document = try BenchmarkDiagnosticDocument(
             provenance: provenance,
             configuration: options.memoryConfiguration,
+            profile: profile,
             records: records
         )
         for record in records {
@@ -73,6 +76,7 @@ enum DiagnosticCommand {
         _ executable: WorkerProcess.Executable,
         manifest: [MemoryBenchmarkDescriptor],
         selected: [MemoryBenchmarkDescriptor],
+        profile: BenchmarkDiagnosticProfile,
         options: BenchmarkArguments,
         commandLine: [String]
     ) async throws -> [BenchmarkDiagnosticRecord] {
@@ -99,6 +103,7 @@ enum DiagnosticCommand {
                     executable: executable,
                     flag: workerFlag,
                     pass: "diagnostics",
+                    diagnosticProfile: profile,
                     descriptor: descriptor,
                     manifest: manifest,
                     configuration: options.memoryConfiguration,
@@ -132,18 +137,29 @@ enum DiagnosticCommand {
         let path = URL(fileURLWithPath: arguments[1])
         let request = try JSONDecoder().decode(MemoryWorkerRequest.self, from: Data(contentsOf: path))
         do {
+            guard let profile = request.diagnosticProfile else {
+                throw BenchmarkCommandError("missing worker diagnostic profile")
+            }
             let (descriptor, benchmark) = try request.select(in: makeSuite())
             let identity = BenchmarkRunIdentity()
             let pid = Int(ProcessInfo.processInfo.processIdentifier)
-            let observation = try await benchmark.withFixedOperationsAsync(request.configuration, isolation: isolation) { batch in
+            let observation = try await benchmark.withFixedOperationsAsync(
+                request.configuration, isolation: isolation
+            ) { batch in
                 var before = criterion_resource_counters()
                 var after = criterion_resource_counters()
+                let wantsHardware = profile == .hardware
+                defer { if wantsHardware { criterion_hardware_cancel() } }
+                let prepared = wantsHardware && criterion_hardware_prepare() != 0
                 let beforeStatus = criterion_process_resources(&before)
+                let enabled = prepared && criterion_hardware_begin() != 0
                 let clock = ContinuousClock()
                 let start = clock.now
                 try await batch()
                 let elapsed = start.duration(to: clock.now).components
+                let stopped = enabled && criterion_hardware_stop() != 0
                 let afterStatus = criterion_process_resources(&after)
+                let hardware = wantsHardware ? hardwareEvidence(stopped: stopped) : nil
                 let nanoseconds = UInt64(elapsed.seconds) * 1_000_000_000 + UInt64(elapsed.attoseconds / 1_000_000_000)
                 let counters = beforeStatus == 0 && afterStatus == 0 ? delta(before, after) : nil
                 let error = beforeStatus != 0 ? beforeStatus : afterStatus
@@ -160,6 +176,7 @@ enum DiagnosticCommand {
                     processIdentifier: pid,
                     elapsedNanoseconds: nanoseconds,
                     resources: counters,
+                    hardware: hardware,
                     unavailableReason: reason
                 )
             }
@@ -172,6 +189,30 @@ enum DiagnosticCommand {
             WorkerProcess.recordFailure(error, resultURL: request.resultURL)
             throw error
         }
+    }
+
+    private static func hardwareEvidence(stopped: Bool) -> BenchmarkHardwareEvidence {
+        var counters = criterion_hardware_counters()
+        guard stopped, criterion_hardware_read(&counters) != 0 else {
+            return .init(counters: nil, unavailableReason: String(cString: criterion_hardware_error()))
+        }
+        return .init(
+            counters: .init(
+                pmu: String(cString: criterion_hardware_pmu()),
+                cpuAffinity: String(cString: criterion_hardware_affinity()),
+                cycles: reading(counters.cycles),
+                instructions: reading(counters.instructions)
+            ),
+            unavailableReason: nil
+        )
+    }
+
+    private static func reading(_ value: criterion_hardware_reading) -> BenchmarkHardwareReading {
+        .init(
+            value: value.value,
+            enabledNanoseconds: value.enabled_nanoseconds,
+            runningNanoseconds: value.running_nanoseconds
+        )
     }
 
     private static func delta(
@@ -196,13 +237,23 @@ enum DiagnosticCommand {
         guard let observation = record.observation else {
             return "\(label): unsupported (\(record.descriptor.unsupportedReason!))"
         }
-        guard let counters = observation.resources else {
-            return "\(label): resource counters unavailable (\(observation.unavailableReason!))"
+        var text = "\(label): \(observation.elapsedNanoseconds.value) ns batch"
+        if let counters = observation.resources {
+            text += "; CPU \(counters.userMicroseconds.value) µs user, \(counters.systemMicroseconds.value) µs system; "
+                + "\(counters.minorFaults.value) minor faults; \(counters.contextSwitches.value) context switches"
+        } else {
+            text += "; resource counters unavailable (\(observation.unavailableReason!))"
         }
-        let elapsed = observation.elapsedNanoseconds.value
-        return "\(label): \(elapsed) ns batch; CPU \(counters.userMicroseconds.value) µs user, "
-            + "\(counters.systemMicroseconds.value) µs system; \(counters.minorFaults.value) minor faults; "
-            + "\(counters.contextSwitches.value) context switches"
+        if let hardware = observation.hardware {
+            if let counts = hardware.counters {
+                text += "\n  \(counts.pmu) [CPUs \(counts.cpuAffinity)]: \(counts.cycles.value.value) cycles; "
+                    + "\(counts.instructions.value.value) retired instructions"
+                if counts.multiplexed { text += " (raw counts, multiplexed)" }
+            } else {
+                text += "\n  hardware counters unavailable (\(hardware.unavailableReason!))"
+            }
+        }
+        return text
     }
 
     private static func recover(_ data: Data) {

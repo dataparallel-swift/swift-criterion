@@ -15,4 +15,8 @@
 import CriterionCLI
 import MemoryFixture
 
-await BenchmarkCommand.main(definitions)
+if CommandLine.arguments.dropFirst().first == "--diagnostic-child" {
+    try runDiagnosticChild()
+} else {
+    await BenchmarkCommand.main(definitions)
+}

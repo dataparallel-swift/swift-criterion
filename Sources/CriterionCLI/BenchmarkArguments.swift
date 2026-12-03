@@ -40,6 +40,11 @@ struct BenchmarkArguments: ParsableCommand {
 
     enum DiagnosticProfile: String, CaseIterable, ExpressibleByArgument {
         case resources
+        case hardware
+
+        var evidence: BenchmarkDiagnosticProfile {
+            self == .hardware ? .hardware : .resources
+        }
     }
 
     enum Mode {

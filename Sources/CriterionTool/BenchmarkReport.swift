@@ -724,7 +724,9 @@ private struct ReportBuilder {
             + "\(document.configuration.warmup) warmup. CPU time has microsecond resolution. "
             + "Totals include activity on all threads in the process around the batch."
         body += "<p class=\"lede\">\(escape(lede))</p>"
-        let headers = ["#", "Benchmark", "Batch (ns)", "User CPU (µs)", "System CPU (µs)", "Minor faults", "Context switches"]
+        let hardware = document.profile == .hardware
+        var headers = ["#", "Benchmark", "Batch (ns)", "User CPU (µs)", "System CPU (µs)", "Minor faults", "Context switches"]
+        if hardware { headers.append("Hardware counters") }
         body += "<div class=\"table-wrap\"><table><thead><tr>"
         body += headers.map { "<th scope=\"col\">\(escape($0))</th>" }.joined()
         body += "</tr></thead><tbody>"
@@ -732,7 +734,8 @@ private struct ReportBuilder {
             body += "<tr><td>\(record.descriptor.occurrence)</td>"
                 + "<th scope=\"row\">\(escape(record.descriptor.name))</th>"
             guard let observation = record.observation else {
-                body += "<td colspan=\"5\">Unsupported: \(escape(record.descriptor.unsupportedReason!))</td></tr>"
+                let reason = escape(record.descriptor.unsupportedReason!)
+                body += "<td colspan=\"\(hardware ? 6 : 5)\">Unsupported: \(reason)</td></tr>"
                 continue
             }
             body += "<td class=\"num\">\(grouped(observation.elapsedNanoseconds.value))</td>"
@@ -741,6 +744,17 @@ private struct ReportBuilder {
                 body += values.map { "<td class=\"num\">\(grouped($0.value))</td>" }.joined()
             } else {
                 body += "<td colspan=\"4\">Unavailable: \(escape(observation.unavailableReason!))</td>"
+            }
+            if let evidence = observation.hardware {
+                if let counts = evidence.counters {
+                    body += "<td>\(grouped(counts.cycles.value.value)) cycles · "
+                        + "\(grouped(counts.instructions.value.value)) instructions"
+                        + "<br>\(escape(counts.pmu)) [CPUs \(escape(counts.cpuAffinity))]"
+                    if counts.multiplexed { body += "<br>Raw counts, multiplexed" }
+                    body += "</td>"
+                } else {
+                    body += "<td>Unavailable: \(escape(evidence.unavailableReason!))</td>"
+                }
             }
             body += "</tr>"
         }

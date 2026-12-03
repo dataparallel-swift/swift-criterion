@@ -56,4 +56,25 @@ typedef struct {
 // errno on syscall failure, or -1 if a counter is outside the supported range.
 int criterion_process_resources(criterion_resource_counters * _Nonnull result);
 
+typedef struct {
+    uint64_t value;
+    uint64_t enabled_nanoseconds;
+    uint64_t running_nanoseconds;
+} criterion_hardware_reading;
+
+typedef struct {
+    criterion_hardware_reading cycles;
+    criterion_hardware_reading instructions;
+} criterion_hardware_counters;
+
+// Opt-in grouped counter session, opened before threads start by the worker.
+int criterion_hardware_prepare(void);
+int criterion_hardware_begin(void);
+int criterion_hardware_stop(void);
+int criterion_hardware_read(criterion_hardware_counters * _Nonnull result);
+void criterion_hardware_cancel(void);
+const char * _Nonnull criterion_hardware_error(void);
+const char * _Nonnull criterion_hardware_pmu(void);
+const char * _Nonnull criterion_hardware_affinity(void);
+
 #endif

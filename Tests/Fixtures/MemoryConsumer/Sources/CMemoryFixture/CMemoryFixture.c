@@ -171,3 +171,10 @@ uint64_t memory_fixture_burn_cpu(void) {
     } while (thread_cpu_nanoseconds() - start < 2000000);
     return value;
 }
+
+uint64_t memory_fixture_instructions(uint64_t iterations) {
+    uint64_t value = 7;
+    for (uint64_t i = 0; i < iterations; ++i)
+        value = value * value + i;
+    return value;
+}

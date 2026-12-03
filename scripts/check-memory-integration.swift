@@ -157,7 +157,57 @@ func checkDiagnostics(at root: URL) throws {
         ($0["workerProvenance"] as? [String: Any])?["identity"] as? [String: Any]
     }.compactMap { $0["processID"] as? String }
     try require(Set(workerTokens).count == 3, "diagnostic workers share process identity")
+    let hardwareURL = root.appendingPathComponent("diagnostic-hardware.json")
+    _ = try invoke(
+        ["--diagnostics", "hardware", "--occurrence", "3", "-o", hardwareURL.path],
+        executable: executable,
+        environment: environment
+    )
+    let hardwareRun = try object(hardwareURL)
+    try require(hardwareRun["profile"] as? String == "hardware", "missing hardware profile")
+    let observation = records(hardwareRun)[0]["observation"] as? [String: Any]
+    try require(observation?["resources"] != nil, "hardware collection omitted OS resources")
+    let hardware = observation?["hardware"] as? [String: Any]
+    let reason = hardware?["unavailableReason"] as? String
+    if let counters = hardware?["counters"] as? [String: Any] {
+        try require(reason == nil && counters["pmu"] is String, "invalid available hardware evidence")
+    } else {
+        try require(reason?.isEmpty == false, "missing hardware unavailability reason")
+    }
     _ = try invoke(mode + ["-o", destination.path], executable: executable, environment: environment, status: 1)
+}
+
+/// The caller pins this integration run to a supported PMU before starting it.
+func checkHardwareCoverage(at root: URL) throws {
+    guard ProcessInfo.processInfo.environment["CRITERION_TEST_HARDWARE"] == "1" else { return }
+    for warmup in ["0", "1"] {
+        let path = root.appendingPathComponent("hardware-coverage-\(warmup).json")
+        _ = try invoke(
+            ["--diagnostics", "hardware", "--warmup", warmup, "-o", path.path],
+            executable: benchmarkBinary.path,
+            environment: ["HARDWARE_CANARY": "1"]
+        )
+        let counters = try records(object(path)).map { record in
+            let observation = record["observation"] as? [String: Any]
+            let evidence = observation?["hardware"] as? [String: Any]
+            guard let counters = evidence?["counters"] as? [String: Any],
+                  let instructions = counters["instructions"] as? [String: String],
+                  let value = UInt64(instructions["value"] ?? ""),
+                  let enabled = UInt64(instructions["enabledNanoseconds"] ?? ""),
+                  enabled > 0,
+                  enabled == UInt64(instructions["runningNanoseconds"] ?? "")
+            else { throw CheckFailure(description: "expected a fully scheduled hardware canary: \(record)") }
+            return value
+        }
+        try require(counters.count == 4 && counters[0] > 1_000_000, "missing hardware canary control")
+        for parallel in counters[1 ... 2] {
+            try require(
+                abs(Double(parallel) / Double(counters[0]) - 1) < 0.01,
+                "hardware worker omitted or overcounted parallel instructions"
+            )
+        }
+        try require(counters[3] < counters[0] / 100, "hardware worker counted child instructions")
+    }
 }
 
 func checkUnifiedCommand(at root: URL) throws {
@@ -1214,6 +1264,7 @@ func runChecks() throws {
 
     try checkMeasurementBoundaries(at: root)
     try checkDiagnostics(at: root)
+    try checkHardwareCoverage(at: root)
     try checkUnifiedCommand(at: root)
     try checkDisturbedTimingWorker(at: root)
     try checkShuffledTimingRecovery(at: root)

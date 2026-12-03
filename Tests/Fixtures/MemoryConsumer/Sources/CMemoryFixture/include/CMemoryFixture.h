@@ -27,3 +27,4 @@ int memory_fixture_has_plain_allocator(void);
 
 uint64_t memory_fixture_touch_pages(int pages);
 uint64_t memory_fixture_burn_cpu(void);
+uint64_t memory_fixture_instructions(uint64_t iterations);
