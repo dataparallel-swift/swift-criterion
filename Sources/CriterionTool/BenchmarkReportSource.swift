@@ -22,16 +22,26 @@ struct BenchmarkReportSource: Sendable {
     let data: Data
     let timing: BenchmarkDocument?
     let memory: MemoryDocument?
+    let diagnostics: BenchmarkDiagnosticDocument?
     let timingRecovery: BenchmarkTimingRecovery?
 
-    /// Validates a timing document, memory document, bundle or timing recovery file.
+    /// Validates a timing document, memory document, diagnostics, bundle or timing recovery file.
     /// A bundle must contain one valid document of each kind. Unknown kinds,
     /// unsupported versions and inconsistent evidence throw.
     init(name: String, data: Data) throws {
         try reportLabel(name)
         let decoder = JSONDecoder()
         let header = try decoder.decode(Header.self, from: data)
+        diagnostics = if header.kind == BenchmarkDiagnosticDocument.documentKind {
+            try decoder.decode(BenchmarkDiagnosticDocument.self, from: data)
+        } else {
+            nil
+        }
         switch header.kind {
+        case BenchmarkDiagnosticDocument.documentKind:
+            timing = nil
+            memory = nil
+            timingRecovery = nil
         case nil:
             timing = try decoder.decode(BenchmarkDocument.self, from: data)
             memory = nil

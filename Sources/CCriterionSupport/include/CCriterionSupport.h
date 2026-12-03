@@ -45,4 +45,15 @@ long criterion_process_thread_count(void);
 int criterion_process_peak_rss(uint64_t * _Nonnull bytes);
 const char * _Nonnull criterion_process_rss_source(void);
 
+typedef struct {
+    uint64_t user_microseconds;
+    uint64_t system_microseconds;
+    uint64_t minor_faults;
+    uint64_t context_switches;
+} criterion_resource_counters;
+
+// Cumulative getrusage(RUSAGE_SELF) counters. Returns zero on success, an
+// errno on syscall failure, or -1 if a counter is outside the supported range.
+int criterion_process_resources(criterion_resource_counters * _Nonnull result);
+
 #endif

@@ -173,6 +173,22 @@ the configured bootstrap seed and count. It is not a ratio of OLS slopes. Any
 zero elapsed batch makes this comparison unavailable; invalid rounds are not
 silently dropped.
 
+## Process diagnostics
+
+The standalone schema-1 `criterion-diagnostics` document has collection
+provenance, fixed operation and warmup counts, and records in increasing suite
+occurrence order. Each supported record has its own worker provenance and
+process identifier. Unsupported records carry the descriptor's reason and
+have no observation. A process observation has the elapsed batch nanoseconds
+and either a resource counter payload or an unavailability reason.
+
+`getrusage.RUSAGE_SELF-v1` is the resource source. Its payload contains
+`userMicroseconds`, `systemMicroseconds`, `minorFaults` and `contextSwitches`
+as canonical unsigned decimal strings. The elapsed batch duration, also a
+decimal string, uses the monotonic clock immediately around the operation
+batch between two process counter reads. OS counters include runtime
+activity on all threads in that worker during the bracket.
+
 ## Result bundles
 
 A result bundle is a JSON object with `kind` set to `"criterion-bundle"`

@@ -66,6 +66,11 @@ public enum BenchmarkCommand {
                 exit(0)
             }
 
+            if arguments.first == DiagnosticCommand.workerFlag {
+                try await DiagnosticCommand.worker(makeSuite, arguments: arguments, metadata: metadata, isolation: isolation)
+                exit(0)
+            }
+
             let options = try EmbeddedCommandName.withExecutable(commandLine[0]) {
                 do {
                     return try BenchmarkArguments.parse(arguments)
@@ -112,8 +117,14 @@ public enum BenchmarkCommand {
         metadata: BenchmarkCommandMetadata,
         isolation: isolated (any Actor)?
     ) async throws {
-        if options.list, options.mode == .memory {
+        if options.list, options.mode == .memory || options.mode == .diagnostics {
             try CommandOutput.standardOutput(MemoryCommand.list(suite, options: options))
+            return
+        }
+        if options.mode == .diagnostics {
+            try await DiagnosticCommand.run(
+                suite, options: options, commandLine: commandLine, metadata: metadata, isolation: isolation
+            )
             return
         }
         if options.list || options.smoke || options.mode == .timing {

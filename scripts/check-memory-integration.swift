@@ -120,6 +120,46 @@ func results(_ document: [String: Any]) -> [[String: Any]] {
     records(document).compactMap { $0["result"] as? [String: Any] }
 }
 
+func checkDiagnostics(at root: URL) throws {
+    let executable = benchmarkBinary.path
+    let environment = ["DIAGNOSTIC_CANARY": "1"]
+    let destination = root.appendingPathComponent("diagnostics.json")
+    let mode = ["--diagnostics", "resources"]
+    let listing = try invoke(mode + ["--list", "--occurrence", "2"], executable: executable, environment: environment)
+    try require(listing.output.contains("diagnostic-parallel [occurrence 2]"), "diagnostic listing")
+    try require(!listing.output.contains("diagnostic-scope"), "diagnostic occurrence selection")
+    for option in ["--only-timing", "--only-memory", "--smoke", "--observe-environment", "--in-process"] {
+        _ = try invoke(mode + [option], executable: executable, status: 64)
+    }
+    let collected = try invoke(
+        mode + ["--operations", "2", "-o", destination.path],
+        executable: executable,
+        environment: environment
+    )
+    try require(collected.output.contains("minor faults") && collected.output.contains("unsupported"), "diagnostic output")
+    let document = try object(destination)
+    try require(document["kind"] as? String == "criterion-diagnostics", "diagnostic document kind")
+    try require(document["source"] as? String == "getrusage.RUSAGE_SELF-v1", "diagnostic source")
+    let rows = records(document)
+    try require(rows.count == 4, "expected four diagnostic records")
+    try require(rows.last?["observation"] == nil, "unsupported diagnostic launched a worker")
+    let observations = rows.compactMap { $0["observation"] as? [String: Any] }
+    try require(observations.count == 3, "expected three diagnostic workers")
+    let counters = observations.compactMap { $0["resources"] as? [String: String] }
+    try require(counters.count == 3, "expected counters from all diagnostic workers")
+    let faults = UInt64(counters[0]["minorFaults"] ?? "") ?? 0
+    try require((512 ..< 1024).contains(faults), "diagnostic faults include work outside the operation batch: \(faults)")
+    let cpu = (UInt64(counters[1]["userMicroseconds"] ?? "") ?? 0)
+        + (UInt64(counters[1]["systemMicroseconds"] ?? "") ?? 0)
+    try require(cpu >= 15000, "diagnostic worker did not count CPU across async tasks: \(cpu)")
+    try require(observations[2]["elapsedNanoseconds"] is String, "missing empty batch window")
+    let workerTokens = rows.compactMap {
+        ($0["workerProvenance"] as? [String: Any])?["identity"] as? [String: Any]
+    }.compactMap { $0["processID"] as? String }
+    try require(Set(workerTokens).count == 3, "diagnostic workers share process identity")
+    _ = try invoke(mode + ["-o", destination.path], executable: executable, environment: environment, status: 1)
+}
+
 func checkUnifiedCommand(at root: URL) throws {
     let executable = benchmarkBinary.path
     let help = try invoke(["--help"], executable: executable)
@@ -1173,6 +1213,7 @@ func runChecks() throws {
     }
 
     try checkMeasurementBoundaries(at: root)
+    try checkDiagnostics(at: root)
     try checkUnifiedCommand(at: root)
     try checkDisturbedTimingWorker(at: root)
     try checkShuffledTimingRecovery(at: root)

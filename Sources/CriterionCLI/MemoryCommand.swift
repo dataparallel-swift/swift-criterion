@@ -52,7 +52,7 @@ enum MemoryCommand {
         let allocator: WorkerProcess.Executable?
     }
 
-    private static func selection(
+    static func selection(
         _ manifest: [MemoryBenchmarkDescriptor],
         options: BenchmarkArguments
     ) throws -> [MemoryBenchmarkDescriptor] {

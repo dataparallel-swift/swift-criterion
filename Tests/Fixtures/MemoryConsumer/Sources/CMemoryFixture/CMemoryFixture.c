@@ -17,7 +17,9 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -135,4 +137,37 @@ int memory_fixture_has_plain_allocator(void) {
 #else
     return 1;
 #endif
+}
+
+uint64_t memory_fixture_touch_pages(int pages) {
+    size_t page_size = (size_t)sysconf(_SC_PAGESIZE);
+    size_t length = (size_t)pages * page_size;
+    volatile unsigned char *storage = mmap(
+        NULL, length, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0
+    );
+    if (storage == MAP_FAILED)
+        abort();
+    for (size_t i = 0; i < length; i += page_size)
+        storage[i] = 1;
+    uint64_t value = storage[length - page_size];
+    if (munmap((void *)storage, length) != 0)
+        abort();
+    return value;
+}
+
+static uint64_t thread_cpu_nanoseconds(void) {
+    struct timespec time;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) != 0)
+        abort();
+    return (uint64_t)time.tv_sec * 1000000000 + (uint64_t)time.tv_nsec;
+}
+
+uint64_t memory_fixture_burn_cpu(void) {
+    uint64_t start = thread_cpu_nanoseconds();
+    uint64_t value = 7;
+    do {
+        for (int i = 0; i < 2048; ++i)
+            value = value * value + (uint64_t)i;
+    } while (thread_cpu_nanoseconds() - start < 2000000);
+    return value;
 }

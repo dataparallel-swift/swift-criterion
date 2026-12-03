@@ -65,6 +65,10 @@ func setup(_ name: String) throws -> UnsafeMutableRawPointer {
     return memory_fixture_retain(8192)
 }
 
+private final class DiagnosticScope {
+    var operations = 0
+}
+
 package func definitions() throws -> BenchmarkSuite {
     // Read the environment outside operations: building it allocates during collection.
     let environment = ProcessInfo.processInfo.environment
@@ -83,11 +87,40 @@ package func definitions() throws -> BenchmarkSuite {
             path.withCString { ready in requestPath.withCString { memory_fixture_wait(ready, $0) } }
         }
     }
-    if isRSS || isTiming {
+    let isDiagnostic = CommandLine.arguments.dropFirst().first == "--criterion-diagnostic-worker"
+    if isRSS || isTiming || isDiagnostic {
         try check(memory_fixture_has_plain_allocator() == 1, "clean worker interposes on allocator entry points")
     }
     if environment["MEMORY_CHECK_PRELOAD_ENVIRONMENT"] != nil {
         try check(environment["LD_PRELOAD"] == nil, "allocator preload escaped into the benchmark environment")
+    }
+    if environment["DIAGNOSTIC_CANARY"] == "1" {
+        return try BenchmarkSuite(benchmarks: [
+            Benchmark("diagnostic-scope", setup: {
+                _ = memory_fixture_touch_pages(4096)
+                return DiagnosticScope()
+            }, teardown: { state in
+                _ = memory_fixture_touch_pages(4096)
+                try check(state.operations == 3, "diagnostic scope expected one warmup and two operations")
+            }) { state in
+                state.operations += 1
+                return memory_fixture_touch_pages(state.operations == 1 ? 4096 : 256)
+            },
+            Benchmark("diagnostic-parallel") {
+                await withTaskGroup(of: UInt64.self) { group in
+                    for _ in 0 ..< 4 {
+                        group.addTask { memory_fixture_burn_cpu() }
+                    }
+                    var digest: UInt64 = 0
+                    for await result in group {
+                        digest &+= result
+                    }
+                    return digest
+                }
+            },
+            Benchmark("diagnostic-empty") { 1 },
+            .unsupported("diagnostic-unsupported", reason: "fixture unavailable"),
+        ])
     }
     if let pass = environment["TIMING_DISTURB_PASS"] {
         let disturbed = isTiming && URL(fileURLWithPath: CommandLine.arguments.last!).lastPathComponent

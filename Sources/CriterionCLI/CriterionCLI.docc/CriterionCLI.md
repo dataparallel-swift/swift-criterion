@@ -8,5 +8,6 @@ Build one standalone command for timing and memory benchmarks.
 
 - <doc:StandaloneBenchmarks>
 - <doc:TimingCommand>
+- <doc:ProcessDiagnostics>
 - ``BenchmarkCommand``
 - ``BenchmarkCommandMetadata``

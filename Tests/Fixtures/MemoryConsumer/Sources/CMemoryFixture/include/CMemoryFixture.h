@@ -24,3 +24,6 @@ void memory_fixture_exhaust_capacity(void);
 void memory_fixture_wait(const char *ready_path, const char *request_path);
 void memory_fixture_record(const char *path, const char *event);
 int memory_fixture_has_plain_allocator(void);
+
+uint64_t memory_fixture_touch_pages(int pages);
+uint64_t memory_fixture_burn_cpu(void);

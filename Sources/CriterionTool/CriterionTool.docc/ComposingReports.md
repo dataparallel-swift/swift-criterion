@@ -37,7 +37,7 @@ fit, interval and plots. `criterion plot` exports these diagnostics separately
 for every worker pass.
 
 The converter is needed during generation when timing charts are available.
-Memory-only and wholly unsupported timing reports need no converter. Rendering
+Reports with only memory, process diagnostics or unsupported timing need no converter. Rendering
 uses the same enlarged hover targets and specifications as <doc:PlottingResults>.
 
 ## Save timing and memory in one JSON file
@@ -105,5 +105,7 @@ Incomplete memory runs distinguish completed, failed and unattempted
 occurrences. A recovered timing run shows where collection stopped and the
 completed passes per selected unit. Its charts and tables use the completed
 units' individual worker measurements.
-No timing/memory row association, cross-run pooling or new ratios are inferred.
+Process diagnostics tables show elapsed batch time and per-process resource
+counters from separate workers. They can be composed alongside timing and memory
+sources. Report composition leaves the documents independent.
 Use <doc:ComparingSavedRuns> to request an explicit comparison.

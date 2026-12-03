@@ -83,7 +83,7 @@ enum BenchmarkReport {
             renderer: renderer,
             navigation: single ? "" : "<nav aria-label=\"Report groups\"><ul>\(navigation)</ul></nav>",
             footer: """
-            Timing and memory are separate measurements; grouping does not assert that rows
+            Evidence documents describe separate measurements; grouping does not assert that rows
             correspond or are comparable, and no cross-document estimates are calculated.
             Distributions describe batch averages, not individual invocation latency.
             """
@@ -316,6 +316,11 @@ private struct ReportBuilder {
         if let document = source.memory {
             let prefix = beginDocument()
             try memory(document, source: source, downloadAs: source.isBundle ? nil : "\(prefix)-source.json")
+            body += "</article>"
+        }
+        if let document = source.diagnostics {
+            let prefix = beginDocument()
+            try diagnostics(document, source: source, downloadAs: "\(prefix)-source.json")
             body += "</article>"
         }
     }
@@ -707,6 +712,40 @@ private struct ReportBuilder {
                 + "calibration: \(result.calibration.termination.rawValue)</span>"
         }
         body += "</div>"
+    }
+
+    mutating func diagnostics(
+        _ document: BenchmarkDiagnosticDocument,
+        source: BenchmarkReportSource,
+        downloadAs: String
+    ) throws {
+        header("Process diagnostics", source: source, provenance: document.provenance, downloadAs: downloadAs)
+        let lede = "\(document.configuration.operations) operations per fresh worker after "
+            + "\(document.configuration.warmup) warmup. CPU time has microsecond resolution. "
+            + "Totals include activity on all threads in the process around the batch."
+        body += "<p class=\"lede\">\(escape(lede))</p>"
+        let headers = ["#", "Benchmark", "Batch (ns)", "User CPU (µs)", "System CPU (µs)", "Minor faults", "Context switches"]
+        body += "<div class=\"table-wrap\"><table><thead><tr>"
+        body += headers.map { "<th scope=\"col\">\(escape($0))</th>" }.joined()
+        body += "</tr></thead><tbody>"
+        for record in document.records {
+            body += "<tr><td>\(record.descriptor.occurrence)</td>"
+                + "<th scope=\"row\">\(escape(record.descriptor.name))</th>"
+            guard let observation = record.observation else {
+                body += "<td colspan=\"5\">Unsupported: \(escape(record.descriptor.unsupportedReason!))</td></tr>"
+                continue
+            }
+            body += "<td class=\"num\">\(grouped(observation.elapsedNanoseconds.value))</td>"
+            if let counters = observation.resources {
+                let values = [counters.userMicroseconds, counters.systemMicroseconds, counters.minorFaults, counters.contextSwitches]
+                body += values.map { "<td class=\"num\">\(grouped($0.value))</td>" }.joined()
+            } else {
+                body += "<td colspan=\"4\">Unavailable: \(escape(observation.unavailableReason!))</td>"
+            }
+            body += "</tr>"
+        }
+        body += "</tbody></table></div>"
+        body += try encodedDetails("Process diagnostic evidence", [("Workers", document.records)])
     }
 
     mutating func memory(_ document: MemoryDocument, source: BenchmarkReportSource, downloadAs: String?) throws {

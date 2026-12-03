@@ -36,11 +36,11 @@ struct ReportCommand: ParsableCommand {
           criterion report --manifest groups.json -o report.html
           criterion report --compare baseline.json candidate.json -o comparison.html
 
-        Inputs may be standalone timing or memory results or timing/memory bundles.
+        Inputs may be timing, memory, or diagnostic results, or timing/memory bundles.
         Positional inputs form one group. A manifest defines multiple named groups
-        and its inputs resolve relative to the manifest. In composition mode, each
-        timing and memory input is presented independently. Source evidence and
-        editable plot specifications are embedded for download.
+        and its inputs resolve relative to the manifest. Composition presents each
+        measurement independently. Download the source evidence and editable plot
+        specifications from the report.
         """
     )
 
