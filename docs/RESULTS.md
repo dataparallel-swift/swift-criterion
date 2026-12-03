@@ -17,15 +17,18 @@ keys are ignored for forward-compatible annotations; unknown method
 identifiers, execution modes, statuses and units are rejected. There is no
 migration or legacy native-protocol importer.
 
-After a timing worker failure, the CLI can recover a prefix in a separate
-`criterion-timing-recovery` envelope. It contains the original unit selection,
-configuration and pass count, the completed unit visits and their member IDs
-in launch order, and the next failed visit. Readers replay the seeded worker
-schedule through that visit and validate membership, timeline and matched
-rounds in the recovered evidence. A partially completed pass can contribute
-whole units. Recovery retains per-worker estimates without between-process
-summaries. The envelope is distinct from a complete timing document or result
-bundle.
+After a timing worker failure or parent interruption, the CLI can recover a
+prefix in a separate `criterion-timing-recovery` envelope. It contains the
+original unit selection, configuration and pass count, the completed unit
+visits and their member IDs in launch order. The stop reason is either a worker
+failure at the next visit or a parent interruption with the next planned visit
+if any remain.
+An interrupted visit may have been pending or in flight. Readers replay the
+seeded worker schedule to the stopping point and validate membership, timeline
+and matched rounds in the recovered evidence. A partially completed pass can
+contribute whole units. Recovery retains per-worker estimates without
+between-process summaries. The envelope is distinct from a complete timing
+document or result bundle.
 
 The representation uses explicit tags and named payload keys. Outcomes use
 `{"status":"measured","result":{...}}` or
@@ -293,11 +296,11 @@ Preflight and publication failures carry the requested URL in
 
 Both collector CLIs accept `--force` with `--output` for replacement; their
 command results retain this policy for `publish()`. Existing files stay intact
-during preflight, collection and encoding. Timing execution failure never
-publishes; incomplete memory evidence refuses the replacement policy and uses
-the CLI recovery path instead. Callers can save incomplete evidence separately
-with the default new-only policy. Plot and report exports keep their own
-new-only publication behavior.
+during preflight, collection and encoding. Timing publication at the requested
+destination requires a complete run. Incomplete memory evidence refuses the
+replacement policy and uses the CLI recovery path instead. Callers can save
+incomplete evidence separately with the default new-only policy. Plot and
+report exports keep their own new-only publication behavior.
 
 Programmatic `BenchmarkCommand.run` separates collection from publication: it
 returns the document and requested output URL without writing them. The caller
@@ -308,8 +311,9 @@ system temporary directory and prints the recovery path to stderr. If that
 fails too, it prints the complete JSON between BEGIN/END markers on stderr.
 Publication failure exits nonzero even when recovery succeeds. Recovery files
 persist for the user to move; they remain subject to the system's
-temporary-file cleanup policy. Execution or teardown failure never produces a
-successful document or recovery file.
+temporary-file cleanup policy. In-process execution and teardown failures
+abort timing collection. After a worker failure, the CLI can save completed
+units in a [timing recovery envelope](#document-boundary).
 
 ## Maintaining the format
 

@@ -131,7 +131,7 @@ private func invokeStreamingCommand(
     )
 }
 
-private enum Diagnostics: String, CaseIterable {
+private enum Diagnostics: String {
     case file
     case readOnlyFile
     case disconnectedPipe
@@ -234,7 +234,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(throughLink.status == 0, "\(throughLink.output)")
 
     try verifyTimingExecutableReplacement(executable: executable, arguments: arguments, scratch: scratch)
-    try verifyTimingHangup(executable: executable, arguments: arguments, scratch: scratch)
+    try verifyTimingInterruption(executable: executable, arguments: arguments, scratch: scratch)
 
     // A worker would rebuild the changed manifest and fail; unsupported-only units need none.
     let unsupportedOnly = try invoke(
@@ -254,7 +254,9 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(laterFailure.status == 1 && laterFailure.output.contains("later failed during warmup"))
     #expect(laterFailure.output.split(separator: "\n").contains { $0.hasPrefix("first ") })
     #expect(!laterFailure.output.contains("Running gpu") && !FileManager.default.fileExists(atPath: failed.path))
-    try verifyTimingRecovery(laterFailure.output, complete: output, scratch: scratch)
+    let recoveredFailure = try timingRecoveryFile(laterFailure.output)
+    #expect(recoveredFailure.path == scratch.appendingPathComponent("failed.partial.json").path)
+    try verifyTimingRecovery(recoveredFailure, complete: output, scratch: scratch)
 
     // A signal to the worker alone fails its unit with that signal; the parent was not interrupted.
     let terminated = try invoke(
@@ -268,7 +270,7 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(!terminated.output.contains("interrupted") && !FileManager.default.fileExists(atPath: failed.path))
     let recoveredSignal = try timingRecoveryFile(terminated.output)
     defer { try? FileManager.default.removeItem(at: recoveredSignal) }
-    #expect(try BenchmarkReportSource.read(from: recoveredSignal).timingRecovery?.failure.message.contains("signal 15") == true)
+    #expect(try BenchmarkReportSource.read(from: recoveredSignal).timingRecovery?.failure?.message.contains("signal 15") == true)
     // Workers keep the executable's other signal settings: a blocked signal stays pending, as in-process.
     for policy in [[], ["--in-process"]] {
         let blocked = try invoke([executable] + arguments + policy, environment: ["CRITERION_BLOCK_SIGUSR1": "1"])
@@ -375,15 +377,14 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     }
 }
 
-private func verifyTimingRecovery(_ output: String, complete: URL, scratch: URL) throws {
-    let recoveredFailure = try timingRecoveryFile(output)
-    defer { try? FileManager.default.removeItem(at: recoveredFailure) }
-    let source = try BenchmarkReportSource.read(from: recoveredFailure)
+private func verifyTimingRecovery(_ recovery: URL, complete: URL, scratch: URL) throws {
+    defer { try? FileManager.default.removeItem(at: recovery) }
+    let source = try BenchmarkReportSource.read(from: recovery)
     let timing = try #require(source.timingRecovery)
     #expect(timing.selected.map(\.descriptor.name) == ["first", "later", "gpu"])
     #expect(timing.evidence.benchmarks.map(\.name) == ["first"])
-    #expect(timing.failure.visit.unit == 2 && timing.failure.visit.pass == 1)
-    #expect(throws: (any Error).self) { try BenchmarkDocument.read(from: recoveredFailure) }
+    #expect(timing.failure?.visit.unit == 2 && timing.failure?.visit.pass == 1)
+    #expect(throws: (any Error).self) { try BenchmarkDocument.read(from: recovery) }
     #expect(throws: BenchmarkPlotError.self) {
         try SavedRunComparison(baseline: BenchmarkReportSource.read(from: complete), candidate: source)
     }
@@ -420,35 +421,65 @@ private func readWorkerMarker(at ready: URL) throws -> (pid: Int32, transport: U
     return (pid, URL(fileURLWithPath: String(fields[1])).deletingLastPathComponent())
 }
 
-private func verifyTimingHangup(executable: String, arguments: [String], scratch: URL) throws {
+private func verifyTimingInterruption(executable: String, arguments: [String], scratch: URL) throws {
     // A read-only stderr models write failure. A pipe can also lose its reader mid-run.
-    for diagnostics in Diagnostics.allCases {
-        let name = "hangup-\(diagnostics.rawValue)"
+    for (diagnostics, number) in [(Diagnostics.file, SIGINT), (.readOnlyFile, SIGTERM), (.disconnectedPipe, SIGHUP)] {
+        let name = "interrupt-\(diagnostics.rawValue)"
         let ready = scratch.appendingPathComponent("\(name)-ready.pid")
         let output = scratch.appendingPathComponent("\(name).json")
+        let sidecar = scratch.appendingPathComponent("\(name).partial.json")
+        let collision = diagnostics == .disconnectedPipe
+        let original = Data("existing file".utf8)
+        if collision {
+            try original.write(to: output)
+            try original.write(to: sidecar)
+        }
 
         let started = ContinuousClock.now
         let interrupted = try invokeStreamingCommand(
-            [executable] + arguments + ["--output", output.path],
+            [executable] + arguments + ["--output", output.path] + (collision ? ["--force"] : []),
             scratch: scratch,
             environment: ["CRITERION_WAIT_READY": ready.path],
             diagnostics: diagnostics,
             readyMarker: ready
         ) { parent, _ in
-            #expect(kill(parent, SIGHUP) == 0, "could not signal the parent")
+            #expect(kill(parent, number) == 0, "could not signal the parent")
         }
         #expect(ContinuousClock.now - started < .seconds(10), "worker ran to the end of the fixture")
         #expect(interrupted.status == 1, "\(interrupted.diagnostics)")
         if diagnostics == .file {
-            #expect(interrupted.diagnostics.split(separator: "\n").last == "error: interrupted")
+            #expect(interrupted.diagnostics.contains("error: interrupted"))
+            #expect(try timingRecoveryFile(interrupted.diagnostics) == sidecar)
             #expect(!interrupted.diagnostics.contains("Running gpu"))
         }
         let rows = interrupted.output.split(separator: "\n")
         #expect(rows.count == 1 && rows[0].hasPrefix("first "))
         let worker = try readWorkerMarker(at: ready)
         #expect(kill(worker.pid, 0) == -1 && errno == ESRCH, "interrupted worker still exists")
-        #expect(!FileManager.default.fileExists(atPath: output.path))
+        if collision {
+            #expect(try Data(contentsOf: output) == original)
+            #expect(try Data(contentsOf: sidecar) == original)
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: output.path))
+        }
         #expect(!FileManager.default.fileExists(atPath: worker.transport.path))
+        let recovered = collision ? scratch.appendingPathComponent("\(name).partial-2.json") : sidecar
+        let source = try BenchmarkReportSource.read(from: recovered)
+        let document = try #require(source.timingRecovery)
+        #expect(document.evidence.benchmarks.map(\.name) == ["first"])
+        let next = document.interruption?.nextVisit
+        #expect(document.failure == nil && next?.unit == 2 && next?.pass == 1)
+
+        if diagnostics == .file {
+            var messages: [String] = []
+            TimingCommand.recover(
+                document, outputURL: scratch.appendingPathComponent("missing/output.json"), temporaryDirectory: scratch
+            ) { messages.append($0) }
+            #expect(messages.first?.contains("could not be saved beside") == true)
+            let fallback = try timingRecoveryFile(messages.joined(separator: "\n"))
+            #expect(try Data(contentsOf: fallback) == source.data)
+            try FileManager.default.removeItem(at: fallback)
+        }
     }
 
     // nohup ignores SIGHUP before exec; other cancellation signals still apply.
@@ -465,7 +496,10 @@ private func verifyTimingHangup(executable: String, arguments: [String], scratch
         #expect(kill(parent, SIGTERM) == 0, "could not terminate the parent")
     }
     #expect(ignored.status == 1, "\(ignored.diagnostics)")
-    #expect(ignored.diagnostics.split(separator: "\n").last == "error: interrupted")
+    #expect(ignored.diagnostics.contains("error: interrupted"))
+    let recovered = try timingRecoveryFile(ignored.diagnostics)
+    defer { try? FileManager.default.removeItem(at: recovered) }
+    #expect(try BenchmarkReportSource.read(from: recovered).timingRecovery?.interruption != nil)
 }
 
 private func verifyTimingExecutableReplacement(executable: String, arguments: [String], scratch: URL) throws {

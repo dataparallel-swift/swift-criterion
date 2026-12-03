@@ -93,6 +93,7 @@ enum TimingCommand {
         output: ((String) -> Void)?,
         errorOutput: ((String) -> Void)?,
         executable: WorkerProcess.Executable?,
+        recoveryOutputURL: URL? = nil,
         isolation: isolated (any Actor)?
     ) async throws -> Result {
         let units = suite.collectionUnits
@@ -189,7 +190,15 @@ enum TimingCommand {
                     isolation: isolation
                 )
             }
-            document = try await WorkerProcess.waitForCommand(command)
+            document = try await WorkerProcess.waitForCommand(command) { error in
+                guard let failure = error as? TimingCollectionFailed else { return }
+                let diagnostics = errorOutput ?? CommandOutput.standardError
+                let recovery = failure.recovery
+                diagnostics("error: \(recovery.failure?.message ?? "interrupted")")
+                let count = recovery.completed.count
+                diagnostics("Recovering \(count) completed collection unit\(count == 1 ? "" : "s").")
+                recover(recovery, outputURL: recoveryOutputURL ?? outputURL, errorOutput: diagnostics)
+            }
         } else {
             let result = try await BenchmarkRunner.runAsync(
                 BenchmarkSuite(units: selection.map { units[$0] }),

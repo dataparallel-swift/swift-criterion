@@ -93,11 +93,8 @@ public enum BenchmarkCommand {
             }
             CommandOutput.standardError(diagnostic.text)
             exit(diagnostic.status)
-        } catch let failure as TimingCollectionFailed {
-            CommandOutput.standardError("error: \(failure.recovery.failure.message)")
-            let count = failure.recovery.completed.count
-            CommandOutput.standardError("Recovering \(count) completed collection unit\(count == 1 ? "" : "s").")
-            TimingCommand.recover(failure.recovery, errorOutput: CommandOutput.standardError)
+        } catch is TimingCollectionFailed {
+            // Timing recovery has already reported the diagnostic and publication outcome.
             exit(1)
         } catch is CancellationError {
             CommandOutput.standardError("error: interrupted")
@@ -209,6 +206,7 @@ public enum BenchmarkCommand {
             output: CommandOutput.standardOutput,
             errorOutput: CommandOutput.standardError,
             executable: executable,
+            recoveryOutputURL: destination,
             isolation: isolation
         )
         // Listing and smoke exit before entering combined collection.

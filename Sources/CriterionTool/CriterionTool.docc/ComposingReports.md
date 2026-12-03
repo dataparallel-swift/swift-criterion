@@ -102,8 +102,8 @@ RSS and available tracked-heap metrics, with byte counts in binary units and exa
 values on hover. Metrics unavailable for a whole document are noted once, with
 their reason.
 Incomplete memory runs distinguish completed, failed and unattempted
-occurrences. A recovered timing run shows its failure and completed passes
-per selected unit. Its charts and tables use the completed units' individual
-worker measurements.
+occurrences. A recovered timing run shows where collection stopped and the
+completed passes per selected unit. Its charts and tables use the completed
+units' individual worker measurements.
 No timing/memory row association, cross-run pooling or new ratios are inferred.
 Use <doc:ComparingSavedRuns> to request an explicit comparison.

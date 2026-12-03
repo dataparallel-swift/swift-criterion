@@ -70,13 +70,18 @@ package func definitions() throws -> BenchmarkSuite {
     let environment = ProcessInfo.processInfo.environment
     let isRSS = CommandLine.arguments.dropFirst().first == "--criterion-rss-worker"
     let isTiming = CommandLine.arguments.dropFirst().first == "--criterion-timing-worker"
+    let requestPath = CommandLine.arguments.last!
     if isRSS, environment["MEMORY_FAIL_RSS_FACTORY"] == "1" {
         throw Expected.suiteFactory
     }
-    if isTiming, let request = environment["TIMING_FAIL_REQUEST"],
-       URL(fileURLWithPath: CommandLine.arguments.last!).lastPathComponent == request
-    {
-        throw Expected.operation
+    if isTiming {
+        let request = URL(fileURLWithPath: requestPath).lastPathComponent
+        if request == environment["TIMING_FAIL_REQUEST"] {
+            throw Expected.operation
+        }
+        if request == environment["TIMING_WAIT_REQUEST"], let path = environment["TIMING_WAIT_READY"] {
+            path.withCString { ready in requestPath.withCString { memory_fixture_wait(ready, $0) } }
+        }
     }
     if isRSS || isTiming {
         try check(memory_fixture_has_plain_allocator() == 1, "clean worker interposes on allocator entry points")
@@ -126,7 +131,6 @@ package func definitions() throws -> BenchmarkSuite {
     let library = environment["MEMORY_ALLOCATOR_PATH"]
     let libraryReplacement = environment["MEMORY_REPLACE_ALLOCATOR"]
     let waitReady = isRSS == (environment["MEMORY_WAIT_RSS"] != nil) ? environment["MEMORY_WAIT_READY"] : nil
-    let requestPath = CommandLine.arguments.last!
     let blank = ProcessInfo.processInfo.environment["MEMORY_BLANK_FAILURE"] != nil
     let replacement = isRSS == (environment["MEMORY_REPLACE_RSS"] != nil)
         ? environment["MEMORY_REPLACEMENT_EXECUTABLE"] : nil

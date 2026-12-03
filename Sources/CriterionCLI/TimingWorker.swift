@@ -278,7 +278,10 @@ extension TimingCommand {
             selection: selected, repetitions: repetitions, scheduleSeed: configuration.scheduleSeed
         )
         var completed: [(visit: TimingUnitVisit, document: BenchmarkDocument)] = []
-        func buildRecovery(_ failure: BenchmarkTimingRecovery.Failure) throws -> BenchmarkTimingRecovery {
+        func buildRecovery(
+            failure: BenchmarkTimingRecovery.Failure?,
+            interruption: BenchmarkTimingRecovery.Interruption?
+        ) throws -> BenchmarkTimingRecovery {
             let collected = completed.map(\.document)
             let evidence = try BenchmarkDocument(
                 provenance: provenance,
@@ -294,44 +297,64 @@ extension TimingCommand {
                 comparisonOrderingOverride: orderingOverride,
                 completed: completed.map { .init(visit: $0.visit, members: $0.document.benchmarks.map(\.id)) },
                 failure: failure,
+                interruption: interruption,
                 evidence: evidence
             )
         }
 
-        while let visit = schedule.next() {
-            do {
-                let document = try await collectUnit(visit)
-                completed.append((visit, document))
-            } catch let error as TimingWorkerError where !completed.isEmpty {
+        func stop(
+            at visit: TimingUnitVisit,
+            failure: BenchmarkTimingRecovery.Failure? = nil,
+            interruption: BenchmarkTimingRecovery.Interruption? = nil
+        ) throws -> Never {
+            try validateExecutable(at: visit)
+            let recovery = Swift.Result { try buildRecovery(failure: failure, interruption: interruption) }
+            try validateExecutable(at: visit)
+            if interruption == nil {
                 try Task.checkCancellation()
-                try validateExecutable(at: visit)
-                let recovery = Swift.Result { try buildRecovery(.init(visit: visit, message: error.description)) }
-                try Task.checkCancellation()
-                try validateExecutable(at: visit)
-                switch recovery {
-                case let .success(document):
-                    throw TimingCollectionFailed(recovery: document)
-                case let .failure(assemblyError):
-                    throw TimingWorkerError("\(error)\nerror: timing recovery could not be assembled: \(assemblyError)")
-                }
-            } catch let error as WorkerProcess.ExecutableChanged {
-                throw TimingWorkerError("\(location(visit)): \(error)")
+            }
+            switch recovery {
+            case let .success(document):
+                throw TimingCollectionFailed(recovery: document)
+            case let .failure(assemblyError):
+                let message = failure?.message ?? "interrupted"
+                throw TimingWorkerError("\(message)\nerror: timing recovery could not be assembled: \(assemblyError)")
             }
         }
-        let byUnit = Dictionary(grouping: completed, by: \.visit.unit)
-        let units = selected.map { byUnit[$0]!.map(\.document) }
-        let collected = units.flatMap { $0 }
-        let document = try BenchmarkDocument(
-            provenance: provenance,
-            processPolicy: .freshWorkers,
-            benchmarks: collected.flatMap(\.benchmarks),
-            executionOrder: completed.flatMap(\.document.executionOrder),
-            comparisons: collected.flatMap(\.comparisons),
-            repeatedUnits: repetitions > 1
-                ? units.map { .init(repetitions: $0.map { $0.benchmarks.map(\.id) }) } : nil
-        )
-        try Task.checkCancellation()
-        try validateExecutable(at: completed.last!.visit)
-        return document
+
+        var next = schedule.next()
+        do {
+            while let visit = next {
+                do {
+                    let document = try await collectUnit(visit)
+                    completed.append((visit, document))
+                    next = schedule.next()
+                } catch let error as TimingWorkerError where !completed.isEmpty {
+                    try stop(at: visit, failure: .init(visit: visit, message: error.description))
+                }
+            }
+            try Task.checkCancellation()
+            let byUnit = Dictionary(grouping: completed, by: \.visit.unit)
+            let units = selected.map { byUnit[$0]!.map(\.document) }
+            let collected = units.flatMap { $0 }
+            let document = try BenchmarkDocument(
+                provenance: provenance,
+                processPolicy: .freshWorkers,
+                benchmarks: collected.flatMap(\.benchmarks),
+                executionOrder: completed.flatMap(\.document.executionOrder),
+                comparisons: collected.flatMap(\.comparisons),
+                repeatedUnits: repetitions > 1
+                    ? units.map { .init(repetitions: $0.map { $0.benchmarks.map(\.id) }) } : nil
+            )
+            try executable.validate()
+            try Task.checkCancellation()
+            return document
+        } catch is CancellationError {
+            guard let last = completed.last else { throw CancellationError() }
+            try stop(at: next ?? last.visit, interruption: .init(nextVisit: next))
+        } catch let error as WorkerProcess.ExecutableChanged {
+            let visit = next ?? completed.last!.visit
+            throw TimingWorkerError("\(location(visit)): \(error)")
+        }
     }
 }

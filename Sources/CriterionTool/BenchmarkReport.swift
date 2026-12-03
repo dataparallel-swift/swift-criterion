@@ -352,13 +352,17 @@ private struct ReportBuilder {
         )
         if let recovery {
             let failure = recovery.failure
-            body += "<p class=\"failure\">Incomplete timing run. \(escape(failure.message))</p>"
+            let interruption = recovery.interruption?.nextVisit
+            let message = failure?.message ?? "Collection interrupted."
+            body += "<p class=\"failure\">Incomplete timing run. \(escape(message))</p>"
             body += "<h4 class=\"section\">Collection progress</h4>"
             let completions = Dictionary(grouping: recovery.completed, by: \.visit.unit)
             let rows = recovery.selected.map { entry in
                 let count = completions[entry.unit]?.count ?? 0
-                let status = if entry.unit == failure.visit.unit {
+                let status = if let failure, entry.unit == failure.visit.unit {
                     "Failed in pass \(failure.visit.pass)"
+                } else if let interruption, entry.unit == interruption.unit {
+                    "Interrupted before pass \(interruption.pass) completed"
                 } else if count == 0 {
                     "Not attempted"
                 } else if count == recovery.workerRepetitions {

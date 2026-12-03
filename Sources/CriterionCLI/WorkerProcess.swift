@@ -221,8 +221,13 @@ enum WorkerProcess {
 
     /// Use only at an executable entry point. Workers call `resetSignals` before
     /// measuring, so a parent can terminate them on cancel. A signal ignored at
-    /// launch, such as SIGHUP under `nohup`, stays ignored.
-    static func waitForCommand<T: Sendable>(_ task: Task<T, any Swift.Error>) async throws -> T {
+    /// launch, such as SIGHUP under `nohup`, stays ignored. Failure recovery
+    /// runs on the caller's isolation before restoring the parent's dispositions.
+    static func waitForCommand<T: Sendable>(
+        _ task: Task<T, any Swift.Error>,
+        isolation _: isolated (any Actor)? = #isolation,
+        onFailure: ((any Swift.Error) -> Void)? = nil
+    ) async throws -> T {
         let handlers = cancellationSignals.map { number in
             let previous = signal(number, SIG_IGN)
             // Signal sources fire even for ignored signals, so skip them entirely.
@@ -238,7 +243,12 @@ enum WorkerProcess {
                 signal(handler.number, handler.previous)
             }
         }
-        return try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+        do {
+            return try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+        } catch {
+            onFailure?(error)
+            throw error
+        }
     }
 
     /// Use only at a worker's entry point, before measuring. Restores default

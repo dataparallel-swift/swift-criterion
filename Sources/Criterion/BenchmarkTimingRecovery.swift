@@ -49,7 +49,7 @@ package struct TimingWorkerSchedule {
     }
 }
 
-/// A failed collection and its validated prefix. A distinct envelope prevents
+/// An incomplete collection and its validated prefix. A distinct envelope prevents
 /// ordinary timing readers from treating the evidence as a successful run.
 package struct BenchmarkTimingRecovery: Codable, Sendable {
     package static let documentKind = "criterion-timing-recovery"
@@ -84,6 +84,15 @@ package struct BenchmarkTimingRecovery: Codable, Sendable {
         }
     }
 
+    package struct Interruption: Codable, Sendable {
+        /// The next visit without a complete result, if the schedule had any left.
+        package let nextVisit: TimingUnitVisit?
+
+        package init(nextVisit: TimingUnitVisit?) {
+            self.nextVisit = nextVisit
+        }
+    }
+
     private let kind = BenchmarkTimingRecovery.documentKind
     private let schemaVersion = 1
     package let selected: [Selection]
@@ -91,7 +100,8 @@ package struct BenchmarkTimingRecovery: Codable, Sendable {
     package let configuration: BenchmarkConfiguration
     package let comparisonOrderingOverride: BenchmarkComparisonOrdering?
     package let completed: [Completion]
-    package let failure: Failure
+    package let failure: Failure?
+    package let interruption: Interruption?
     package let evidence: BenchmarkDocument
 
     package init(
@@ -100,7 +110,8 @@ package struct BenchmarkTimingRecovery: Codable, Sendable {
         configuration: BenchmarkConfiguration,
         comparisonOrderingOverride: BenchmarkComparisonOrdering?,
         completed: [Completion],
-        failure: Failure,
+        failure: Failure? = nil,
+        interruption: Interruption? = nil,
         evidence: BenchmarkDocument
     ) throws {
         self.selected = selected
@@ -109,13 +120,14 @@ package struct BenchmarkTimingRecovery: Codable, Sendable {
         self.comparisonOrderingOverride = comparisonOrderingOverride
         self.completed = completed
         self.failure = failure
+        self.interruption = interruption
         self.evidence = evidence
         try validate()
     }
 
     private enum CodingKeys: CodingKey {
         case kind, schemaVersion, selected, workerRepetitions, configuration
-        case comparisonOrderingOverride, completed, failure, evidence
+        case comparisonOrderingOverride, completed, failure, interruption, evidence
     }
 
     package init(from decoder: any Decoder) throws {
@@ -131,7 +143,8 @@ package struct BenchmarkTimingRecovery: Codable, Sendable {
             configuration: p.decode(BenchmarkConfiguration.self, forKey: .configuration),
             comparisonOrderingOverride: p.decodeIfPresent(BenchmarkComparisonOrdering.self, forKey: .comparisonOrderingOverride),
             completed: p.decode([Completion].self, forKey: .completed),
-            failure: p.decode(Failure.self, forKey: .failure),
+            failure: p.decodeIfPresent(Failure.self, forKey: .failure),
+            interruption: p.decodeIfPresent(Interruption.self, forKey: .interruption),
             evidence: p.decode(BenchmarkDocument.self, forKey: .evidence)
         )
     }
@@ -221,7 +234,13 @@ package struct BenchmarkTimingRecovery: Codable, Sendable {
             }
         }
         try requireDocument(comparisonCount == comparisons.count, "comparison outside its recovered timing unit")
-        try requireDocument(schedule.next() == failure.visit, "timing failure is not the next scheduled unit")
-        try requireText(failure.message, "timing failure message")
+        try requireDocument((failure == nil) != (interruption == nil), "timing recovery requires one stop reason")
+        let next = schedule.next()
+        if let failure {
+            try requireDocument(next == failure.visit, "timing failure is not the next scheduled unit")
+            try requireText(failure.message, "timing failure message")
+        } else if let interruption {
+            try requireDocument(next == interruption.nextVisit, "timing interruption disagrees with the remaining schedule")
+        }
     }
 }

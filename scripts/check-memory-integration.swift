@@ -446,6 +446,10 @@ func checkDisturbedTimingWorker(at root: URL) throws {
     let recovered = try timingRecoveryURL(failed.errors)
     defer { try? FileManager.default.removeItem(at: recovered) }
     try require(
+        recovered.path == root.appendingPathComponent("timing-with-slow-worker.partial.json").path,
+        "timing failure recovery was not saved beside the requested output"
+    )
+    try require(
         (object(recovered)["completed"] as? [[String: Any]])?.count == 2,
         "timing failure lost the two completed worker passes"
     )
@@ -493,6 +497,10 @@ func checkShuffledTimingRecovery(at root: URL) throws {
 
         let url = try timingRecoveryURL(result.errors)
         defer { try? FileManager.default.removeItem(at: url) }
+        try require(
+            url.path == root.appendingPathComponent("interrupted-combined.partial.json").path,
+            "shuffled failure recovery was not saved beside the requested output"
+        )
         let recovery = try object(url)
         let selection = recovery["selected"] as! [[String: Any]]
         let completed = recovery["completed"] as! [[String: Any]]
@@ -521,6 +529,40 @@ func checkShuffledTimingRecovery(at root: URL) throws {
             "timing recovery lost matched rounds or pooled the uneven prefix"
         )
     }
+
+    // Drop diagnostics during a combined run's second pass, while a matched
+    // comparison is in flight. Its first pass is part of the retained prefix.
+    let ready = root.appendingPathComponent("interrupted-timing.pid")
+    let interrupted = try invoke(
+        arguments + ["--force"],
+        executable: benchmarkBinary.path,
+        environment: ["TIMING_WAIT_REQUEST": "1.9.request.json", "TIMING_WAIT_READY": ready.path],
+        status: 1,
+        interruptWhenReady: ready,
+        interruptSignal: SIGHUP,
+        diagnostics: .disconnectedPipe
+    )
+    let sidecar = root.appendingPathComponent("interrupted-combined.partial.json")
+    let recovery = try object(sidecar)
+    let completed = recovery["completed"] as! [[String: Any]]
+    let visits = completed.map { $0["visit"] as! [String: Int] }
+    let interruption = recovery["interruption"] as! [String: Any]
+    let evidence = recovery["evidence"] as! [String: Any]
+    let comparisons = evidence["comparisons"] as! [[String: Any]]
+    let worker = try readWorkerMarker(at: ready)
+    try require(
+        recovery["failure"] == nil && interruption["nextVisit"] as? [String: Int] == ["unit": 10, "pass": 2]
+            && visits.compactMap { $0["unit"] } == [10, 6, 2, 1, 2, 6, 1]
+            && visits.compactMap { $0["pass"] } == [1, 1, 1, 1, 2, 2, 2]
+            && comparisons.count == 1 && (comparisons[0]["rounds"] as? [[String: Any]])?.count == 5,
+        "interrupted timing run lost completed visits or included the active comparison"
+    )
+    try require(
+        Data(contentsOf: output) == existing && !interrupted.output.split(separator: "\n").contains("Memory"),
+        "interrupted timing run changed the destination or proceeded to memory"
+    )
+    try require(kill(worker.pid, 0) == -1 && errno == ESRCH, "interrupted timing worker still exists")
+    try require(!FileManager.default.fileExists(atPath: worker.transport.path), "interrupted timing transport survived")
 }
 
 func checkMeasurementBoundaries(at root: URL) throws {

@@ -48,15 +48,21 @@ extension TimingCommand {
 
     static func recover(
         _ document: BenchmarkTimingRecovery,
+        outputURL: URL? = nil,
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         errorOutput: (String) -> Void
     ) {
-        recover(document, status: "Incomplete", temporaryDirectory: temporaryDirectory, errorOutput: errorOutput)
+        recover(
+            document, status: "Incomplete", adjacentTo: outputURL,
+            temporaryDirectory: temporaryDirectory,
+            errorOutput: errorOutput
+        )
     }
 
     private static func recover(
         _ document: some Encodable,
         status: String,
+        adjacentTo destination: URL? = nil,
         temporaryDirectory: URL,
         errorOutput: (String) -> Void
     ) {
@@ -69,6 +75,15 @@ extension TimingCommand {
             errorOutput("error: benchmark JSON could not be encoded: \(error)")
             return
         }
+        if let destination {
+            do {
+                let recovery = try writeSidecar(json, adjacentTo: destination)
+                errorOutput("\(status) benchmark JSON recovered to: \(recovery.path)")
+                return
+            } catch {
+                errorOutput("error: recovery file could not be saved beside \(destination.path): \(error)")
+            }
+        }
         let recovery = temporaryDirectory.appendingPathComponent("criterion-recovery-\(UUID().uuidString).json")
         do {
             try BenchmarkFilePublication.write(json, to: recovery)
@@ -78,6 +93,23 @@ extension TimingCommand {
             errorOutput("----- BEGIN CRITERION RESULT JSON -----")
             errorOutput(String(decoding: json, as: UTF8.self))
             errorOutput("----- END CRITERION RESULT JSON -----")
+        }
+    }
+
+    private static func writeSidecar(_ json: Data, adjacentTo destination: URL) throws -> URL {
+        let directory = destination.deletingLastPathComponent()
+        let stem = destination.deletingPathExtension().lastPathComponent
+        var index = 1
+        while true {
+            let suffix = index == 1 ? "" : "-\(index)"
+            let path = directory.appendingPathComponent("\(stem).partial\(suffix).json")
+            do {
+                try BenchmarkFilePublication.write(json, to: path)
+                return path
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                // Retry the atomic new-only write with the next name.
+                index += 1
+            }
         }
     }
 }
