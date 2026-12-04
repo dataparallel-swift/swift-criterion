@@ -1006,13 +1006,15 @@ func schemaOneRequiresProcessPolicyAndOccurrenceIDsAndRejectsOtherVersions() thr
         workers: Int = 10,
         quota: UInt64? = nil,
         samples: Int = 4,
-        observeWithoutQuota: Bool = false
+        observeWithoutQuota: Bool = false,
+        sampleSlopes: [Int]? = nil
     ) throws -> BenchmarkDocument {
         let records = try (1 ... workers).map { _ in
             try BenchmarkRecord(result: fixtureResult(
                 name,
                 identity: fixtureWorkerIdentity(),
                 slope: slope,
+                sampleSlopes: sampleSlopes,
                 samples: samples
             ))
         }
@@ -1065,12 +1067,12 @@ func schemaOneRequiresProcessPolicyAndOccurrenceIDsAndRejectsOtherVersions() thr
 
     let withinBudget = try check(run(105, observeWithoutQuota: true))
     #expect(withinBudget.status == .pass)
-    #expect(withinBudget.rows.first?.timing.upperBound == 1.05)
+    #expect(withinBudget.rows.first?.timing?.upperBound == 1.05)
     #expect(withinBudget.rows.first?.warnings.contains { $0.contains("CPU quotas") } == true)
     #expect(withinBudget.warnings.isEmpty)
     let regression = try check(run(107, quota: 100_000))
     #expect(regression.status == .regression)
-    #expect(regression.rows.first?.timing.slowdownRatio == 1.07)
+    #expect(regression.rows.first?.timing?.slowdownRatio == 1.07)
     let quotaChanged = try check(run(110, quota: 50000))
     #expect(quotaChanged.status == .inconclusive)
     #expect(quotaChanged.rows.first?.reason.contains("Visible cgroup CPU quotas") == true)
@@ -1078,7 +1080,19 @@ func schemaOneRequiresProcessPolicyAndOccurrenceIDsAndRejectsOtherVersions() thr
     #expect(parametersChanged.status == .inconclusive)
     #expect(parametersChanged.rows.first?.reason.contains("Sample count") == true)
     #expect(try check(run(100, workers: 9)).status == .inconclusive)
-    #expect(try check(run(100, workers: 1)).rows.first?.timing.lowerBound == nil)
+    #expect(try check(run(100, workers: 1)).rows.first?.timing?.lowerBound == nil)
+
+    let singleBaseline = try run(100, workers: 1)
+    let baselineResult = try #require(singleBaseline.benchmarks.first?.result)
+    let firstLargeBatch = try #require(baselineResult.batchMultipliers.firstIndex(of: 2))
+    var sampleSlopes = Array(repeating: 100, count: baselineResult.samples.count)
+    sampleSlopes[firstLargeBatch] = 1
+    let singleCandidate = try run(100, workers: 1, sampleSlopes: sampleSlopes)
+    let ordinary = try BenchmarkRunComparison(baseline: singleBaseline, candidate: singleCandidate)
+    #expect(ordinary.rows.first?.status == "Interval unavailable (nonpositive bootstrap slope)")
+    let singleWorker = try check(singleCandidate, against: singleBaseline)
+    #expect(singleWorker.rows.first?.timing?.lowerBound == nil)
+    #expect(singleWorker.rows.first?.reason == "Requires at least 10 valid workers on each side")
     let missing = try check(run(100, name: "added"))
     #expect(missing.status == .inconclusive)
     #expect(missing.rows.map(\.benchmark) == ["case"])

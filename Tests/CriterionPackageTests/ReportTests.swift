@@ -52,7 +52,10 @@ private func reportMemory(
     heap: MemoryHeap = .init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20),
     name: String = "same",
     key: String? = nil,
-    workload: BenchmarkWorkload? = nil
+    workload: BenchmarkWorkload? = nil,
+    configuration: MemoryConfiguration = .standard,
+    events: UInt64 = .max,
+    bytes: UInt64 = .max
 ) throws -> MemoryDocument {
     let original = try reportTiming().provenance
     let provenance = if let identity {
@@ -73,12 +76,12 @@ private func reportMemory(
         name: name,
         description: nil,
         execution: .synchronous,
-        configuration: .standard,
+        configuration: configuration,
         backend: "glibc-entry-points-v1",
         ledgerCapacity: 65536,
         processIdentifier: 42,
-        allocationEvents: UInt64.max,
-        requestedBytes: UInt64.max,
+        allocationEvents: events,
+        requestedBytes: bytes,
         heap: .available(heap)
     )
     let first = try MemoryBenchmarkRecord(
@@ -96,7 +99,7 @@ private func reportMemory(
     // Complete documents require distinct worker run identities. A single selected
     // record suffices to exercise full-width evidence without manufacturing runs.
     return try MemoryDocument(
-        configuration: .standard,
+        configuration: configuration,
         selected: incomplete ? descriptors : [descriptors[0]],
         records: [first],
         failure: incomplete ? .init(occurrence: 2, message: "worker </script><script>alert(1)</script> failed") : nil,
@@ -594,4 +597,86 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
         try SavedRunComparison(baseline: memoryOnly, candidate: timingOnly)
     }
     #expect(unrelated?.description.contains("share no measurement kind") == true)
+}
+
+@Test func allocationBudgetsReportEveryMetricWhenAllCasesAreSkipped() throws {
+    func unsupported() throws -> BenchmarkReportSource {
+        let suite = try BenchmarkSuite(benchmarks: [.unsupported("GPU", reason: "no backend")])
+        let descriptor = try #require(MemoryBenchmarkDescriptor.manifest(suite).first)
+        let document = try MemoryDocument(
+            configuration: .standard,
+            selected: [descriptor],
+            records: [.init(descriptor: descriptor, result: nil, provenance: nil, residentWorker: nil)],
+            provenance: workerProvenance(reportTiming().provenance, .init())
+        )
+        return try BenchmarkReportSource(name: "unsupported.json", data: document.json())
+    }
+
+    let result = try GateVerdict(
+        comparison: SavedRunComparison(baseline: unsupported(), candidate: unsupported()),
+        budgets: ComparisonBudgets.parse([
+            "--max-extra-allocations-per-operation",
+            "0",
+            "--max-extra-bytes-per-operation",
+            "0",
+        ]),
+        baseline: "baseline.json",
+        candidate: "candidate.json"
+    )
+    #expect(result.status == .inconclusive)
+    #expect(result.rows.map(\.metric) == [.allocationEvents, .requestedBytes])
+    #expect(result.rows.allSatisfy {
+        $0.benchmark == nil && $0.status == .inconclusive && $0.reason == "No eligible allocation cases to evaluate"
+    })
+    #expect(result.skippedCases.map(\.reason) == [.unsupportedOnBothSides])
+}
+
+@Test func allocationAllowanceHandlesDecimalBoundariesAndFullWidthProducts() throws {
+    let half = try #require(AllocationAllowance(argument: "0.5000"))
+    #expect(half.text == "0.5")
+    #expect(half.contains(increase: 5, operations: 10))
+    #expect(!half.contains(increase: 6, operations: 10))
+    let maximum = try #require(AllocationAllowance(argument: "18446744073709551615"))
+    #expect(maximum.contains(increase: .max, operations: 1))
+    let nearOne = try #require(AllocationAllowance(argument: "0.9999999999999999999"))
+    #expect(nearOne.contains(increase: UInt64.max - 2, operations: .max))
+    #expect(!nearOne.contains(increase: UInt64.max - 1, operations: .max))
+    #expect(AllocationAllowance(argument: "-1") == nil)
+    #expect(AllocationAllowance(argument: "1e-2") == nil)
+}
+
+@Test func allocationGateUsesExactPerOperationBudgetsAndRegressionPrecedence() throws {
+    let configuration = try MemoryConfiguration(operations: 10)
+    let baseline = try reportMemory(configuration: configuration, events: 0, bytes: 0)
+    let candidate = try reportMemory(identity: .init(), configuration: configuration, events: 5, bytes: 75)
+    let budgets = try ComparisonBudgets.parse([
+        "--max-slowdown-percent", "5",
+        "--max-extra-allocations-per-operation", "0.5",
+        "--max-extra-bytes-per-operation", "7.4999999999999999999",
+    ])
+    func verdict(_ candidate: MemoryDocument) throws -> GateVerdict {
+        try GateVerdict(
+            comparison: SavedRunComparison(
+                baseline: .init(name: "baseline.json", data: baseline.json()),
+                candidate: .init(name: "candidate.json", data: candidate.json())
+            ),
+            budgets: budgets,
+            baseline: "baseline.json",
+            candidate: "candidate.json"
+        )
+    }
+
+    let result = try verdict(candidate)
+    #expect(result.status == .regression)
+    #expect(result.rows.map(\.status) == [.inconclusive, .pass, .regression])
+    #expect(result.rows[2].allocation?.maximumIncreasePerOperation == "7.4999999999999999999")
+    #expect(result.rows[2].allocation?.candidateTotal == "75")
+    #expect(result.rows[2].allocation?.deltaTotal == "75")
+    #expect(result.rows[2].allocation?.operations == "10")
+
+    let incompatible = try reportMemory(identity: .init(), configuration: .init(operations: 11), events: 5, bytes: 75)
+    let withheld = try verdict(incompatible)
+    #expect(withheld.status == .inconclusive)
+    #expect(withheld.rows.last?.allocation?.deltaTotal == nil)
+    #expect(withheld.rows.last?.reason.contains("collection settings differ") == true)
 }

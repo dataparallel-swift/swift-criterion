@@ -19,6 +19,15 @@ struct MemoryRunComparison {
         let name: String
         let notes: [String]
         let metrics: [Metric]
+        let gateExclusion: GateVerdict.SkipReason?
+        let allocation: AllocationComparison?
+    }
+
+    struct AllocationComparison {
+        let baseline: MemoryAllocationResult?
+        let candidate: MemoryAllocationResult?
+        let comparable: Bool
+        let workerNotices: [BenchmarkRunComparison.Notice]
     }
 
     struct Metric {
@@ -86,7 +95,9 @@ struct MemoryRunComparison {
             return Row(
                 name: name,
                 notes: ["Ambiguous (\(baseline.count) baseline, \(candidate.count) candidate occurrences)"],
-                metrics: []
+                metrics: [],
+                gateExclusion: baseline.isEmpty ? .candidateOnly : nil,
+                allocation: nil
             )
         }
 
@@ -110,6 +121,7 @@ struct MemoryRunComparison {
         var differences = Notices()
         var comparable = false
         var comparableRSS = false
+        var workerNotices: [BenchmarkRunComparison.Notice] = []
         if let a, let b {
             differences.difference("Operations", a.configuration.operations, b.configuration.operations)
             differences.difference("Warmup operations", a.configuration.warmup, b.configuration.warmup)
@@ -131,8 +143,8 @@ struct MemoryRunComparison {
                 comparableRSS = false
             }
             if let x = before?.record?.provenance, let y = after?.record?.provenance {
-                let worker = provenanceDifferences(x, y).filter { !parentNotices.contains($0) }
-                notes += worker.map { "Allocation worker \($0.text)" }
+                workerNotices = provenanceDifferences(x, y).filter { !parentNotices.contains($0) }
+                notes += workerNotices.map { "Allocation worker \($0.text)" }
             }
             if let x = before?.record?.residentWorker, let y = after?.record?.residentWorker {
                 let worker = provenanceDifferences(x.provenance, y.provenance).filter { !parentNotices.contains($0) }
@@ -178,7 +190,20 @@ struct MemoryRunComparison {
         ) {
             metrics.append(exit)
         }
-        return Row(name: name, notes: notes, metrics: metrics)
+        let gateExclusion: GateVerdict.SkipReason? = if before == nil {
+            .candidateOnly
+        } else if before?.descriptor.unsupportedReason != nil, after?.descriptor.unsupportedReason != nil {
+            .unsupportedOnBothSides
+        } else {
+            nil
+        }
+        return Row(
+            name: name,
+            notes: notes,
+            metrics: metrics,
+            gateExclusion: gateExclusion,
+            allocation: .init(baseline: a, candidate: b, comparable: comparable, workerNotices: workerNotices)
+        )
     }
 
     private static func trackedHeap(_ result: MemoryAllocationResult?) -> MemoryHeap? {

@@ -138,6 +138,12 @@ private func checkComparison(
         contains: ["a slowdown budget requires timing evidence"]
     )
     try checkTimingGate(executable: executable, directory: directory, original: original)
+    try run(
+        executable,
+        ["compare", baseline.path, candidate.path, "--max-extra-bytes-per-operation", "0"],
+        status: 1,
+        contains: ["an allocation budget requires memory evidence"]
+    )
     let output = directory.appendingPathComponent("comparison.html")
     let flags = ["-o", output.path, "--renderer", renderer]
     try run(executable, ["report", "--compare", baseline.path, memory.path] + flags, status: 1)
@@ -285,6 +291,7 @@ private func checkMemoryComparison(
         "tracked heap: unavailable",
     ])
     try run(executable, ["compare", baseline.path, baseline.path], status: 1, contains: ["same memory run"])
+    try checkAllocationGate(executable: executable, directory: directory, original: Data(contentsOf: baseline))
 
     let output = directory.appendingPathComponent("memory-comparison.html")
     try run(executable, [
@@ -321,6 +328,54 @@ private func checkMemoryComparison(
         "Warmup operations: 0 → 1",
     ])
     return (baseline, candidate)
+}
+
+private func checkAllocationGate(executable: URL, directory: URL, original: Data) throws {
+    func fixture(name: String, events: Int, bytes: Int, unsupported: [String]) throws -> URL {
+        var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
+        var parent = document["provenance"] as! [String: Any]
+        parent["identity"] = freshIdentity(parent["identity"] as! [String: Any])
+        document["provenance"] = parent
+        let configuration = ["operations": 10, "warmup": 0]
+        document["configuration"] = configuration
+        var record = (document["records"] as! [[String: Any]])[0]
+        var worker = record["provenance"] as! [String: Any]
+        worker["identity"] = freshIdentity(worker["identity"] as! [String: Any])
+        var result = record["result"] as! [String: Any]
+        result["identity"] = worker["identity"]
+        result["configuration"] = configuration
+        result["allocationEvents"] = String(events)
+        result["requestedBytes"] = String(bytes)
+        var resident = record["residentWorker"] as! [String: Any]
+        var residentProvenance = resident["provenance"] as! [String: Any]
+        residentProvenance["identity"] = freshIdentity(residentProvenance["identity"] as! [String: Any])
+        resident["provenance"] = residentProvenance
+        record["provenance"] = worker
+        record["result"] = result
+        record["residentWorker"] = resident
+        let unavailable = unsupported.enumerated().map { index, label in
+            ["name": label, "occurrence": index + 2, "role": "independent", "unsupportedReason": "fixture"] as [String: Any]
+        }
+        document["selected"] = [record["descriptor"]!] + unavailable
+        document["records"] = [record] + unavailable.map { ["descriptor": $0] }
+        let path = directory.appendingPathComponent(name)
+        try JSONSerialization.data(withJSONObject: document).write(to: path)
+        return path
+    }
+
+    let before = try fixture(name: "allocation-before.json", events: 0, bytes: 0, unsupported: ["GPU"])
+    let after = try fixture(name: "allocation-after.json", events: 5, bytes: 75, unsupported: ["GPU", "new"])
+    let args = ["compare", before.path, after.path, "--max-extra-bytes-per-operation"]
+    let pass = try run(executable, args + ["7.5", "--json"])
+    let verdict = try JSONSerialization.jsonObject(with: Data(pass.utf8)) as! [String: Any]
+    let rows = verdict["rows"] as! [[String: Any]]
+    let skipped = verdict["skippedCases"] as! [[String: Any]]
+    try require(
+        verdict["status"] as? String == "pass" && rows.count == 1
+            && skipped.map { $0["reason"] as! String } == ["unsupportedOnBothSides", "candidateOnly"],
+        "allocation gate misclassified the exact boundary or skipped cases"
+    )
+    try run(executable, args + ["7.49"], status: 2, contains: ["observed change 15/2 per operation"])
 }
 
 private func checkBundles(

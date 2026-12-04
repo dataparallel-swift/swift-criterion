@@ -54,14 +54,61 @@ struct ComparisonBudgets: ParsableArguments {
     )
     var maxSlowdownPercent: SlowdownBudget?
 
+    @Option(help: "Maximum extra allocation events per measured operation (decimal).")
+    var maxExtraAllocationsPerOperation: AllocationAllowance?
+
+    @Option(help: "Maximum extra requested bytes per measured operation (decimal).")
+    var maxExtraBytesPerOperation: AllocationAllowance?
+
     var isEnabled: Bool {
-        maxSlowdownPercent != nil
+        maxSlowdownPercent != nil || hasAllocationBudget
+    }
+
+    var hasAllocationBudget: Bool {
+        maxExtraAllocationsPerOperation != nil || maxExtraBytesPerOperation != nil
     }
 
     func validateEvidence(baseline: BenchmarkReportSource, candidate: BenchmarkReportSource) throws {
         if maxSlowdownPercent != nil, baseline.timing == nil, candidate.timing == nil {
             throw BenchmarkPlotError("a slowdown budget requires timing evidence in at least one input")
         }
+        if hasAllocationBudget, baseline.memory == nil, candidate.memory == nil {
+            throw BenchmarkPlotError("an allocation budget requires memory evidence in at least one input")
+        }
+    }
+}
+
+/// Exact per-operation allowance parsed from a nonnegative decimal.
+struct AllocationAllowance: ExpressibleByArgument {
+    let text: String
+    private let whole: UInt64
+    private let fraction: UInt64
+    private let scale: UInt64
+
+    init?(argument: String) {
+        let parts = argument.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1 ... 2).contains(parts.count),
+              parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48 ... 57).contains($0) } }),
+              let whole = UInt64(parts[0])
+        else { return nil }
+        var fractionalDigits = parts.count == 2 ? parts[1] : ""
+        while fractionalDigits.last == "0" {
+            fractionalDigits.removeLast()
+        }
+        guard fractionalDigits.count <= 19,
+              let scale = UInt64("1" + String(repeating: "0", count: fractionalDigits.count))
+        else { return nil }
+        self.whole = whole
+        self.fraction = UInt64(fractionalDigits) ?? 0
+        self.scale = scale
+        self.text = fractionalDigits.isEmpty ? String(whole) : "\(whole).\(fractionalDigits)"
+    }
+
+    func contains(increase: UInt64, operations: UInt64) -> Bool {
+        let (quotient, remainder) = increase.quotientAndRemainder(dividingBy: operations)
+        if quotient != whole { return quotient < whole }
+        // Compare the remaining fractions using exact two-word products.
+        return remainder.multipliedFullWidth(by: scale) <= fraction.multipliedFullWidth(by: operations)
     }
 }
 
@@ -93,9 +140,15 @@ struct GateVerdict: Encodable {
 
     enum Metric: String, Encodable {
         case timing
+        case allocationEvents
+        case requestedBytes
 
         var label: String {
-            "Timing"
+            switch self {
+            case .timing: "Timing"
+            case .allocationEvents: "Allocation events/op"
+            case .requestedBytes: "Requested bytes/op"
+            }
         }
     }
 
@@ -150,16 +203,59 @@ struct GateVerdict: Encodable {
         }
     }
 
+    struct Allocation: Encodable {
+        let maximumIncreasePerOperation: String
+        let baselineTotal: String?
+        let candidateTotal: String?
+        let operations: String?
+        let deltaTotal: String?
+        private let changePerOperation: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case maximumIncreasePerOperation, baselineTotal, candidateTotal, operations, deltaTotal
+        }
+
+        init(allowance: AllocationAllowance, baseline: UInt64? = nil, candidate: UInt64? = nil, operations: UInt64? = nil) {
+            maximumIncreasePerOperation = allowance.text
+            baselineTotal = baseline.map(String.init)
+            candidateTotal = candidate.map(String.init)
+            self.operations = operations.map(String.init)
+            if let baseline, let candidate, let operations {
+                let negative = candidate < baseline
+                let magnitude = negative ? baseline - candidate : candidate - baseline
+                let sign = negative ? "-" : ""
+                deltaTotal = "\(sign)\(magnitude)"
+                var divisor = operations
+                var remainder = magnitude % operations
+                while remainder != 0 {
+                    (divisor, remainder) = (remainder, divisor % remainder)
+                }
+                let numerator = magnitude / divisor
+                let denominator = operations / divisor
+                changePerOperation = denominator == 1 ? "\(sign)\(numerator)" : "\(sign)\(numerator)/\(denominator)"
+            } else {
+                deltaTotal = nil
+                changePerOperation = nil
+            }
+        }
+
+        var text: String {
+            let budget = "Increase budget \(maximumIncreasePerOperation) per operation"
+            return changePerOperation.map { "\(budget) · observed change \($0) per operation" } ?? budget
+        }
+    }
+
     struct Row: Encodable {
         let benchmark: String?
         let metric: Metric
         let status: Status
         let reason: String
         let warnings: [String]
-        let timing: Timing
+        let timing: Timing?
+        let allocation: Allocation?
 
         var evidenceText: String {
-            timing.text
+            timing?.text ?? allocation?.text ?? ""
         }
     }
 
@@ -189,6 +285,22 @@ struct GateVerdict: Encodable {
             } ?? []
             rows += Self.timingRows(timing, budget: budget)
         }
+        let allocationBudgets: [(Metric, AllocationAllowance?, KeyPath<MemoryAllocationResult, UInt64>)] = [
+            (.allocationEvents, budgets.maxExtraAllocationsPerOperation, \.allocationEvents),
+            (.requestedBytes, budgets.maxExtraBytesPerOperation, \.requestedBytes),
+        ]
+        if budgets.hasAllocationBudget {
+            let memory = comparison.sections.compactMap { section -> MemoryRunComparison? in
+                guard case let .memory(_, _, memory) = section else { return nil }
+                return memory
+            }.first
+            skippedCases += memory?.rows.compactMap { row in
+                row.gateExclusion.map { SkippedCase(benchmark: row.name, kind: "memory", reason: $0) }
+            } ?? []
+            for (metric, allowance, key) in allocationBudgets {
+                if let allowance { rows += Self.allocationRows(memory, metric: metric, allowance: allowance, key: key) }
+            }
+        }
         self.rows = rows
         self.skippedCases = skippedCases
         self.warnings = warnings
@@ -212,7 +324,8 @@ struct GateVerdict: Encodable {
                 reason: comparison == nil ? "Both inputs must contain complete timing results"
                     : "No eligible timing cases to evaluate",
                 warnings: warningTexts(runNotices),
-                timing: Timing(budget: budget)
+                timing: Timing(budget: budget),
+                allocation: nil
             )]
         }
         return rows.map { row in
@@ -238,7 +351,63 @@ struct GateVerdict: Encodable {
                 status: status,
                 reason: reason,
                 warnings: warningTexts(notices),
-                timing: timing
+                timing: timing,
+                allocation: nil
+            )
+        }
+    }
+
+    private static func allocationRows(
+        _ comparison: MemoryRunComparison?,
+        metric: Metric,
+        allowance: AllocationAllowance,
+        key: KeyPath<MemoryAllocationResult, UInt64>
+    ) -> [Row] {
+        let runNotices = comparison?.notices ?? []
+        let rows = comparison?.rows.filter { $0.gateExclusion == nil } ?? []
+        guard !rows.isEmpty else {
+            return [Row(
+                benchmark: nil,
+                metric: metric,
+                status: .inconclusive,
+                reason: comparison == nil ? "Both inputs must contain memory results"
+                    : "No eligible allocation cases to evaluate",
+                warnings: warningTexts(runNotices),
+                timing: nil,
+                allocation: Allocation(allowance: allowance)
+            )]
+        }
+        return rows.map { row in
+            let evidence = row.allocation
+            let notices = runNotices + (evidence?.workerNotices ?? [])
+            let blockers = notices.filter(\.blocksGate).map(\.field)
+            let baseline = evidence?.baseline?[keyPath: key]
+            let candidate = evidence?.candidate?[keyPath: key]
+            let operations = evidence?.comparable == true
+                ? evidence?.baseline.map { UInt64($0.configuration.operations) } : nil
+            let status: Status
+            let reason: String
+            if !blockers.isEmpty {
+                status = .inconclusive
+                reason = "Incompatible conditions (\(blockers.joined(separator: ", ")))"
+            } else if let baseline, let candidate, let operations {
+                let withinBudget = candidate <= baseline || allowance.contains(
+                    increase: candidate - baseline, operations: operations
+                )
+                status = withinBudget ? .pass : .regression
+                reason = withinBudget ? "Observed increase is within the budget" : "Observed increase exceeds the budget"
+            } else {
+                status = .inconclusive
+                reason = row.notes.first ?? "Allocation evidence is unavailable"
+            }
+            return Row(
+                benchmark: row.name,
+                metric: metric,
+                status: status,
+                reason: reason,
+                warnings: warningTexts(notices),
+                timing: nil,
+                allocation: Allocation(allowance: allowance, baseline: baseline, candidate: candidate, operations: operations)
             )
         }
     }
