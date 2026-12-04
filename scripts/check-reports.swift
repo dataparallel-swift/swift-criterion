@@ -137,7 +137,6 @@ private func checkComparison(
         status: 1,
         contains: ["a slowdown budget requires timing evidence"]
     )
-    try checkTimingGate(executable: executable, directory: directory, original: original)
     try run(
         executable,
         ["compare", baseline.path, candidate.path, "--max-extra-bytes-per-operation", "0"],
@@ -148,6 +147,23 @@ private func checkComparison(
     let flags = ["-o", output.path, "--renderer", renderer]
     try run(executable, ["report", "--compare", baseline.path, memory.path] + flags, status: 1)
     try require(!FileManager.default.fileExists(atPath: output.path), "invalid comparison published HTML")
+    let gateOutput = directory.appendingPathComponent("gated-comparison.html")
+    try run(executable, ["report", baseline.path, "-o", gateOutput.path] + budget, status: 64)
+    try run(
+        executable,
+        ["report", "--compare", memory.path, memory.path, "-o", gateOutput.path] + budget,
+        status: 1,
+        contains: ["a slowdown budget requires timing evidence"]
+    )
+    try run(executable, ["report", "--compare", baseline.path, memory.path, "-o", gateOutput.path] + budget)
+    let missingGate = try String(contentsOf: gateOutput, encoding: .utf8)
+    try require(
+        missingGate.contains("Gate verdict: <span class=\"pill warn\">inconclusive</span>")
+            && missingGate.contains("Both inputs must contain complete timing results")
+            && missingGate.contains("download=\"baseline-source.json\"")
+            && missingGate.contains("download=\"candidate-source.json\""),
+        "gate report lost the verdict or source downloads for missing evidence"
+    )
     try run(executable, ["report", "--compare", baseline.path, candidate.path] + flags)
     let html = try String(contentsOf: output, encoding: .utf8)
     try require(
@@ -176,7 +192,12 @@ private func checkComparison(
     return (baseline, candidate)
 }
 
-private func checkTimingGate(executable: URL, directory: URL, original: Data) throws {
+private func checkTimingGate(
+    executable: URL,
+    renderer: String,
+    directory: URL,
+    original: Data
+) throws -> (baseline: URL, candidate: URL) {
     func fixture(name: String, slope: Int, unsupported: [String]) throws -> URL {
         var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
         var provenance = document["provenance"] as! [String: Any]
@@ -251,6 +272,43 @@ private func checkTimingGate(executable: URL, directory: URL, original: Data) th
         "timing gate misclassified the exact boundary or skipped cases"
     )
     try run(executable, args + ["14"], status: 2, contains: ["Worker interval exceeds the budget"])
+    let decimalBaseline = try fixture(name: "gate-decimal-baseline.json", slope: 100_000, unsupported: [])
+    for (percent, slope, ratio) in [("7.49", 107_490, 1.0749), ("7.6", 107_600, 1.076)] {
+        let candidate = try fixture(name: "gate-\(percent)-candidate.json", slope: slope, unsupported: [])
+        let args = ["compare", decimalBaseline.path, candidate.path, "--max-slowdown-percent", percent]
+        try run(executable, args, contains: ["Gate: pass", "Slowdown budget \(ratio)×"])
+        let output = try run(executable, args + ["--json"])
+        let verdict = try JSONSerialization.jsonObject(with: Data(output.utf8)) as! [String: Any]
+        let rows = verdict["rows"] as! [[String: Any]]
+        let timing = rows[0]["timing"] as! [String: Double]
+        try require(
+            timing["maximumSlowdownRatio"] == ratio && timing["upperBound"] == ratio,
+            "decimal timing budget or its boundary encoded with floating-point noise"
+        )
+    }
+
+    let html = directory.appendingPathComponent("gate-timing.html")
+    try run(executable, [
+        "report",
+        "--compare",
+        before.path,
+        after.path,
+        "--max-slowdown-percent",
+        "7.6",
+        "-o",
+        html.path,
+        "--renderer",
+        renderer,
+    ])
+    let page = try String(contentsOf: html, encoding: .utf8)
+    try require(
+        page.contains("Gate verdict: <span class=\"pill regression\">regression</span>")
+            && page.contains("<aside class=\"comparison-warning\"><ul><li>Timing environment: unrecorded in both runs")
+            && page.contains("GPU · timing · Unsupported on both sides")
+            && page.contains("Slowdown budget 1.076×"),
+        "gate report lost the regression badge, run warning, or skipped cases"
+    )
+    return (before, after)
 }
 
 private func checkMemoryComparison(
@@ -291,7 +349,6 @@ private func checkMemoryComparison(
         "tracked heap: unavailable",
     ])
     try run(executable, ["compare", baseline.path, baseline.path], status: 1, contains: ["same memory run"])
-    try checkAllocationGate(executable: executable, directory: directory, original: Data(contentsOf: baseline))
 
     let output = directory.appendingPathComponent("memory-comparison.html")
     try run(executable, [
@@ -330,7 +387,11 @@ private func checkMemoryComparison(
     return (baseline, candidate)
 }
 
-private func checkAllocationGate(executable: URL, directory: URL, original: Data) throws {
+private func checkAllocationGate(
+    executable: URL,
+    directory: URL,
+    original: Data
+) throws -> (baseline: URL, candidate: URL) {
     func fixture(name: String, events: Int, bytes: Int, unsupported: [String]) throws -> URL {
         var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
         var parent = document["provenance"] as! [String: Any]
@@ -376,6 +437,81 @@ private func checkAllocationGate(executable: URL, directory: URL, original: Data
         "allocation gate misclassified the exact boundary or skipped cases"
     )
     try run(executable, args + ["7.49"], status: 2, contains: ["observed change 15/2 per operation"])
+    return (before, after)
+}
+
+private func checkCombinedGate(
+    executable: URL,
+    directory: URL,
+    timing: (baseline: URL, candidate: URL),
+    memory: (baseline: URL, candidate: URL)
+) throws {
+    func fixture(name: String, timing: URL, memory: URL, skipTiming: Bool) throws -> URL {
+        var bundle = try resultBundle(timing: timing, memory: memory)
+        if skipTiming {
+            var document = bundle["timing"] as! [String: Any]
+            let benchmarks = document["benchmarks"] as! [[String: Any]]
+            document["benchmarks"] = [benchmarks.first { $0["name"] as? String == "GPU" }!]
+            document["executionOrder"] = []
+            document.removeValue(forKey: "repeatedUnits")
+            document.removeValue(forKey: "workerSummaries")
+            bundle["timing"] = document
+        } else {
+            var document = bundle["memory"] as! [String: Any]
+            let descriptors = document["selected"] as! [[String: Any]]
+            let unsupported = descriptors.first { $0["name"] as? String == "GPU" }!
+            document["selected"] = [unsupported]
+            document["records"] = [["descriptor": unsupported]]
+            bundle["memory"] = document
+        }
+        let path = directory.appendingPathComponent(name)
+        try JSONSerialization.data(withJSONObject: bundle).write(to: path)
+        return path
+    }
+
+    for skipTiming in [true, false] {
+        let kind = skipTiming ? "timing" : "memory"
+        let before = try fixture(
+            name: "no-\(kind)-baseline.json",
+            timing: timing.baseline,
+            memory: memory.baseline,
+            skipTiming: skipTiming
+        )
+        let after = try fixture(
+            name: "no-\(kind)-candidate.json",
+            timing: timing.candidate,
+            memory: memory.candidate,
+            skipTiming: skipTiming
+        )
+        let args = ["compare", before.path, after.path, "--max-extra-allocations-per-operation", "0.5"]
+        let budgets = ["--max-slowdown-percent", "15", "--max-extra-bytes-per-operation", "7.5"]
+        let output = try run(executable, args + budgets + ["--json"], status: 3)
+        let verdict = try JSONSerialization.jsonObject(with: Data(output.utf8)) as! [String: Any]
+        let rows = verdict["rows"] as! [[String: Any]]
+        let expected = skipTiming ? ["inconclusive", "pass", "pass"] : ["pass", "inconclusive", "inconclusive"]
+        try require(
+            verdict["status"] as? String == "inconclusive"
+                && rows.map { $0["metric"] as? String } == ["timing", "allocationEvents", "requestedBytes"]
+                && rows.map { $0["status"] as? String } == expected,
+            "combined gate passed without evaluating \(kind)"
+        )
+        try run(executable, args + budgets, status: 3, contains: [
+            "Gate: inconclusive",
+            "Skipped: GPU · \(kind) · Unsupported on both sides",
+        ])
+
+        let strictBudgets = ["--max-slowdown-percent", "14", "--max-extra-bytes-per-operation", "7.49"]
+        try run(executable, args + strictBudgets, status: 2, contains: ["Gate: regression"])
+    }
+}
+
+private func resultBundle(timing: URL, memory: URL) throws -> [String: Any] {
+    try [
+        "kind": "criterion-bundle",
+        "schemaVersion": 1,
+        "timing": JSONSerialization.jsonObject(with: Data(contentsOf: timing)),
+        "memory": JSONSerialization.jsonObject(with: Data(contentsOf: memory)),
+    ]
 }
 
 private func checkBundles(
@@ -385,20 +521,13 @@ private func checkBundles(
     timing: (baseline: URL, candidate: URL),
     memory: (baseline: URL, candidate: URL)
 ) throws {
-    func bundle(_ timing: URL, _ memory: URL) throws -> [String: Any] {
-        try [
-            "kind": "criterion-bundle",
-            "schemaVersion": 1,
-            "timing": JSONSerialization.jsonObject(with: Data(contentsOf: timing)),
-            "memory": JSONSerialization.jsonObject(with: Data(contentsOf: memory)),
-        ]
-    }
-
     let before = directory.appendingPathComponent("baseline-bundle.json")
     let after = directory.appendingPathComponent("candidate-bundle.json")
-    let original = try bundle(timing.baseline, memory.baseline)
+    let original = try resultBundle(timing: timing.baseline, memory: memory.baseline)
     let beforeData = try JSONSerialization.data(withJSONObject: original) + Data("\n".utf8)
-    let afterData = try JSONSerialization.data(withJSONObject: bundle(timing.candidate, memory.candidate))
+    let afterData = try JSONSerialization.data(
+        withJSONObject: resultBundle(timing: timing.candidate, memory: memory.candidate)
+    )
     try beforeData.write(to: before)
     try afterData.write(to: after)
 
@@ -771,6 +900,19 @@ private func check() throws {
         timing: timings,
         memory: memories
     )
+
+    let timingGate = try checkTimingGate(
+        executable: executable,
+        renderer: renderer,
+        directory: directory,
+        original: original
+    )
+    let allocationGate = try checkAllocationGate(
+        executable: executable,
+        directory: directory,
+        original: Data(contentsOf: memoryPath)
+    )
+    try checkCombinedGate(executable: executable, directory: directory, timing: timingGate, memory: allocationGate)
 
     print(
         "Report integration passed: combined evidence, offline runtime, exact downloads, safe labels, "

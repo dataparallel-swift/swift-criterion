@@ -674,6 +674,17 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
     #expect(result.rows[2].allocation?.deltaTotal == "75")
     #expect(result.rows[2].allocation?.operations == "10")
 
+    let combined = try JSONSerialization.data(withJSONObject: bundle(timing: reportTiming().json(), memory: baseline.json()))
+    let html = try BenchmarkReport.html(
+        baseline: .init(name: "baseline.json", data: combined),
+        candidate: .init(name: "candidate.json", data: candidate.json()),
+        budgets: budgets
+    )
+    let page = String(decoding: html, as: UTF8.self)
+    #expect(page.contains("Gate verdict: <span class=\"pill regression\">regression</span>"))
+    #expect(page.contains("Requested bytes/op") && page.contains("Observed increase exceeds the budget"))
+    #expect(page.contains("Both inputs must contain complete timing results"))
+
     let incompatible = try reportMemory(identity: .init(), configuration: .init(operations: 11), events: 5, bytes: 75)
     let withheld = try verdict(incompatible)
     #expect(withheld.status == .inconclusive)

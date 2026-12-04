@@ -20,3 +20,4 @@ interactive HTML charts use the pinned external converter.
 - <doc:PlottingResults>
 - <doc:ComposingReports>
 - <doc:ComparingSavedRuns>
+- <doc:GatingRegressions>

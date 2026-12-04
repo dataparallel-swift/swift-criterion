@@ -73,6 +73,8 @@ If you can collect both implementations in one suite, the
 [matched-round guide](../../Criterion/Criterion.docc/ComparingBenchmarks.md)
 describes how to interleave their measurements.
 
+Use <doc:GatingRegressions> to evaluate explicit budgets in CI.
+
 ## Compare memory evidence
 
 Pass the saved memory JSON files to the same commands in baseline-first order.

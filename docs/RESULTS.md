@@ -358,6 +358,38 @@ require the same resident-size source. Heap deltas require tracked-heap evidence
 on both sides. Environment and source differences are shown from the parent and
 both workers. Raw values remain visible where a delta is withheld.
 
+## Saved comparison verdict
+
+`criterion compare --json` with a budget writes a
+`criterion-comparison-verdict` document at `schemaVersion: 1`. Its
+`baseline` and `candidate` identify the input paths. The top-level `status`
+is `pass`, `regression`, or `inconclusive`. Each member of `rows` identifies
+its `benchmark` (when applicable), `metric`, `status`, `reason`, and
+applicable `warnings`. Rows about a metric with missing evidence or no
+eligible cases omit `benchmark`. The verdict schema is independent of the
+source result versions.
+
+Top-level `warnings` cover the gate as a whole. Each entry in
+`skippedCases` identifies its `benchmark`, measurement `kind` and `reason`
+(`candidateOnly` or `unsupportedOnBothSides`).
+
+For `metric: "timing"`, the nested `timing` object records
+`maximumSlowdownRatio`, `slowdownRatio`, and worker `lowerBound` and
+`upperBound`, where available. All ratios use candidate time divided by
+baseline time. The gate evaluates the between-worker interval in its
+original speedup direction. If rounding a reciprocal would place it on
+the budget or across it, JSON uses the nearest representable slowdown on
+the correct side. A ratio equal to the cutoff encodes as the budget.
+
+For `allocationEvents` and `requestedBytes`, `allocation` records
+`maximumIncreasePerOperation` as a decimal string. Available `baselineTotal`,
+`candidateTotal`, `operations`, and signed `deltaTotal` are integer strings.
+Decimal allowances support a UInt64 whole part and up to 19 fractional
+digits after dropping trailing zeros.
+
+See the [CI guide](../Sources/CriterionTool/CriterionTool.docc/GatingRegressions.md)
+for compatibility, budget and exit-status rules.
+
 ## Validation and publication
 
 `BenchmarkResult` decoding replays calibration and the seeded multiplier

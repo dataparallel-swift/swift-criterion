@@ -59,6 +59,8 @@ struct ReportCommand: ParsableCommand {
     @Flag(help: "Compare each shared measurement kind, baseline first.")
     var compare = false
 
+    @OptionGroup var budgets: ComparisonBudgets
+
     @Option(
         help: """
         Schema-1 group manifest, for example \
@@ -89,6 +91,7 @@ struct ReportCommand: ParsableCommand {
                 throw ValidationError("--compare requires exactly two inputs: BASELINE.json CANDIDATE.json")
             }
         } else {
+            guard !budgets.isEnabled else { throw ValidationError("Comparison budgets require --compare.") }
             let hasManifest = manifest != nil
             let hasInputs = !inputs.isEmpty
             guard hasManifest != hasInputs else {
@@ -145,7 +148,8 @@ private func generateReport(_ options: ReportCommand) throws {
             baseline: sources[0],
             candidate: sources[1],
             title: options.title,
-            renderer: renderer
+            renderer: renderer,
+            budgets: options.budgets
         )
     } else {
         let groups = try options.groups()

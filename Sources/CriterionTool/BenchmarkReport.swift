@@ -94,17 +94,28 @@ enum BenchmarkReport {
     /// original inputs. When a kind exists on only one side, the report names it.
     /// Provide a renderer to add an offline interactive chart for timing ratios.
     ///
-    /// - Throws: No common kind, invalid comparisons such as identical run IDs,
-    ///   or renderer failures.
+    /// With a budget, the report also presents the regression gate verdict.
+    /// An absent measurement kind without a budget, invalid evidence, or renderer failures throw.
     static func html(
         baseline: BenchmarkReportSource,
         candidate: BenchmarkReportSource,
         title: String? = nil,
-        renderer: VLConvertRenderer? = nil
+        renderer: VLConvertRenderer? = nil,
+        budgets: ComparisonBudgets? = nil
     ) throws -> Data {
         var builder = ReportBuilder()
-        let comparison = try SavedRunComparison(baseline: baseline, candidate: candidate)
+        let budgets = budgets.flatMap { $0.isEnabled ? $0 : nil }
+        try budgets?.validateEvidence(baseline: baseline, candidate: candidate)
+        let comparison = try SavedRunComparison(
+            baseline: baseline, candidate: candidate, allowMissingEvidence: budgets != nil,
+            timingGate: budgets?.maxSlowdownPercent != nil
+        )
         let combined = comparison.sections.count == 2
+        if let budgets {
+            builder.gate(GateVerdict(
+                comparison: comparison, budgets: budgets, baseline: baseline.name, candidate: candidate.name
+            ))
+        }
         if let missing = comparison.missingEvidence {
             builder.body += "<aside class=\"comparison-warning\">\(escape(missing))</aside>"
         }
@@ -140,9 +151,16 @@ enum BenchmarkReport {
                 try builder.endComparison(a.provenance, b.provenance)
             }
         }
-        let first = comparison.sections[0]
-        let summary = combined ? "Saved timing and memory comparisons" : first.explanation
-        let title = title ?? (combined ? "Criterion comparison" : "Criterion \(first.kind) comparison")
+        if comparison.sections.isEmpty {
+            builder.body += "<p class=\"downloads\">"
+                + download(baseline.data, filename: "baseline-source.json", label: "Baseline \(baseline.name)")
+                + " · " + download(candidate.data, filename: "candidate-source.json", label: "Candidate \(candidate.name)")
+                + "</p>"
+        }
+        let first = comparison.sections.first
+        let summary = combined ? "Saved timing and memory comparisons" : first?.explanation ?? "Saved-run comparison"
+        let kind = !combined ? first.map { " \($0.kind)" } ?? "" : ""
+        let title = title ?? "Criterion\(kind) comparison"
         try reportLabel(title)
         return try render(builder, title: title, summary: summary, renderer: renderer)
     }
@@ -188,6 +206,38 @@ private struct ReportBuilder {
     var body = ""
     var charts: [[String: Any]] = []
     var documentIndex = 0
+
+    mutating func gate(_ verdict: GateVerdict) {
+        let rows = verdict.rows.map { row in
+            let warnings = row.warnings.isEmpty ? ""
+                : "<details><summary>Warnings</summary>" + noteList(row.warnings) + "</details>"
+            return "<tr><th scope=\"row\">\(escape(row.benchmark ?? "—"))</th>"
+                + "<td>\(escape(row.metric.label))</td><td>\(badge(row.status))</td>"
+                + "<td>\(escape(row.evidenceText))</td><td>\(escape(row.reason))\(warnings)</td></tr>"
+        }
+        body += "<article class=\"document\" id=\"regression-gate\"><h2>Regression gate</h2>"
+            + "<p>Gate verdict: \(badge(verdict.status))</p>"
+        if !verdict.warnings.isEmpty {
+            body += "<aside class=\"comparison-warning\">" + noteList(verdict.warnings) + "</aside>"
+        }
+        body += table(["Benchmark", "Metric", "Verdict", "Evidence and budget", "Reason"], numeric: [], rows)
+        if !verdict.skippedCases.isEmpty {
+            let skipped = verdict.skippedCases.map {
+                "\($0.benchmark) · \($0.kind) · \($0.reason.text)"
+            }
+            body += "<details><summary>Skipped cases</summary>" + noteList(skipped) + "</details>"
+        }
+        body += "</article>"
+    }
+
+    private func badge(_ status: GateVerdict.Status) -> String {
+        let variant = switch status {
+        case .pass: "strong"
+        case .regression: "regression"
+        case .inconclusive: "warn"
+        }
+        return "<span class=\"pill \(variant)\">\(status.rawValue)</span>"
+    }
 
     mutating func beginComparison(
         _ baseline: BenchmarkReportSource,
@@ -1185,10 +1235,12 @@ private func scriptJSON(_ value: Any) throws -> String {
 
 private let reportStyle = """
 :root { --ink: #1d2b3a; --muted: #5b6b7d; --line: #e3e9f0; --bg: #f4f6f9; --card: #fff; --accent: #1f5fa8; --soft: #eef3f8;
-  --warn-ink: #8a4b00; --warn-bg: #fff4e0; --warn-line: #f3d39b; color-scheme: light dark;
+  --warn-ink: #8a4b00; --warn-bg: #fff4e0; --warn-line: #f3d39b;
+  --regression-ink: #9c221b; --regression-bg: #fff1ef; --regression-line: #f6c2bc; color-scheme: light dark;
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ink); background: var(--bg); }
 @media (prefers-color-scheme: dark) { :root { --ink: #e6edf5; --muted: #9fb0c3; --line: #2a3644; --bg: #10161d; --card: #17202a;
-  --accent: #7fb2ee; --soft: #1e2a36; --warn-ink: #f3c27a; --warn-bg: #3a2a12; --warn-line: #6b4a17; } }
+  --accent: #7fb2ee; --soft: #1e2a36; --warn-ink: #f3c27a; --warn-bg: #3a2a12; --warn-line: #6b4a17;
+  --regression-ink: #ffb1a9; --regression-bg: #3c2123; --regression-line: #864541; } }
 body { max-width: 1120px; margin: 0 auto; padding: 2rem 1.5rem; } a { color: var(--accent); }
 header.page h1 { margin: 0 0 .2rem; font-size: 1.9rem; letter-spacing: -.01em; }
 nav ul { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; list-style: none; padding: 0; margin: .6rem 0 0; }
@@ -1203,6 +1255,7 @@ article.document { background: var(--card); border: 1px solid var(--line); borde
 .comparison-warning ul { margin: .25rem 0; padding-left: 1.2rem; }
 .pill { display: inline-block; font-size: .75rem; padding: .08rem .5rem; border-radius: 999px; background: var(--soft); color: var(--accent); }
 .pill.muted { color: var(--muted); } .pill.strong { font-weight: 600; }
+.pill.regression { color: var(--regression-ink); background: var(--regression-bg); border: 1px solid var(--regression-line); }
 .lede, .description { color: var(--muted); font-size: .9rem; margin: .8rem 0; } .note { color: var(--muted); }
 h4.section { font-size: 1.05rem; margin: 1.6rem 0 0; }
 .table-scroll { overflow-x: auto; margin: .6rem 0 1rem; }
