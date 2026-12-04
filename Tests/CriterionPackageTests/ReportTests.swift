@@ -104,6 +104,144 @@ private func reportMemory(
     )
 }
 
+@Test(arguments: [
+    BenchmarkDiagnosticProfile.hardware, .cache, .branches,
+])
+func reportDiagnosticProfilesRenderRawEventsAndValidatePair(_ profile: BenchmarkDiagnosticProfile) throws {
+    let provenance = try reportTiming().provenance
+    let suite = try BenchmarkSuite(benchmarks: [Benchmark("profiled") {}])
+    let descriptor = try #require(MemoryBenchmarkDescriptor.manifest(suite).first)
+    let pair = try #require(profile.hardwareEvents)
+    let counters = BenchmarkHardwareCounters(pmu: "armv8_pmuv3_0", cpuAffinity: "0", readings: [
+        pair.0: .init(value: UInt64.max, enabledNanoseconds: 80, runningNanoseconds: 60),
+        pair.1: .init(value: 0, enabledNanoseconds: 80, runningNanoseconds: 60),
+    ])
+    let record = try BenchmarkDiagnosticRecord(
+        descriptor: descriptor,
+        workerProvenance: workerProvenance(provenance, workerIdentity(provenance.identity)),
+        observation: .init(
+            processIdentifier: 42,
+            elapsedNanoseconds: 100,
+            resources: .init(userMicroseconds: 1, systemMicroseconds: 0, minorFaults: 0, contextSwitches: 0),
+            hardware: .init(counters: counters, unavailableReason: nil),
+            unavailableReason: nil
+        )
+    )
+    let document = try BenchmarkDiagnosticDocument(
+        provenance: provenance,
+        configuration: .standard,
+        profile: profile,
+        records: [record]
+    )
+    let bytes = try document.json()
+    let source = try BenchmarkReportSource(name: "diagnostics.json", data: bytes)
+    let observed = try #require(source.diagnostics.first?.records.first?.observation?.hardware?.counters)
+    #expect(source.diagnostics.first?.profile == profile)
+    #expect(observed.events.map(\.0) == [pair.0, pair.1])
+    #expect(observed.events.first?.1.value.value == UInt64.max)
+    #expect(observed.partiallyScheduled)
+
+    let html = try BenchmarkReport.html(groups: [.init(name: "diagnostics", sources: [source])])
+    let page = String(decoding: html, as: UTF8.self)
+    #expect(page.contains(pair.0.label))
+    #expect(page.contains(pair.1.label))
+    #expect(page.contains("Raw counts, running time below enabled"))
+
+    var wire = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    wire["profile"] = profile == .cache ? "branches" : "cache"
+    let invalid = try JSONSerialization.data(withJSONObject: wire)
+    #expect(throws: BenchmarkDocumentError.invalid("hardware counters do not match the requested profile")) {
+        try BenchmarkReportSource(name: "mismatched.json", data: invalid)
+    }
+}
+
+@Test func reportDiagnosticBundlePreservesOrderAndRejectsSharedWorkerEvidence() throws {
+    let provenance = try reportTiming().provenance
+    let suite = try BenchmarkSuite(benchmarks: [
+        Benchmark("profiled") {},
+        .unsupported("skipped", reason: "fixture"),
+    ])
+    let descriptors = MemoryBenchmarkDescriptor.manifest(suite)
+    let descriptor = descriptors[0]
+    let skipped = descriptors[1]
+
+    func document(
+        _ profile: BenchmarkDiagnosticProfile,
+        worker: BenchmarkRunIdentity
+    ) throws -> BenchmarkDiagnosticDocument {
+        try BenchmarkDiagnosticDocument(provenance: provenance, configuration: .standard, profile: profile, records: [
+            .init(
+                descriptor: descriptor,
+                workerProvenance: workerProvenance(provenance, worker),
+                observation: .init(
+                    processIdentifier: 42,
+                    elapsedNanoseconds: 100,
+                    resources: nil,
+                    hardware: .init(counters: nil, unavailableReason: "no supported PMU"),
+                    unavailableReason: "no resource counters"
+                )
+            ),
+            .init(descriptor: skipped, workerProvenance: nil, observation: nil),
+        ])
+    }
+
+    let firstWorker = try workerIdentity(provenance.identity)
+    let cache = try document(.cache, worker: firstWorker)
+    let branches = try document(.branches, worker: workerIdentity(provenance.identity))
+    let bundle = try BenchmarkDiagnosticBundle(profiles: [cache, branches])
+    let bytes = try bundle.json()
+    let source = try BenchmarkReportSource(name: "diagnostics.json", data: bytes)
+    #expect(source.isBundle && !source.needsRenderer)
+    #expect(source.diagnostics.map(\.profile) == [.cache, .branches])
+
+    let html = try BenchmarkReport.html(groups: [.init(name: "profiles", sources: [source])])
+    let page = String(decoding: html, as: UTF8.self)
+    let cacheTitle = try #require(page.range(of: "Process diagnostics (cache)"))
+    let branchesTitle = try #require(page.range(of: "Process diagnostics (branches)"))
+    #expect(cacheTitle.lowerBound < branchesTitle.lowerBound)
+    #expect(page.components(separatedBy: bytes.base64EncodedString()).count == 2)
+    #expect(page.contains("Download bundle JSON"))
+
+    let failure = BenchmarkDiagnosticDocument.Failure(descriptor: descriptor, message: "worker timed out")
+    let failed = try BenchmarkDiagnosticDocument(
+        provenance: provenance, configuration: .standard, profile: .branches, records: [], failure: failure
+    )
+    let partialBundle = try BenchmarkDiagnosticBundle(profiles: [cache, failed])
+    let partialSource = try BenchmarkReportSource(name: "partial.json", data: partialBundle.json())
+    #expect(partialSource.diagnostics.map { $0.records.count } == [2, 0])
+    let partialHTML = try BenchmarkReport.html(groups: [.init(name: "partial", sources: [partialSource])])
+    #expect(String(decoding: partialHTML, as: UTF8.self).contains(
+        "Collection stopped at profiled [occurrence 1]: worker timed out"
+    ))
+
+    var wire = try #require(JSONSerialization.jsonObject(with: partialBundle.json()) as? [String: Any])
+    var profiles = try #require(wire["profiles"] as? [[String: Any]])
+    wire["profiles"] = Array(profiles.reversed())
+    let incompleteFirst = try JSONSerialization.data(withJSONObject: wire)
+    #expect(throws: BenchmarkDocumentError.invalid("only the last diagnostic bundle profile can be incomplete")) {
+        try JSONDecoder().decode(BenchmarkDiagnosticBundle.self, from: incompleteFirst)
+    }
+
+    var misplaced = try #require(profiles[1]["failure"] as? [String: Any])
+    misplaced["descriptor"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(skipped))
+    profiles[1]["failure"] = misplaced
+    wire["profiles"] = profiles
+    let wrongOccurrence = try JSONSerialization.data(withJSONObject: wire)
+    let misplacedFailure = BenchmarkDocumentError.invalid(
+        "diagnostic failure does not identify the next selected occurrence"
+    )
+    #expect(throws: misplacedFailure) {
+        try JSONDecoder().decode(BenchmarkDiagnosticBundle.self, from: wrongOccurrence)
+    }
+
+    #expect(throws: BenchmarkDocumentError.invalid("reused worker identity across diagnostic profiles")) {
+        try BenchmarkDiagnosticBundle(profiles: [cache, document(.branches, worker: firstWorker)])
+    }
+    #expect(throws: BenchmarkDocumentError.invalid("duplicate diagnostic bundle profile")) {
+        try BenchmarkDiagnosticBundle(profiles: [cache, cache])
+    }
+}
+
 @Test func memoryDocumentsRoundTripAndRejectInvalidWorkerEvidence() throws {
     let measured = try reportMemory()
     let incomplete = try reportMemory(incomplete: true)

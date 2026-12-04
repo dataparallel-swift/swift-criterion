@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <linux/perf_event.h>
 #include <sched.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -170,6 +171,8 @@ static unsigned find_pmu(void) {
         return 0;
     }
     unsigned selected_type = 0;
+    int affinity_mismatch = 0;
+    fail("no supported ARM CPU PMU with a readable CPU mask was found");
     for (;;) {
         errno = 0;
         const struct dirent *entry = readdir(devices);
@@ -177,18 +180,23 @@ static unsigned find_pmu(void) {
             if (errno != 0) {
                 fail_errno("could not enumerate Linux CPU PMUs");
                 selected_type = 0;
+            } else if (!selected_type && affinity_mismatch) {
+                fail("worker affinity does not fit one supported ARM CPU PMU; use taskset with a single PMU CPU mask");
             }
             break;
         }
-        static const char prefix[] = "armv8_pmuv3_";
-        if (strncmp(entry->d_name, prefix, sizeof(prefix) - 1) != 0)
+        // ACPI and device-tree drivers can expose different PMUv3 names.
+        if (strncmp(entry->d_name, "armv8_", 6) != 0 && strncmp(entry->d_name, "armv9_", 6) != 0)
             continue;
         char line[CPU_SETSIZE * 5];
         cpu_set_t scope;
         unsigned type;
-        if (!read_line(entry->d_name, "cpus", line, sizeof(line)) || !parse_cpus(line, &scope)
-            || !subset(&initial_affinity, &scope))
+        if (!read_line(entry->d_name, "cpus", line, sizeof(line)) || !parse_cpus(line, &scope))
             continue;
+        if (!subset(&initial_affinity, &scope)) {
+            affinity_mismatch = 1;
+            continue;
+        }
         if (!read_line(entry->d_name, "type", line, sizeof(line)) || sscanf(line, "%u", &type) != 1
             || type == 0 || strlen(entry->d_name) >= sizeof(pmu_name)) {
             fail("could not read the selected CPU PMU type");
@@ -207,20 +215,75 @@ static unsigned find_pmu(void) {
     return selected_type;
 }
 
-static int open_event(unsigned type, uint64_t event, int group) {
-    const struct perf_event_attr attr = {
-        .type = PERF_TYPE_HARDWARE,
-        .size = sizeof(attr),
-        .config = ((uint64_t)type << PERF_PMU_TYPE_SHIFT) | event,
+typedef struct {
+    const char *name;
+    uint64_t config;
+} hardware_event;
+
+typedef struct {
+    const char *name;
+    hardware_event first;
+    hardware_event second;
+} hardware_profile;
+
+static const hardware_profile profiles[] = {
+    {"hardware", {"cpu_cycles", 0x11}, {"inst_retired", 0x08}},
+    {"cache", {"l1d_cache", 0x04}, {"l1d_cache_refill", 0x03}},
+    {"branches", {"br_retired", 0x21}, {"br_mis_pred_retired", 0x22}},
+};
+
+static const hardware_profile *active_profile;
+
+static const hardware_profile *find_profile(const char *name) {
+    for (size_t i = 0; i < sizeof(profiles) / sizeof(*profiles); ++i) {
+        if (strcmp(profiles[i].name, name) == 0)
+            return &profiles[i];
+    }
+    return NULL;
+}
+
+// ARM PMUv3 publishes architected event aliases with a single field in
+// config. Reject missing or different mappings instead of guessing an event.
+static int supports_event(hardware_event event) {
+    char attribute[64];
+    char line[64];
+    snprintf(attribute, sizeof(attribute), "events/%s", event.name);
+    if (!read_line(pmu_name, attribute, line, sizeof(line)) || strncmp(line, "event=0x", 8) != 0)
+        return 0;
+    char *end;
+    const unsigned long code = strtoul(line + 8, &end, 16);
+    return code == event.config && strcmp(end, "\n") == 0;
+}
+
+static int open_event(unsigned type, hardware_event event, int group) {
+    struct perf_event_attr attr = {
+        .type = type,
+        .size = PERF_ATTR_SIZE_VER0,
+        .config = event.config,
         .disabled = 1,
         .inherit = 1,
         .inherit_stat = 1,
-        .inherit_thread = 1,
         .exclude_kernel = 1,
         .exclude_hv = 1,
         .read_format = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING,
     };
-    return (int)syscall(SYS_perf_event_open, &attr, 0, -1, group, PERF_FLAG_FD_CLOEXEC);
+    // Set inherit_thread in the stable perf ABI even with pre-5.13 headers.
+    // Kernels without thread-only inheritance reject this reserved bit.
+    unsigned char *flags =
+        (unsigned char *)&attr + offsetof(struct perf_event_attr, read_format) + sizeof(attr.read_format);
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    flags[4] |= 0x10;
+#else
+    flags[4] |= 0x08;
+#endif
+    const int fd = (int)syscall(SYS_perf_event_open, &attr, 0, -1, group, PERF_FLAG_FD_CLOEXEC);
+    if (fd < 0) {
+        const int error = errno;
+        const char *hint = group < 0 && error == EINVAL ? "; check kernel support for thread-only inheritance" : "";
+        snprintf(hardware_error, sizeof(hardware_error), "could not open user-space event %s (errno %d: %s)%s",
+                 event.name, error, strerror(error), hint);
+    }
+    return fd;
 }
 
 static void record_affinity(void) {
@@ -237,9 +300,15 @@ static void record_affinity(void) {
 // startup thread so executor threads created by setup inherit the same group.
 __attribute__((constructor))
 static void prepare_hardware_diagnostics(void) {
-    if (!getenv("CRITERION_HARDWARE_DIAGNOSTICS") || !is_worker())
+    const char *name = getenv("CRITERION_HARDWARE_DIAGNOSTICS");
+    if (!name || !is_worker())
         return;
+    const hardware_profile *profile = find_profile(name);
     unsetenv("CRITERION_HARDWARE_DIAGNOSTICS");
+    if (!profile) {
+        fail("unknown startup hardware profile");
+        return;
+    }
     if (!one_thread()) {
         fail("hardware diagnostics require opening events before startup creates threads");
         return;
@@ -248,31 +317,43 @@ static void prepare_hardware_diagnostics(void) {
         fail_errno("could not read initial worker affinity");
         return;
     }
-    fail("worker affinity does not fit one supported ARM CPU PMU; use taskset with a single PMU CPU mask");
     const unsigned type = find_pmu();
     if (!type)
         return;
     record_affinity();
 
-    leader_fd = open_event(type, PERF_COUNT_HW_CPU_CYCLES, -1);
-    if (leader_fd < 0) {
-        fail_errno("could not open user-space CPU cycles");
+    char format[64];
+    if (!read_line(pmu_name, "format/event", format, sizeof(format)) || strcmp(format, "config:0-15\n") != 0) {
+        fail("unsupported ARM CPU PMU event encoding");
         return;
     }
-    member_fd = open_event(type, PERF_COUNT_HW_INSTRUCTIONS, leader_fd);
+    if (!supports_event(profile->first) || !supports_event(profile->second)) {
+        snprintf(hardware_error, sizeof(hardware_error), "%s does not expose %s and %s with the expected event codes",
+                 pmu_name, profile->first.name, profile->second.name);
+        return;
+    }
+
+    leader_fd = open_event(type, profile->first, -1);
+    if (leader_fd < 0)
+        return;
+    member_fd = open_event(type, profile->second, leader_fd);
     if (member_fd < 0) {
-        fail_errno("could not open grouped retired instructions");
         criterion_hardware_cancel();
         return;
     }
+    active_profile = profile;
     if (!one_thread()) {
         fail("threads started before hardware event inheritance was established");
         criterion_hardware_cancel();
     }
 }
 
-int criterion_hardware_prepare(void) {
-    return leader_fd >= 0 && affinity_is_covered();
+int criterion_hardware_prepare(const char *profile) {
+    if (leader_fd < 0)
+        return 0;
+    if (strcmp(profile, active_profile->name) != 0)
+        return fail("hardware profile does not match the group opened at startup");
+    return affinity_is_covered();
 }
 
 int criterion_hardware_begin(void) {
@@ -301,8 +382,8 @@ int criterion_hardware_stop(void) {
 int criterion_hardware_read(criterion_hardware_counters *result) {
     // Inherited events are read individually. The group controls scheduling
     // and the collection window; a grouped read is unnecessary.
-    return read_event(leader_fd, &result->cycles)
-        && read_event(member_fd, &result->instructions)
+    return read_event(leader_fd, &result->first)
+        && read_event(member_fd, &result->second)
         && affinity_is_covered();
 }
 
@@ -320,7 +401,7 @@ const char *criterion_hardware_pmu(void) { return pmu_name; }
 const char *criterion_hardware_affinity(void) { return affinity_text; }
 
 #else
-int criterion_hardware_prepare(void) { return 0; }
+int criterion_hardware_prepare(const char *profile) { (void)profile; return 0; }
 int criterion_hardware_begin(void) { return 0; }
 int criterion_hardware_stop(void) { return 0; }
 int criterion_hardware_read(criterion_hardware_counters *result) { (void)result; return 0; }

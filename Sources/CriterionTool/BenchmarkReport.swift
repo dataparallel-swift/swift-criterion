@@ -318,9 +318,9 @@ private struct ReportBuilder {
             try memory(document, source: source, downloadAs: source.isBundle ? nil : "\(prefix)-source.json")
             body += "</article>"
         }
-        if let document = source.diagnostics {
+        for (index, document) in source.diagnostics.enumerated() {
             let prefix = beginDocument()
-            try diagnostics(document, source: source, downloadAs: "\(prefix)-source.json")
+            try diagnostics(document, source: source, downloadAs: index == 0 ? "\(prefix)-source.json" : nil)
             body += "</article>"
         }
     }
@@ -717,14 +717,25 @@ private struct ReportBuilder {
     mutating func diagnostics(
         _ document: BenchmarkDiagnosticDocument,
         source: BenchmarkReportSource,
-        downloadAs: String
+        downloadAs: String?
     ) throws {
-        header("Process diagnostics", source: source, provenance: document.provenance, downloadAs: downloadAs)
+        header(
+            "Process diagnostics (\(document.profile.rawValue))",
+            status: document.failure == nil ? nil : "incomplete",
+            source: source,
+            provenance: document.provenance,
+            downloadAs: downloadAs
+        )
         let lede = "\(document.configuration.operations) operations per fresh worker after "
             + "\(document.configuration.warmup) warmup. CPU time has microsecond resolution. "
             + "Totals include activity on all threads in the process around the batch."
         body += "<p class=\"lede\">\(escape(lede))</p>"
-        let hardware = document.profile == .hardware
+        if let failure = document.failure {
+            let descriptor = failure.descriptor
+            let message = "\(descriptor.name) [occurrence \(descriptor.occurrence)]: \(failure.message)"
+            body += "<p class=\"failure\">Collection stopped at \(escape(message))</p>"
+        }
+        let hardware = document.profile.hardwareEvents != nil
         var headers = ["#", "Benchmark", "Batch (ns)", "User CPU (µs)", "System CPU (µs)", "Minor faults", "Context switches"]
         if hardware { headers.append("Hardware counters") }
         body += "<div class=\"table-wrap\"><table><thead><tr>"
@@ -747,10 +758,12 @@ private struct ReportBuilder {
             }
             if let evidence = observation.hardware {
                 if let counts = evidence.counters {
-                    body += "<td>\(grouped(counts.cycles.value.value)) cycles · "
-                        + "\(grouped(counts.instructions.value.value)) instructions"
+                    let events = counts.events.map { event, reading in
+                        "\(grouped(reading.value.value)) \(escape(event.label))"
+                    }
+                    body += "<td>" + events.joined(separator: " · ")
                         + "<br>\(escape(counts.pmu)) [CPUs \(escape(counts.cpuAffinity))]"
-                    if counts.multiplexed { body += "<br>Raw counts, multiplexed" }
+                    if counts.partiallyScheduled { body += "<br>Raw counts, running time below enabled" }
                     body += "</td>"
                 } else {
                     body += "<td>Unavailable: \(escape(evidence.unavailableReason!))</td>"

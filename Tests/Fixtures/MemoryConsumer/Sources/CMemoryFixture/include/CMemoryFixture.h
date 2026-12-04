@@ -28,3 +28,5 @@ int memory_fixture_has_plain_allocator(void);
 uint64_t memory_fixture_touch_pages(int pages);
 uint64_t memory_fixture_burn_cpu(void);
 uint64_t memory_fixture_instructions(uint64_t iterations);
+uint32_t memory_fixture_chase(const uint32_t *links, size_t iterations);
+uint64_t memory_fixture_branches(const uint8_t *choices, size_t count);

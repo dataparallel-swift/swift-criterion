@@ -181,6 +181,9 @@ occurrence order. Each supported record has its own worker provenance and
 process identifier. Unsupported records carry the descriptor's reason and
 have no observation. A process observation has the elapsed batch nanoseconds
 and either a resource counter payload or an unavailability reason.
+An incomplete document contains the completed record prefix and a `failure`
+with the stopped occurrence's `descriptor` and a `message`. The prefix can
+be empty.
 
 `getrusage.RUSAGE_SELF-v1` is the resource source. Its payload contains
 `userMicroseconds`, `systemMicroseconds`, `minorFaults` and `contextSwitches`
@@ -189,14 +192,28 @@ decimal string, uses the monotonic clock immediately around the operation
 batch between two process counter reads. OS counters include runtime
 activity on all threads in that worker during the bracket.
 
-The `hardware` profile also records a hardware outcome per supported worker.
-An available outcome contains source `linux.perf_event_open.user-space-group-v1`,
-the selected PMU, the worker's initial logical CPU IDs, and grouped cycles and
-retired instruction readings. Each reading contains raw `value`,
+The `hardware`, `cache` and `branches` profiles record a hardware outcome per
+supported worker. Available outcomes include source
+`linux.perf_event_open.user-space-group-v1`, the selected PMU, the worker's
+initial logical CPU IDs, and two event readings. `hardware` uses `cycles`
+and `instructions`, mapped to the ARM PMUv3 aliases `cpu_cycles` (0x11)
+and `inst_retired` (0x08). `cache` uses `l1d_cache` (0x04)
+and `l1d_cache_refill` (0x03). `branches` uses `br_retired` (0x21) and
+`br_mis_pred_retired` (0x22). Each reading contains raw `value`,
 `enabledNanoseconds` and `runningNanoseconds` as decimal strings. Running
 time must be positive and no greater than enabled time. A shorter running
-time indicates multiplexing within the validated CPU scope. An unavailable
-outcome contains a reason and no counts.
+time shows that the event ran for less than its enabled time. Affinity is
+checked at the batch boundaries. An unavailable outcome contains a reason
+and no counts.
+
+An invocation with multiple profiles writes a schema-1
+`criterion-diagnostic-bundle` with a `profiles` array of standalone
+`criterion-diagnostics` documents in request order. The documents share
+invocation provenance, fixed operation and warmup counts, and the same
+occurrence descriptors. Every measured occurrence and profile has its own
+worker run and process identity. Only the last document in a bundle can
+contain a `failure`. Later occurrences and profiles are omitted. If only one
+profile was attempted, the incomplete document stands alone.
 
 ## Result bundles
 

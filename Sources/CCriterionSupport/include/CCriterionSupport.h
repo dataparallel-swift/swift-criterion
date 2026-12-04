@@ -63,12 +63,12 @@ typedef struct {
 } criterion_hardware_reading;
 
 typedef struct {
-    criterion_hardware_reading cycles;
-    criterion_hardware_reading instructions;
+    criterion_hardware_reading first;
+    criterion_hardware_reading second;
 } criterion_hardware_counters;
 
 // Opt-in grouped counter session, opened before threads start by the worker.
-int criterion_hardware_prepare(void);
+int criterion_hardware_prepare(const char * _Nonnull profile);
 int criterion_hardware_begin(void);
 int criterion_hardware_stop(void);
 int criterion_hardware_read(criterion_hardware_counters * _Nonnull result);

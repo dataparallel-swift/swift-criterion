@@ -131,6 +131,8 @@ func checkDiagnostics(at root: URL) throws {
     for option in ["--only-timing", "--only-memory", "--smoke", "--observe-environment", "--in-process"] {
         _ = try invoke(mode + [option], executable: executable, status: 64)
     }
+    let duplicate = try invoke(mode + mode, executable: executable, status: 64)
+    try require(duplicate.errors.contains("profiles must be distinct"), "duplicate diagnostics accepted")
     let collected = try invoke(
         mode + ["--operations", "2", "-o", destination.path],
         executable: executable,
@@ -157,24 +159,87 @@ func checkDiagnostics(at root: URL) throws {
         ($0["workerProvenance"] as? [String: Any])?["identity"] as? [String: Any]
     }.compactMap { $0["processID"] as? String }
     try require(Set(workerTokens).count == 3, "diagnostic workers share process identity")
-    let hardwareURL = root.appendingPathComponent("diagnostic-hardware.json")
-    _ = try invoke(
-        ["--diagnostics", "hardware", "--occurrence", "3", "-o", hardwareURL.path],
+    for profile in ["hardware", "cache", "branches"] {
+        let path = root.appendingPathComponent("diagnostic-\(profile).json")
+        _ = try invoke(
+            ["--diagnostics", profile, "--occurrence", "3", "-o", path.path],
+            executable: executable,
+            environment: environment
+        )
+        let diagnosticRun = try object(path)
+        try require(diagnosticRun["profile"] as? String == profile, "missing diagnostic profile")
+        let observation = records(diagnosticRun)[0]["observation"] as? [String: Any]
+        try require(observation?["resources"] != nil, "hardware collection omitted OS resources")
+        let hardware = observation?["hardware"] as? [String: Any]
+        let reason = hardware?["unavailableReason"] as? String
+        if let counters = hardware?["counters"] as? [String: Any] {
+            try require(reason == nil && counters["pmu"] is String, "invalid available hardware evidence")
+        } else {
+            try require(reason?.isEmpty == false, "missing hardware unavailability reason")
+        }
+    }
+    let bundleURL = root.appendingPathComponent("diagnostic-bundle.json")
+    let combined = try invoke(
+        ["--diagnostics", "cache", "--diagnostics", "branches", "--occurrence", "3", "-o", bundleURL.path],
         executable: executable,
         environment: environment
     )
-    let hardwareRun = try object(hardwareURL)
-    try require(hardwareRun["profile"] as? String == "hardware", "missing hardware profile")
-    let observation = records(hardwareRun)[0]["observation"] as? [String: Any]
-    try require(observation?["resources"] != nil, "hardware collection omitted OS resources")
-    let hardware = observation?["hardware"] as? [String: Any]
-    let reason = hardware?["unavailableReason"] as? String
-    if let counters = hardware?["counters"] as? [String: Any] {
-        try require(reason == nil && counters["pmu"] is String, "invalid available hardware evidence")
-    } else {
-        try require(reason?.isEmpty == false, "missing hardware unavailability reason")
-    }
+    let headings = combined.output.split(separator: "\n").filter { $0.hasPrefix("Diagnostics (") }
+    try require(headings == ["Diagnostics (cache)", "Diagnostics (branches)"], "missing or reordered diagnostics headings")
+    let bundle = try object(bundleURL)
+    try require(bundle["kind"] as? String == "criterion-diagnostic-bundle", "missing diagnostic bundle")
+    let profiles = bundle["profiles"] as? [[String: Any]] ?? []
+    try require(profiles.compactMap { $0["profile"] as? String } == ["cache", "branches"], "diagnostic profiles out of order")
+    let bundledRows = profiles.flatMap { records($0) }
+    try require(bundledRows.count == 2, "expected one worker record per profile")
+    let bundleProcesses = bundledRows.compactMap {
+        ($0["workerProvenance"] as? [String: Any])?["identity"] as? [String: Any]
+    }.compactMap { $0["processID"] as? String }
+    try require(Set(bundleProcesses).count == 2, "profiles reused a diagnostic worker")
     _ = try invoke(mode + ["-o", destination.path], executable: executable, environment: environment, status: 1)
+
+    let failedURL = root.appendingPathComponent("failed-diagnostics.json")
+    let failed = try invoke(
+        mode + ["--operations", "2", "-o", failedURL.path],
+        executable: executable,
+        environment: environment.merging(["DIAGNOSTIC_FAIL_REQUEST": "2-resources.request.json"]) { _, new in new },
+        status: 1
+    )
+    try require(
+        failed.output.contains("Incomplete JSON") && failed.errors.contains("diagnostic-parallel"),
+        "failed diagnostics status"
+    )
+    let partial = try object(failedURL)
+    try require(records(partial).count == 1 && partial["failure"] != nil, "failed diagnostics lost completed record")
+
+    let timeoutURL = root.appendingPathComponent("timed-out-diagnostic-bundle.json")
+    let timedOut = try invoke(
+        mode + ["--diagnostics", "cache", "--operations", "2", "--timeout", "2", "-o", timeoutURL.path],
+        executable: executable,
+        environment: environment.merging(["DIAGNOSTIC_WAIT_REQUEST": "2-cache.request.json"]) { _, new in new },
+        status: 1
+    )
+    try require(timedOut.errors.contains("exceeded --timeout 2 s"), "missing diagnostic timeout")
+    let completed = try object(timeoutURL)["profiles"] as? [[String: Any]] ?? []
+    try require(completed.compactMap { $0["profile"] as? String } == ["resources", "cache"], "timeout lost profile bundle")
+    try require(completed.map { records($0).count } == [4, 1], "timeout lost completed diagnostic records")
+    try require(completed.last?["failure"] != nil, "timed out diagnostic profile is not marked incomplete")
+
+    let invalidURL = root.appendingPathComponent("invalid-diagnostic-worker.json")
+    let invalid = try invoke(
+        mode + ["--diagnostics", "cache", "--operations", "2", "-o", invalidURL.path],
+        executable: executable,
+        environment: [
+            "DIAGNOSTIC_CANARY": "1",
+            "DIAGNOSTIC_REUSE_REQUEST": "2-cache.request.json",
+            "DIAGNOSTIC_REUSE_FROM": "2-resources.result.json",
+        ],
+        status: 1
+    )
+    try require(invalid.errors.contains("repeated diagnostic worker identity"), "invalid worker lost its diagnostic")
+    let recovered = try object(invalidURL)["profiles"] as? [[String: Any]] ?? []
+    try require(recovered.map { records($0).count } == [4, 1], "invalid worker lost completed diagnostic records")
+    try require(recovered.last?["failure"] != nil, "invalid diagnostic profile is not marked incomplete")
 }
 
 /// The caller pins this integration run to a supported PMU before starting it.
@@ -207,6 +272,37 @@ func checkHardwareCoverage(at root: URL) throws {
             )
         }
         try require(counters[3] < counters[0] / 100, "hardware worker counted child instructions")
+    }
+}
+
+func checkHardwareProfiles(at root: URL) throws {
+    guard ProcessInfo.processInfo.environment["CRITERION_TEST_HARDWARE"] == "1" else { return }
+    for (profile, denominator, numerator) in [
+        ("cache", "l1d_cache", "l1d_cache_refill"),
+        ("branches", "br_retired", "br_mis_pred_retired"),
+    ] {
+        let path = root.appendingPathComponent("hardware-\(profile)-canaries.json")
+        _ = try invoke(
+            ["--diagnostics", profile, "--filter", profile, "-o", path.path],
+            executable: benchmarkBinary.path,
+            environment: ["HARDWARE_PROFILE_CANARY": "1"]
+        )
+        let counts = try records(object(path)).map { record in
+            let observation = record["observation"] as? [String: Any]
+            let hardware = observation?["hardware"] as? [String: Any]
+            let counters = hardware?["counters"] as? [String: Any]
+            return try [denominator, numerator].map { key in
+                guard let reading = counters?[key] as? [String: String],
+                      let count = UInt64(reading["value"] ?? ""),
+                      let enabled = UInt64(reading["enabledNanoseconds"] ?? ""),
+                      enabled > 0, enabled == UInt64(reading["runningNanoseconds"] ?? "")
+                else { throw CheckFailure(description: "expected a fully scheduled \(profile) group: \(record)") }
+                return Double(count)
+            }
+        }
+        try require(counts.count == 2 && counts[0][0] > 1_000_000, "missing \(profile) control counts")
+        try require(abs(counts[1][0] / counts[0][0] - 1) < 0.05, "\(profile) denominator changed substantially")
+        try require(counts[1][1] > 10 * counts[0][1] && counts[1][1] > 100_000, "\(profile) canary did not increase misses")
     }
 }
 
@@ -1265,6 +1361,7 @@ func runChecks() throws {
     try checkMeasurementBoundaries(at: root)
     try checkDiagnostics(at: root)
     try checkHardwareCoverage(at: root)
+    try checkHardwareProfiles(at: root)
     try checkUnifiedCommand(at: root)
     try checkDisturbedTimingWorker(at: root)
     try checkShuffledTimingRecovery(at: root)

@@ -26,7 +26,6 @@ enum DiagnosticCommand {
         metadata: BenchmarkCommandMetadata,
         isolation _: isolated (any Actor)?
     ) async throws {
-        let profile = options.diagnostics!.evidence
         let manifest = MemoryBenchmarkDescriptor.manifest(suite)
         let selected = try MemoryCommand.selection(manifest, options: options)
         if BenchmarkRunner.isDebugBuild {
@@ -41,34 +40,108 @@ enum DiagnosticCommand {
         }
         let executable = try WorkerProcess.Executable(url: WorkerProcess.currentExecutable())
         let collection = Task {
-            try await collect(
-                executable,
-                manifest: manifest,
-                selected: selected,
-                profile: profile,
-                options: options,
-                commandLine: commandLine
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+                "criterion-diagnostics-\(UUID().uuidString)", isDirectory: true
             )
-        }
-        let records = try await WorkerProcess.waitForCommand(collection)
-        let document = try BenchmarkDiagnosticDocument(
-            provenance: provenance,
-            configuration: options.memoryConfiguration,
-            profile: profile,
-            records: records
-        )
-        for record in records {
-            CommandOutput.standardOutput(render(record))
-        }
-        if let destination {
-            let data = try document.json()
-            do {
-                try BenchmarkFilePublication.write(data, to: destination, overwrite: options.overwrite)
-                CommandOutput.standardOutput("JSON: \(destination.path)")
-            } catch {
-                recover(data)
-                throw BenchmarkPublicationError(destination: destination, underlying: error)
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700]
+            )
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            var documents: [BenchmarkDiagnosticDocument] = []
+            var workers = BenchmarkDiagnosticDocument.WorkerValidation(parent: provenance.identity)
+            for profile in options.diagnostics.map(\.evidence) {
+                let (records, failure) = try await collect(
+                    executable,
+                    manifest: manifest,
+                    selected: selected,
+                    profile: profile,
+                    options: options,
+                    commandLine: commandLine,
+                    directory: directory,
+                    workers: &workers
+                )
+                let stopMessage = failure.map {
+                    let descriptor = $0.descriptor
+                    return "diagnostics (\(profile.rawValue)): \(descriptor.name) "
+                        + "[occurrence \(descriptor.occurrence)]: \($0.message)"
+                }
+                do {
+                    try documents.append(BenchmarkDiagnosticDocument(
+                        provenance: provenance,
+                        configuration: options.memoryConfiguration,
+                        profile: profile,
+                        records: records,
+                        failure: failure
+                    ))
+                } catch {
+                    let assemblyError = "could not assemble \(profile.rawValue) diagnostic evidence: \(error)"
+                    let description = stopMessage.map { "\($0); \(assemblyError)" } ?? assemblyError
+                    throw CollectionFailed(documents: documents, description: description)
+                }
+                if let stopMessage {
+                    throw CollectionFailed(documents: documents, description: stopMessage)
+                }
             }
+            return documents
+        }
+        let documents = try await WorkerProcess.waitForCommand(collection) { error in
+            guard let failure = error as? CollectionFailed else { return }
+            // Publish while the parent still handles repeated interruption signals.
+            guard failure.documents.last?.failure != nil else {
+                recoverProfiles(failure.documents)
+                return
+            }
+            do {
+                try publish(failure.documents, to: destination, overwrite: options.overwrite)
+            } catch {
+                CommandOutput.standardError("error: \(error)")
+            }
+        }
+        try publish(documents, to: destination, overwrite: options.overwrite)
+    }
+
+    private struct CollectionFailed: Error, CustomStringConvertible {
+        let documents: [BenchmarkDiagnosticDocument]
+        let description: String
+    }
+
+    private static func publish(
+        _ documents: [BenchmarkDiagnosticDocument],
+        to destination: URL?,
+        overwrite: Bool
+    ) throws {
+        guard let first = documents.first else { throw BenchmarkCommandError("no diagnostic profiles selected") }
+        for document in documents {
+            if documents.count > 1 {
+                CommandOutput.standardOutput("Diagnostics (\(document.profile.rawValue))")
+            }
+            for record in document.records {
+                CommandOutput.standardOutput(render(record))
+            }
+        }
+        let data: Data
+        let incomplete = documents.last?.failure != nil
+        do {
+            let bundle = documents.count > 1 ? try BenchmarkDiagnosticBundle(profiles: documents) : nil
+            guard destination != nil || incomplete else { return }
+            data = try bundle?.json() ?? first.json()
+        } catch {
+            recoverProfiles(documents)
+            throw error
+        }
+        guard let destination else {
+            recover(data)
+            return
+        }
+        do {
+            try BenchmarkFilePublication.write(data, to: destination, overwrite: overwrite)
+            CommandOutput.standardOutput("\(incomplete ? "Incomplete JSON" : "JSON"): \(destination.path)")
+        } catch {
+            recover(data)
+            throw BenchmarkPublicationError(destination: destination, underlying: error)
         }
     }
 
@@ -78,31 +151,24 @@ enum DiagnosticCommand {
         selected: [MemoryBenchmarkDescriptor],
         profile: BenchmarkDiagnosticProfile,
         options: BenchmarkArguments,
-        commandLine: [String]
-    ) async throws -> [BenchmarkDiagnosticRecord] {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "criterion-diagnostics-\(UUID().uuidString)", isDirectory: true
-        )
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
-        defer { try? FileManager.default.removeItem(at: directory) }
-
+        commandLine: [String],
+        directory: URL,
+        workers: inout BenchmarkDiagnosticDocument.WorkerValidation
+    ) async throws -> (records: [BenchmarkDiagnosticRecord], failure: BenchmarkDiagnosticDocument.Failure?) {
         var records: [BenchmarkDiagnosticRecord] = []
+        var failure: BenchmarkDiagnosticDocument.Failure?
         for descriptor in selected {
-            try Task.checkCancellation()
-            guard descriptor.execution != nil else {
-                records.append(.init(descriptor: descriptor, workerProvenance: nil, observation: nil))
-                continue
-            }
             do {
+                try Task.checkCancellation()
+                guard descriptor.execution != nil else {
+                    records.append(.init(descriptor: descriptor, workerProvenance: nil, observation: nil))
+                    continue
+                }
                 let response = try await MemoryCommand.launch(
                     BenchmarkDiagnosticObservation.self,
                     executable: executable,
                     flag: workerFlag,
-                    pass: "diagnostics",
+                    pass: profile.rawValue,
                     diagnosticProfile: profile,
                     descriptor: descriptor,
                     manifest: manifest,
@@ -111,19 +177,31 @@ enum DiagnosticCommand {
                     commandLine: commandLine,
                     timeout: options.timeout
                 )
-                records.append(.init(
+                let record = BenchmarkDiagnosticRecord(
                     descriptor: descriptor,
                     workerProvenance: response.provenance,
                     observation: response.evidence
-                ))
-            } catch WorkerProcess.Error.interrupted {
-                throw CancellationError()
-            } catch {
+                )
+                try workers.accept(record, profile: profile)
+                records.append(record)
+            } catch let error as WorkerProcess.ExecutableChanged {
                 throw BenchmarkCommandError("\(descriptor.name) [occurrence \(descriptor.occurrence)]: \(error)")
+            } catch {
+                let message = if error is CancellationError {
+                    "interrupted"
+                } else {
+                    String(describing: error)
+                }
+                failure = .init(
+                    descriptor: descriptor,
+                    message: message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "worker failed without a description (\(type(of: error)))" : message
+                )
+                break
             }
         }
         try executable.validate()
-        return records
+        return (records, failure)
     }
 
     static func worker(
@@ -148,9 +226,10 @@ enum DiagnosticCommand {
             ) { batch in
                 var before = criterion_resource_counters()
                 var after = criterion_resource_counters()
-                let wantsHardware = profile == .hardware
+                let events = profile.hardwareEvents
+                let wantsHardware = events != nil
                 defer { if wantsHardware { criterion_hardware_cancel() } }
-                let prepared = wantsHardware && criterion_hardware_prepare() != 0
+                let prepared = wantsHardware && profile.rawValue.withCString { criterion_hardware_prepare($0) != 0 }
                 let beforeStatus = criterion_process_resources(&before)
                 let enabled = prepared && criterion_hardware_begin() != 0
                 let clock = ContinuousClock()
@@ -159,7 +238,7 @@ enum DiagnosticCommand {
                 let elapsed = start.duration(to: clock.now).components
                 let stopped = enabled && criterion_hardware_stop() != 0
                 let afterStatus = criterion_process_resources(&after)
-                let hardware = wantsHardware ? hardwareEvidence(stopped: stopped) : nil
+                let hardware = events.map { hardwareEvidence(stopped: stopped, events: $0) }
                 let nanoseconds = UInt64(elapsed.seconds) * 1_000_000_000 + UInt64(elapsed.attoseconds / 1_000_000_000)
                 let counters = beforeStatus == 0 && afterStatus == 0 ? delta(before, after) : nil
                 let error = beforeStatus != 0 ? beforeStatus : afterStatus
@@ -191,7 +270,10 @@ enum DiagnosticCommand {
         }
     }
 
-    private static func hardwareEvidence(stopped: Bool) -> BenchmarkHardwareEvidence {
+    private static func hardwareEvidence(
+        stopped: Bool,
+        events: (BenchmarkHardwareEvent, BenchmarkHardwareEvent)
+    ) -> BenchmarkHardwareEvidence {
         var counters = criterion_hardware_counters()
         guard stopped, criterion_hardware_read(&counters) != 0 else {
             return .init(counters: nil, unavailableReason: String(cString: criterion_hardware_error()))
@@ -200,8 +282,7 @@ enum DiagnosticCommand {
             counters: .init(
                 pmu: String(cString: criterion_hardware_pmu()),
                 cpuAffinity: String(cString: criterion_hardware_affinity()),
-                cycles: reading(counters.cycles),
-                instructions: reading(counters.instructions)
+                readings: [events.0: reading(counters.first), events.1: reading(counters.second)]
             ),
             unavailableReason: nil
         )
@@ -246,14 +327,26 @@ enum DiagnosticCommand {
         }
         if let hardware = observation.hardware {
             if let counts = hardware.counters {
-                text += "\n  \(counts.pmu) [CPUs \(counts.cpuAffinity)]: \(counts.cycles.value.value) cycles; "
-                    + "\(counts.instructions.value.value) retired instructions"
-                if counts.multiplexed { text += " (raw counts, multiplexed)" }
+                let events = counts.events.map { event, reading in "\(reading.value.value) \(event.label)" }
+                text += "\n  \(counts.pmu) [CPUs \(counts.cpuAffinity)]: " + events.joined(separator: "; ")
+                if counts.partiallyScheduled { text += " (raw counts, running time below enabled)" }
             } else {
                 text += "\n  hardware counters unavailable (\(hardware.unavailableReason!))"
             }
         }
         return text
+    }
+
+    private static func recoverProfiles(_ documents: [BenchmarkDiagnosticDocument]) {
+        for document in documents {
+            do {
+                try recover(document.json())
+            } catch {
+                CommandOutput.standardError(
+                    "error: could not encode \(document.profile.rawValue) diagnostic evidence: \(error)"
+                )
+            }
+        }
     }
 
     private static func recover(_ data: Data) {

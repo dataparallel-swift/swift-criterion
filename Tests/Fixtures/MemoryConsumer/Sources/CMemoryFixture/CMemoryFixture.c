@@ -178,3 +178,24 @@ uint64_t memory_fixture_instructions(uint64_t iterations) {
         value = value * value + i;
     return value;
 }
+
+uint32_t memory_fixture_chase(const uint32_t *links, size_t iterations) {
+    uint32_t next = 0;
+    for (size_t i = 0; i < iterations; ++i)
+        next = links[next];
+    return next;
+}
+
+uint64_t memory_fixture_branches(const uint8_t *choices, size_t count) {
+    uint64_t taken = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const uint32_t choice = choices[i];
+#if defined(__aarch64__)
+        // Keep one data-dependent branch even in an optimized fixture.
+        __asm__ volatile("cbz %w1, 1f\n\tadd %0, %0, #1\n1:" : "+r"(taken) : "r"(choice));
+#else
+        taken += choice != 0;
+#endif
+    }
+    return taken;
+}

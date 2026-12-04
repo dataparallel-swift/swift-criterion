@@ -41,9 +41,16 @@ struct BenchmarkArguments: ParsableCommand {
     enum DiagnosticProfile: String, CaseIterable, ExpressibleByArgument {
         case resources
         case hardware
+        case cache
+        case branches
 
         var evidence: BenchmarkDiagnosticProfile {
-            self == .hardware ? .hardware : .resources
+            switch self {
+            case .resources: .resources
+            case .hardware: .hardware
+            case .cache: .cache
+            case .branches: .branches
+            }
         }
     }
 
@@ -60,8 +67,8 @@ struct BenchmarkArguments: ParsableCommand {
     @Flag(help: "Measure allocation traffic and peak RSS only.")
     private var onlyMemory = false
 
-    @Option(help: "Run a separate fixed-operation diagnostic pass.")
-    var diagnostics: DiagnosticProfile?
+    @Option(help: "Run a separate fixed-operation diagnostic pass. Repeat to collect multiple profiles.")
+    var diagnostics: [DiagnosticProfile] = []
 
     @Flag(help: "List selected names without setup.")
     var list = false
@@ -132,7 +139,7 @@ struct BenchmarkArguments: ParsableCommand {
     @Flag(name: "-f --force", help: "Atomically replace result JSON (requires --output).")
     var overwrite = false
 
-    @Option(name: .shortAndLong, help: "Publish JSON on success. Preflight checks for a new destination by default.")
+    @Option(name: .shortAndLong, help: "Write result JSON. By default, the destination must be new.")
     var output: String?
 
     var view: View {
@@ -140,7 +147,7 @@ struct BenchmarkArguments: ParsableCommand {
     }
 
     var mode: Mode {
-        if diagnostics != nil { return .diagnostics }
+        if !diagnostics.isEmpty { return .diagnostics }
         if onlyTiming { return .timing }
         if onlyMemory { return .memory }
         return .both
@@ -157,7 +164,7 @@ struct BenchmarkArguments: ParsableCommand {
         guard !onlyMemory || !smoke else { throw ValidationError("--smoke requires timing selection.") }
         guard !compact || !detailed else { throw ValidationError("Choose one of --compact and --detailed.") }
         guard !filters.contains("") else { throw ValidationError("--filter must not be empty.") }
-        guard occurrence == nil || onlyMemory || diagnostics != nil else {
+        guard occurrence == nil || onlyMemory || !diagnostics.isEmpty else {
             throw ValidationError("--occurrence requires --only-memory or --diagnostics.")
         }
         guard occurrence != 0 else { throw ValidationError("--occurrence must be positive.") }
@@ -175,7 +182,10 @@ struct BenchmarkArguments: ParsableCommand {
         let timingConfigurationSpecified = samples != nil || targetMs != nil || resamples != nil
             || bootstrapAttempts != nil || seed != nil || bootstrapSeed != nil || roundSeed != nil
             || maxIterations != nil || maxCalibrationBatches != nil
-        if diagnostics != nil {
+        if !diagnostics.isEmpty {
+            guard Set(diagnostics).count == diagnostics.count else {
+                throw ValidationError("--diagnostics profiles must be distinct.")
+            }
             guard !onlyMemory, !onlyTiming, !smoke, !observeEnvironment, workerRepetitions == nil,
                   !timingConfigurationSpecified, !inProcess, !compact, !detailed
             else {
@@ -214,7 +224,7 @@ struct BenchmarkArguments: ParsableCommand {
             }
             return
         }
-        if !onlyMemory, diagnostics == nil {
+        if !onlyMemory, diagnostics.isEmpty {
             benchmarkConfiguration = try makeConfiguration()
         }
         if !onlyTiming {

@@ -17,6 +17,37 @@ import Foundation
 package enum BenchmarkDiagnosticProfile: String, Codable, Sendable {
     case resources
     case hardware
+    case cache
+    case branches
+
+    package var hardwareEvents: (BenchmarkHardwareEvent, BenchmarkHardwareEvent)? {
+        switch self {
+        case .resources: nil
+        case .hardware: (.cycles, .instructions)
+        case .cache: (.l1DataAccesses, .l1DataRefills)
+        case .branches: (.retiredBranches, .retiredBranchMispredictions)
+        }
+    }
+}
+
+package enum BenchmarkHardwareEvent: String, CaseIterable, CodingKey, Sendable {
+    case cycles
+    case instructions
+    case l1DataAccesses = "l1d_cache"
+    case l1DataRefills = "l1d_cache_refill"
+    case retiredBranches = "br_retired"
+    case retiredBranchMispredictions = "br_mis_pred_retired"
+
+    package var label: String {
+        switch self {
+        case .cycles: "cycles"
+        case .instructions: "retired instructions"
+        case .l1DataAccesses: "L1 data cache accesses"
+        case .l1DataRefills: "L1 data cache refills"
+        case .retiredBranches: "retired branches"
+        case .retiredBranchMispredictions: "retired branch mispredictions"
+        }
+    }
 }
 
 package struct BenchmarkHardwareReading: Codable, Sendable {
@@ -37,7 +68,7 @@ package struct BenchmarkHardwareReading: Codable, Sendable {
         )
     }
 
-    fileprivate var multiplexed: Bool {
+    fileprivate var partiallyScheduled: Bool {
         runningNanoseconds != enabledNanoseconds
     }
 }
@@ -48,32 +79,60 @@ package struct BenchmarkHardwareCounters: Codable, Sendable {
     package let source: String
     package let pmu: String
     package let cpuAffinity: String
-    package let cycles: BenchmarkHardwareReading
-    package let instructions: BenchmarkHardwareReading
+    private let readings: [BenchmarkHardwareEvent: BenchmarkHardwareReading]
 
-    package init(
-        pmu: String,
-        cpuAffinity: String,
-        cycles: BenchmarkHardwareReading,
-        instructions: BenchmarkHardwareReading
-    ) {
+    package init(pmu: String, cpuAffinity: String, readings: [BenchmarkHardwareEvent: BenchmarkHardwareReading]) {
         source = Self.eventSource
         self.pmu = pmu
         self.cpuAffinity = cpuAffinity
-        self.cycles = cycles
-        self.instructions = instructions
+        self.readings = readings
     }
 
-    package var multiplexed: Bool {
-        cycles.multiplexed || instructions.multiplexed
+    private enum CodingKeys: CodingKey { case source, pmu, cpuAffinity }
+
+    package init(from decoder: any Decoder) throws {
+        let metadata = try decoder.container(keyedBy: CodingKeys.self)
+        source = try metadata.decode(String.self, forKey: .source)
+        pmu = try metadata.decode(String.self, forKey: .pmu)
+        cpuAffinity = try metadata.decode(String.self, forKey: .cpuAffinity)
+        let events = try decoder.container(keyedBy: BenchmarkHardwareEvent.self)
+        readings = try Dictionary(uniqueKeysWithValues: events.allKeys.map { event in
+            try (event, events.decode(BenchmarkHardwareReading.self, forKey: event))
+        })
     }
 
-    fileprivate func validate() throws {
+    package func encode(to encoder: any Encoder) throws {
+        var metadata = encoder.container(keyedBy: CodingKeys.self)
+        try metadata.encode(source, forKey: .source)
+        try metadata.encode(pmu, forKey: .pmu)
+        try metadata.encode(cpuAffinity, forKey: .cpuAffinity)
+        var events = encoder.container(keyedBy: BenchmarkHardwareEvent.self)
+        for (event, reading) in readings {
+            try events.encode(reading, forKey: event)
+        }
+    }
+
+    package var events: [(BenchmarkHardwareEvent, BenchmarkHardwareReading)] {
+        BenchmarkHardwareEvent.allCases.compactMap { event in
+            readings[event].map { (event, $0) }
+        }
+    }
+
+    package var partiallyScheduled: Bool {
+        readings.values.contains(where: \.partiallyScheduled)
+    }
+
+    fileprivate func validate(profile: BenchmarkDiagnosticProfile) throws {
         try requireDocument(source == Self.eventSource, "unknown hardware event source")
         try requireText(pmu, "hardware PMU")
         try requireText(cpuAffinity, "hardware CPU affinity")
-        try cycles.validate()
-        try instructions.validate()
+        guard let (first, second) = profile.hardwareEvents,
+              readings.count == 2,
+              let firstReading = readings[first],
+              let secondReading = readings[second]
+        else { throw BenchmarkDocumentError.invalid("hardware counters do not match the requested profile") }
+        try firstReading.validate()
+        try secondReading.validate()
     }
 }
 
@@ -86,13 +145,13 @@ package struct BenchmarkHardwareEvidence: Codable, Sendable {
         self.unavailableReason = unavailableReason
     }
 
-    fileprivate func validate() throws {
+    fileprivate func validate(profile: BenchmarkDiagnosticProfile) throws {
         try requireDocument(
             (counters == nil) != (unavailableReason == nil),
             "hardware evidence must have counters or an unavailability reason"
         )
         if let unavailableReason { try requireText(unavailableReason, "hardware unavailability reason") }
-        try counters?.validate()
+        try counters?.validate(profile: profile)
     }
 }
 
@@ -158,12 +217,70 @@ package struct BenchmarkDiagnosticDocument: Codable, Sendable {
     package let records: [BenchmarkDiagnosticRecord]
     package let source: String
     package let profile: BenchmarkDiagnosticProfile
+    package let failure: Failure?
+
+    package struct Failure: Codable, Sendable {
+        package let descriptor: MemoryBenchmarkDescriptor
+        package let message: String
+
+        package init(descriptor: MemoryBenchmarkDescriptor, message: String) {
+            self.descriptor = descriptor
+            self.message = message
+        }
+    }
+
+    /// Tracks accepted worker identities across one diagnostic collection.
+    package struct WorkerValidation {
+        private var processes: Set<UUID>
+        private var runs: Set<UUID>
+
+        package init(parent: BenchmarkRunIdentity) {
+            processes = [parent.processID]
+            runs = [parent.runID]
+        }
+
+        fileprivate mutating func insert(_ identity: BenchmarkRunIdentity) -> Bool {
+            guard !processes.contains(identity.processID), !runs.contains(identity.runID) else { return false }
+            processes.insert(identity.processID)
+            runs.insert(identity.runID)
+            return true
+        }
+
+        package mutating func accept(_ record: BenchmarkDiagnosticRecord, profile: BenchmarkDiagnosticProfile) throws {
+            try record.descriptor.validate()
+            if record.descriptor.execution == nil {
+                try requireDocument(
+                    record.observation == nil && record.workerProvenance == nil,
+                    "unsupported diagnostic occurrence has worker evidence"
+                )
+                return
+            }
+            guard let observation = record.observation, let worker = record.workerProvenance else {
+                throw BenchmarkDocumentError.invalid("missing diagnostic worker evidence")
+            }
+            try requireDocument(observation.processIdentifier > 0, "invalid diagnostic process identifier")
+            try requireDocument(
+                (observation.hardware != nil) == (profile.hardwareEvents != nil),
+                "hardware diagnostic evidence does not match the requested profile"
+            )
+            try observation.hardware?.validate(profile: profile)
+            if let reason = observation.unavailableReason {
+                try requireText(reason, "diagnostic unavailability reason")
+            }
+            try requireDocument(
+                (observation.resources == nil) != (observation.unavailableReason == nil),
+                "diagnostic worker must have counters or an unavailability reason"
+            )
+            try requireDocument(insert(worker.identity), "repeated diagnostic worker identity")
+        }
+    }
 
     package init(
         provenance: BenchmarkProvenance,
         configuration: MemoryConfiguration,
         profile: BenchmarkDiagnosticProfile,
-        records: [BenchmarkDiagnosticRecord]
+        records: [BenchmarkDiagnosticRecord],
+        failure: Failure? = nil
     ) throws {
         kind = Self.documentKind
         schemaVersion = 1
@@ -171,11 +288,14 @@ package struct BenchmarkDiagnosticDocument: Codable, Sendable {
         self.configuration = configuration
         self.profile = profile
         self.records = records
+        self.failure = failure
         source = Self.resourceSource
         try validate()
     }
 
-    private enum CodingKeys: CodingKey { case kind, schemaVersion, provenance, configuration, records, source, profile }
+    private enum CodingKeys: CodingKey {
+        case kind, schemaVersion, provenance, configuration, records, source, profile, failure
+    }
 
     package init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -187,48 +307,95 @@ package struct BenchmarkDiagnosticDocument: Codable, Sendable {
             provenance: values.decode(BenchmarkProvenance.self, forKey: .provenance),
             configuration: values.decode(MemoryConfiguration.self, forKey: .configuration),
             profile: values.decodeIfPresent(BenchmarkDiagnosticProfile.self, forKey: .profile) ?? .resources,
-            records: values.decode([BenchmarkDiagnosticRecord].self, forKey: .records)
+            records: values.decode([BenchmarkDiagnosticRecord].self, forKey: .records),
+            failure: values.decodeIfPresent(Failure.self, forKey: .failure)
         )
     }
 
     private func validate() throws {
-        try requireDocument(!records.isEmpty, "no diagnostic records")
+        try requireDocument(!records.isEmpty || failure != nil, "no diagnostic records")
         var lastOccurrence = 0
-        var processes: Set<UUID> = [provenance.identity.processID]
-        var runs: Set<UUID> = [provenance.identity.runID]
+        var workers = WorkerValidation(parent: provenance.identity)
         for record in records {
-            try record.descriptor.validate()
             try requireDocument(record.descriptor.occurrence > lastOccurrence, "diagnostic occurrences are out of order")
+            try workers.accept(record, profile: profile)
             lastOccurrence = record.descriptor.occurrence
-            if record.descriptor.execution == nil {
-                try requireDocument(
-                    record.observation == nil && record.workerProvenance == nil,
-                    "unsupported diagnostic occurrence has worker evidence"
-                )
-                continue
-            }
-            guard let observation = record.observation,
-                  let worker = record.workerProvenance
-            else { throw BenchmarkDocumentError.invalid("missing diagnostic worker evidence") }
+        }
+        if let failure {
+            try failure.descriptor.validate()
+            try requireText(failure.message, "diagnostic failure message")
             try requireDocument(
-                observation.processIdentifier > 0
-                    && processes.insert(worker.identity.processID).inserted
-                    && runs.insert(worker.identity.runID).inserted,
-                "invalid or repeated diagnostic worker identity"
-            )
-            try requireDocument(
-                (observation.hardware != nil) == (profile == .hardware),
-                "hardware diagnostic evidence does not match the requested profile"
-            )
-            try observation.hardware?.validate()
-            if let reason = observation.unavailableReason {
-                try requireText(reason, "diagnostic unavailability reason")
-            }
-            try requireDocument(
-                (observation.resources == nil) != (observation.unavailableReason == nil),
-                "diagnostic worker must have counters or an unavailability reason"
+                failure.descriptor.occurrence > lastOccurrence, "diagnostic failure precedes completed records"
             )
         }
+    }
+
+    package func json() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(self)
+    }
+}
+
+/// Diagnostic passes collected by one invocation, in the order requested.
+package struct BenchmarkDiagnosticBundle: Codable, Sendable {
+    package static let documentKind = "criterion-diagnostic-bundle"
+
+    private let kind = Self.documentKind
+    private let schemaVersion = 1
+    package let profiles: [BenchmarkDiagnosticDocument]
+
+    package init(profiles: [BenchmarkDiagnosticDocument]) throws {
+        guard profiles.count > 1, let first = profiles.first else {
+            throw BenchmarkDocumentError.invalid("diagnostic bundle requires at least two profiles")
+        }
+        let descriptors = first.records.map(\.descriptor)
+        var profileKinds: Set<BenchmarkDiagnosticProfile> = []
+        var workers = BenchmarkDiagnosticDocument.WorkerValidation(parent: first.provenance.identity)
+        for (index, document) in profiles.enumerated() {
+            try requireDocument(profileKinds.insert(document.profile).inserted, "duplicate diagnostic bundle profile")
+            try requireDocument(
+                document.provenance == first.provenance && document.configuration == first.configuration,
+                "diagnostic bundle profiles do not share the same invocation and configuration"
+            )
+            let recorded = document.records.map(\.descriptor)
+            if let failure = document.failure {
+                try requireDocument(
+                    index == profiles.count - 1,
+                    "only the last diagnostic bundle profile can be incomplete"
+                )
+                try requireDocument(
+                    recorded.count < descriptors.count && recorded.elementsEqual(descriptors.prefix(recorded.count)),
+                    "incomplete diagnostic profile records must be a proper prefix of the selection"
+                )
+                try requireDocument(
+                    failure.descriptor == descriptors[recorded.count],
+                    "diagnostic failure does not identify the next selected occurrence"
+                )
+            } else {
+                try requireDocument(
+                    recorded == descriptors,
+                    "diagnostic bundle profiles do not share the same selection"
+                )
+            }
+            for identity in document.records.compactMap({ $0.workerProvenance?.identity }) {
+                try requireDocument(
+                    workers.insert(identity),
+                    "reused worker identity across diagnostic profiles"
+                )
+            }
+        }
+        self.profiles = profiles
+    }
+
+    private enum CodingKeys: CodingKey { case kind, schemaVersion, profiles }
+
+    package init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try requireDocument(values.decode(String.self, forKey: .kind) == Self.documentKind, "expected a diagnostic bundle")
+        let schemaVersion = try values.decode(Int.self, forKey: .schemaVersion)
+        guard schemaVersion == 1 else { throw BenchmarkDocumentError.unsupportedVersion(schemaVersion) }
+        try self.init(profiles: values.decode([BenchmarkDiagnosticDocument].self, forKey: .profiles))
     }
 
     package func json() throws -> Data {

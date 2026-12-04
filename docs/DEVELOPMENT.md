@@ -273,5 +273,6 @@ taskset -c "$PMU_CPUS" env CRITERION_TEST_HARDWARE=1 scripts/check-memory-integr
 The check compares retired instructions for the same fixed loop work in a
 serial worker, dispatch workers, and a suspending Swift task group. It covers
 cold and warmed executions and checks that a subprocess's instructions are
-excluded. It requires fully scheduled groups for the canaries. Run again with
-a one-CPU mask to stress preemption.
+excluded. The cache and branch checks compare compact and scattered dependent
+loads and predictable and pseudorandom branch outcomes. The checks require
+fully scheduled groups. Run again with a one-CPU mask to stress preemption.

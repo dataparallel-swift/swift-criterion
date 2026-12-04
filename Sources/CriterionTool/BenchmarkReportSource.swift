@@ -22,23 +22,25 @@ struct BenchmarkReportSource: Sendable {
     let data: Data
     let timing: BenchmarkDocument?
     let memory: MemoryDocument?
-    let diagnostics: BenchmarkDiagnosticDocument?
+    let diagnostics: [BenchmarkDiagnosticDocument]
     let timingRecovery: BenchmarkTimingRecovery?
 
-    /// Validates a timing document, memory document, diagnostics, bundle or timing recovery file.
-    /// A bundle must contain one valid document of each kind. Unknown kinds,
-    /// unsupported versions and inconsistent evidence throw.
+    /// Validates a standalone document, a bundle or timing recovery evidence.
+    /// Unknown kinds, unsupported versions and inconsistent evidence throw.
     init(name: String, data: Data) throws {
         try reportLabel(name)
         let decoder = JSONDecoder()
         let header = try decoder.decode(Header.self, from: data)
-        diagnostics = if header.kind == BenchmarkDiagnosticDocument.documentKind {
-            try decoder.decode(BenchmarkDiagnosticDocument.self, from: data)
-        } else {
-            nil
+        diagnostics = switch header.kind {
+        case BenchmarkDiagnosticDocument.documentKind:
+            try [decoder.decode(BenchmarkDiagnosticDocument.self, from: data)]
+        case BenchmarkDiagnosticBundle.documentKind:
+            try decoder.decode(BenchmarkDiagnosticBundle.self, from: data).profiles
+        default:
+            []
         }
         switch header.kind {
-        case BenchmarkDiagnosticDocument.documentKind:
+        case BenchmarkDiagnosticDocument.documentKind, BenchmarkDiagnosticBundle.documentKind:
             timing = nil
             memory = nil
             timingRecovery = nil
@@ -80,7 +82,7 @@ struct BenchmarkReportSource: Sendable {
     }
 
     var isBundle: Bool {
-        timing != nil && memory != nil
+        (timing != nil && memory != nil) || diagnostics.count > 1
     }
 
     var needsRenderer: Bool {

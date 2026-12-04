@@ -70,6 +70,68 @@ private final class DiagnosticScope {
     var operations = 0
 }
 
+private struct ProfileInputGenerator {
+    private var state: UInt64 = 0x8CAD_EF93_3541_6F07
+
+    mutating func next() -> UInt64 {
+        state = state &* 2_862_933_555_777_941_757 &+ 3_037_000_493
+        return state
+    }
+}
+
+private func cacheLinks(nodes: Int) -> [UInt32] {
+    var random = ProfileInputGenerator()
+    var order = Array(0 ..< nodes)
+    for index in order.indices.dropFirst().reversed() {
+        order.swapAt(index, Int((random.next() >> 32) % UInt64(index + 1)))
+    }
+    let stride = 32 // 128 bytes between nodes.
+    var links = Array(repeating: UInt32(0), count: nodes * stride)
+    for index in order.indices {
+        links[order[index] * stride] = UInt32(order[(index + 1) % nodes] * stride)
+    }
+    return links
+}
+
+private func hardwareProfileCanaries() throws -> BenchmarkSuite {
+    let choiceCount = 1 << 20
+    return try BenchmarkSuite(benchmarks: [
+        Benchmark("cache-compact", setup: { cacheLinks(nodes: 64) }) { links in
+            links.withUnsafeBufferPointer { memory_fixture_chase($0.baseAddress!, 2_000_000) }
+        },
+        Benchmark("cache-scattered", setup: { cacheLinks(nodes: 16384) }) { links in
+            links.withUnsafeBufferPointer { memory_fixture_chase($0.baseAddress!, 2_000_000) }
+        },
+        Benchmark("branches-predictable", setup: { Array(repeating: UInt8(1), count: choiceCount) }) { choices in
+            choices.withUnsafeBufferPointer { memory_fixture_branches($0.baseAddress!, $0.count) }
+        },
+        Benchmark("branches-unpredictable", setup: {
+            var random = ProfileInputGenerator()
+            return (0 ..< choiceCount).map { _ in UInt8(random.next() >> 63) }
+        }) { choices in
+            choices.withUnsafeBufferPointer { memory_fixture_branches($0.baseAddress!, $0.count) }
+        },
+    ])
+}
+
+private func reuseDiagnosticWorkerResult(_ source: String, request: URL) throws -> Never {
+    struct ResultPath: Decodable {
+        let resultURL: URL
+    }
+
+    let path = request.deletingLastPathComponent().appendingPathComponent(source)
+    guard var response = try JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any],
+          var observation = response["evidence"] as? [String: Any]
+    else { throw CheckFailure(message: "expected a previous diagnostic worker response") }
+
+    // Adapt the resources response to a hardware profile while keeping its worker identity.
+    observation["hardware"] = ["unavailableReason": "fixture"]
+    response["evidence"] = observation
+    let destination = try JSONDecoder().decode(ResultPath.self, from: Data(contentsOf: request))
+    try JSONSerialization.data(withJSONObject: response).write(to: destination.resultURL)
+    exit(0)
+}
+
 package func definitions() throws -> BenchmarkSuite {
     // Read the environment outside operations: building it allocates during collection.
     let environment = ProcessInfo.processInfo.environment
@@ -89,11 +151,27 @@ package func definitions() throws -> BenchmarkSuite {
         }
     }
     let isDiagnostic = CommandLine.arguments.dropFirst().first == "--criterion-diagnostic-worker"
+    if isDiagnostic {
+        let request = URL(fileURLWithPath: requestPath)
+        let name = request.lastPathComponent
+        if name == environment["DIAGNOSTIC_FAIL_REQUEST"] {
+            throw Expected.operation
+        }
+        if name == environment["DIAGNOSTIC_WAIT_REQUEST"] {
+            Thread.sleep(forTimeInterval: 30)
+        }
+        if name == environment["DIAGNOSTIC_REUSE_REQUEST"], let source = environment["DIAGNOSTIC_REUSE_FROM"] {
+            try reuseDiagnosticWorkerResult(source, request: request)
+        }
+    }
     if isRSS || isTiming || isDiagnostic {
         try check(memory_fixture_has_plain_allocator() == 1, "clean worker interposes on allocator entry points")
     }
     if environment["MEMORY_CHECK_PRELOAD_ENVIRONMENT"] != nil {
         try check(environment["LD_PRELOAD"] == nil, "allocator preload escaped into the benchmark environment")
+    }
+    if environment["HARDWARE_PROFILE_CANARY"] == "1" {
+        return try hardwareProfileCanaries()
     }
     if environment["HARDWARE_CANARY"] == "1" {
         return try BenchmarkSuite(benchmarks: [

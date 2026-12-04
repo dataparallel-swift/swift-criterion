@@ -111,8 +111,9 @@ extension MemoryCommand {
             let preload = "$ORIGIN/\(interposerName)"
             environment?["LD_PRELOAD"] = [preload, inheritedPreload].compactMap { $0 }.joined(separator: ":")
         }
-        if diagnosticProfile != nil {
-            environment?["CRITERION_HARDWARE_DIAGNOSTICS"] = diagnosticProfile == .hardware ? "1" : nil
+        if let diagnosticProfile {
+            environment?["CRITERION_HARDWARE_DIAGNOSTICS"] =
+                diagnosticProfile.hardwareEvents == nil ? nil : diagnosticProfile.rawValue
         }
         let fileStem = "\(descriptor.occurrence)-\(pass)"
         let request = MemoryWorkerRequest(
