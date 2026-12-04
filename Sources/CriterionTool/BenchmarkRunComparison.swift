@@ -49,7 +49,7 @@ struct BenchmarkRunComparison: Sendable {
         let interval: ClosedRange<Double>?
         /// The reason the ratio or interval is unavailable, when applicable.
         let status: String?
-        /// Differences in workload, execution mode and collection settings.
+        /// Workload, execution, collection and diagnostic evidence affecting the comparison.
         let notices: [Notice]
         /// Each run's own interval, which sets the display precision of its time.
         let baselineInterval: ClosedRange<Double>?
@@ -139,6 +139,7 @@ struct BenchmarkRunComparison: Sendable {
             after?.records.compactMap { $0.result.flatMap { candidateEnvironment[$0.identity] } } ?? []
         ).filter { !sharedEnvironmentFields.contains($0.field) }
         let notices = workloadChanges + collectionNotices(before, after) + workerNotices
+            + timingDiagnosticNotices(before, after)
         let ratio: Double?
         let interval: ClosedRange<Double>?
         let status: String?
@@ -198,6 +199,25 @@ struct BenchmarkRunComparison: Sendable {
         case nil: "absent"
         case let .unsupported(reason): "unsupported (\(reason))"
         case let .measured(result): result.estimate.unavailableReason.map { "OLS unavailable (\($0.rawValue))" }
+        }
+    }
+
+    private static func timingDiagnosticNotices(
+        _ baseline: BenchmarkDocument.TimingPlacement?,
+        _ candidate: BenchmarkDocument.TimingPlacement?
+    ) -> [Notice] {
+        let baseline = baseline?.diagnosticTallies(includingUnflagged: true) ?? []
+        let candidate = candidate?.diagnosticTallies(includingUnflagged: true) ?? []
+        return TimingDiagnostics.Warning.allCases.compactMap { warning in
+            let before = baseline.first { $0.label == warning.label }
+            let after = candidate.first { $0.label == warning.label }
+            guard (before?.flagged ?? 0) > 0 || (after?.flagged ?? 0) > 0 else { return nil }
+            return Notice(
+                field: "Within-worker \(warning.label)",
+                baseline: before?.countText ?? "unavailable",
+                candidate: after?.countText ?? "unavailable",
+                isWarning: true
+            )
         }
     }
 

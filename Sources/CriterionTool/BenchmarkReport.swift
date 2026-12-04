@@ -415,8 +415,9 @@ private struct ReportBuilder {
                 continue
             }
             let time = timeText(ns, result.estimate.interval)
+            let warnings = diagnosticPills(result.timingDiagnostics?.warnings.map(\.label) ?? [])
             rows.append(
-                "<tr><td class=\"num\">\(index + 1)</td><td>\(link)</td>"
+                "<tr><td class=\"num\">\(index + 1)</td><td>\(link)\(warnings)</td>"
                     + "<td class=\"num\"><strong>\(time.value)</strong></td>"
                     + "<td class=\"num\">\(time.interval)</td>"
                     + "<td class=\"num\">\(time.relative)</td>"
@@ -496,10 +497,12 @@ private struct ReportBuilder {
         let labels = Dictionary(uniqueKeysWithValues: placements.enumerated().map { ($1.first.id, "\($0 + 1). \($1.first.name)") })
         let rows = placements.map { placement in
             let detail = placement.summary?.timingText ?? "Unsupported: \(placement.first.unsupportedReason!)"
+            let warnings = diagnosticPills(placement.diagnosticTallies.map(\.text))
             let links = placement.records.enumerated().map { pass, record in
                 "<a href=\"#\(prefix)-benchmark-\(positions[record.id]!)\">\(pass + 1)</a>"
             }.joined(separator: ", ")
-            return "<tr><th scope=\"row\">\(escape(labels[placement.first.id]!))</th><td>\(escape(detail))</td>"
+            return "<tr><th scope=\"row\">\(escape(labels[placement.first.id]!))</th>"
+                + "<td>\(escape(detail))\(warnings)</td>"
                 + "<td>\(links)</td></tr>"
         }
         body += "<h4 class=\"section\">Between-process timing</h4>"
@@ -508,6 +511,7 @@ private struct ReportBuilder {
         let matched = Dictionary(grouping: document.workerSummaries ?? [], by: \.comparisonID)
         let comparisons = document.firstPassComparisons
         guard !comparisons.isEmpty else { return }
+        let ratioTallies = document.matchedRatioDiagnosticTallies()
         let pairs = comparisons.flatMap { comparison -> [String] in
             let name = "<tr><th scope=\"row\">\(escape(comparison.name))</th>"
             if comparison.rounds.isEmpty {
@@ -515,7 +519,8 @@ private struct ReportBuilder {
             }
             return (matched[comparison.id] ?? []).map { summary in
                 let pair = "\(labels[summary.benchmarkID]!) vs \(labels[comparison.baselineID]!)"
-                return name + "<td>\(escape(pair))</td><td>\(escape(summary.matchedRatioText))</td></tr>"
+                let warnings = diagnosticPills(ratioTallies[summary.benchmarkID].map { [$0.text] } ?? [])
+                return name + "<td>\(escape(pair))</td><td>\(escape(summary.matchedRatioText))\(warnings)</td></tr>"
             }
         }
         body += "<h4 class=\"section\">Between-process matched comparisons</h4>"
@@ -524,6 +529,7 @@ private struct ReportBuilder {
 
     mutating func comparisons(_ document: BenchmarkDocument, passes: [UUID: Int]) throws {
         guard !document.comparisons.isEmpty else { return }
+        let records = Dictionary(uniqueKeysWithValues: document.benchmarks.map { ($0.id, $0) })
         func member(_ id: UUID) -> String {
             guard let index = document.benchmarks.firstIndex(where: { $0.id == id }) else { return "unknown" }
             let pass = passes[id].map { " [pass \($0)]" } ?? ""
@@ -537,6 +543,16 @@ private struct ReportBuilder {
                 let pair = "\(member(estimate.contenderID)) vs \(member(comparison.baselineID))"
                 switch estimate.estimate {
                 case let .available(median, lower, upper, rounds, _):
+                    let diagnostics = estimate.resolvedDiagnostics(
+                        baseline: records[comparison.baselineID]?.result,
+                        contender: records[estimate.contenderID]?.result
+                    )
+                    let warning = diagnostics?.ratioShifted == true
+                        ? diagnosticPills([MatchedRatioDiagnostics.warningLabel]) : ""
+                    let evidence = diagnostics.map { diagnostic in
+                        let source = estimate.diagnostics == nil ? " (recomputed from raw rounds)" : ""
+                        return "<div>\(escape(diagnostic.detail + source))</div>"
+                    } ?? ""
                     let ratio = RatioFormat(lower: lower, upper: upper)
                     // A slowdown reads as the reciprocal factor, so its precision comes from the reciprocal interval.
                     let slowdown = RatioFormat(lower: 1 / upper, upper: 1 / lower)
@@ -554,7 +570,7 @@ private struct ReportBuilder {
                             + "<td class=\"num\">\(interval)</td>"
                             + "<td class=\"num\">\(rounds)</td>"
                             + "<td><span class=\"pill\(lower <= 1 && upper >= 1 ? "" : " strong")\">"
-                            + "\(reading)</span></td></tr>"
+                            + "\(reading)</span>\(warning)\(evidence)</td></tr>"
                     )
                     forest.append([
                         "label": pair,
@@ -620,6 +636,14 @@ private struct ReportBuilder {
         }
 
         headline(result)
+        if let diagnostics = result.timingDiagnostics {
+            body += "<details class=\"evidence\"><summary>Within-worker diagnostics"
+                + diagnosticPills(diagnostics.warnings.map(\.label)) + "</summary>"
+            if result.statistics.diagnostics == nil {
+                body += "<p>Recomputed from raw batches.</p>"
+            }
+            body += noteList(diagnostics.details) + "</details>"
+        }
         let rates = result.workloadTimingRates
         if !rates.isEmpty {
             body += "<p class=\"description\">" + rates.map(escape).joined(separator: " · ") + "</p>"
@@ -1118,6 +1142,10 @@ private func forestSpec(
             ],
         ],
     ]
+}
+
+private func diagnosticPills(_ warnings: [String]) -> String {
+    warnings.map { " <span class=\"pill warn\">\(escape($0))</span>" }.joined()
 }
 
 private func escape(_ value: String) -> String {

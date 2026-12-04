@@ -2,6 +2,11 @@
 
 Turn saved timing and memory evidence into one portable, interactive HTML file.
 
+Timing reports mark benchmarks whose batch times shifted or whose estimate
+is sensitive to one batch. Expand **Within-worker diagnostics** on a benchmark
+card to see the measurements and interval width. Matched comparisons can flag
+a change in the ratio across rounds independently of the member timings.
+
 ## Generate a report
 
 Build the `criterion` executable with `swift build -c release --product criterion`.

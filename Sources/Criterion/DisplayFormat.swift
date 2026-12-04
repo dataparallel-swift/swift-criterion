@@ -234,22 +234,48 @@ package struct TimingDiagnosticTally {
     package let label: String
     package let flagged: Int
     package let assessable: Int
+    package let recomputed: Int
+    private let multipleWorkers: Bool
+
+    init(label: String, flagged: Int, assessable: Int, recomputed: Int, multipleWorkers: Bool) {
+        self.label = label
+        self.flagged = flagged
+        self.assessable = assessable
+        self.recomputed = recomputed
+        self.multipleWorkers = multipleWorkers
+    }
+
+    package var countText: String {
+        let source = recomputed == 0 ? "" : " (recomputed for \(recomputed))"
+        let scope = multipleWorkers ? "workers" : "results"
+        return "\(flagged)/\(assessable) assessable \(scope)\(source)"
+    }
 
     package var text: String {
-        "\(label) in \(flagged)/\(assessable) assessable workers"
+        "\(label) in \(countText)"
     }
 }
 
 package extension BenchmarkDocument.TimingPlacement {
     var diagnosticTallies: [TimingDiagnosticTally] {
-        let diagnostics = records.compactMap { $0.result?.timingDiagnostics }
+        diagnosticTallies(includingUnflagged: false)
+    }
+
+    func diagnosticTallies(includingUnflagged: Bool) -> [TimingDiagnosticTally] {
+        let diagnostics = records.compactMap { record -> (TimingDiagnostics, Bool)? in
+            guard let result = record.result, let evidence = result.timingDiagnostics else { return nil }
+            return (evidence, result.statistics.diagnostics == nil)
+        }
         return TimingDiagnostics.Warning.allCases.compactMap { warning in
-            let flagged = diagnostics.count { $0.warnings.contains(warning) }
-            guard flagged > 0 else { return nil }
+            let assessable = diagnostics.filter { warning.assesses($0.0) }
+            let flagged = assessable.count { $0.0.warnings.contains(warning) }
+            guard flagged > 0 || (includingUnflagged && !assessable.isEmpty) else { return nil }
             return TimingDiagnosticTally(
                 label: warning.label,
                 flagged: flagged,
-                assessable: diagnostics.count { warning.assesses($0) }
+                assessable: assessable.count,
+                recomputed: assessable.count { $0.1 },
+                multipleWorkers: records.count > 1
             )
         }
     }
@@ -261,15 +287,23 @@ package extension BenchmarkDocument {
         let comparisons = Dictionary(uniqueKeysWithValues: comparisons.map { ($0.id, $0) })
         let results = Dictionary(uniqueKeysWithValues: benchmarks.compactMap { row in row.result.map { (row.id, $0) } })
         return Dictionary(uniqueKeysWithValues: timingPlacements.compactMap { placement in
-            let diagnostics = placement.records.compactMap { record -> MatchedRatioDiagnostics? in
-                guard let estimate = estimates[record.id], let comparison = comparisons[estimate.comparisonID]
+            let diagnostics = placement.records.compactMap { record -> (MatchedRatioDiagnostics, Bool)? in
+                guard let estimate = estimates[record.id],
+                      let comparison = comparisons[estimate.comparisonID],
+                      let evidence = estimate.resolvedDiagnostics(
+                          baseline: results[comparison.baselineID], contender: record.result
+                      )
                 else { return nil }
-                return estimate.resolvedDiagnostics(baseline: results[comparison.baselineID], contender: record.result)
+                return (evidence, estimate.diagnostics == nil)
             }
-            let flagged = diagnostics.count(where: \.ratioShifted)
+            let flagged = diagnostics.count { $0.0.ratioShifted }
             guard flagged > 0 else { return nil }
             return (placement.first.id, TimingDiagnosticTally(
-                label: MatchedRatioDiagnostics.warningLabel, flagged: flagged, assessable: diagnostics.count
+                label: MatchedRatioDiagnostics.warningLabel,
+                flagged: flagged,
+                assessable: diagnostics.count,
+                recomputed: diagnostics.count { $0.1 },
+                multipleWorkers: placement.records.count > 1
             ))
         })
     }

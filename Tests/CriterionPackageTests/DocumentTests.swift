@@ -225,25 +225,28 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     #expect(estimate.resolvedDiagnostics(baseline: original, contender: source.benchmarks[1].result) == ratio)
 }
 
-@Test func timingCommandMarksWithinWorkerDiagnosticsInBothViews() throws {
+private func timingDiagnosticFixture(_ shifts: [Int]) throws -> BenchmarkDocument {
     let count = 12
-    let stable = Array(repeating: 100, count: count)
-    let shifted = Array(repeating: 100, count: count / 2) + Array(repeating: 115, count: count / 2)
-    let records = try [stable, shifted].map { slopes in
-        try BenchmarkRecord(result: fixtureResult(
+    let records = try shifts.map { shift in
+        let slopes = Array(repeating: 100, count: count / 2) + Array(repeating: 100 + shift, count: count / 2)
+        return try BenchmarkRecord(result: fixtureResult(
             "shift probe", identity: fixtureWorkerIdentity(), sampleSlopes: slopes, samples: count
         ))
     }
     let references = records.flatMap { record in
         record.result!.samples.indices.map { BenchmarkExecutionReference(benchmarkID: record.id, sampleIndex: $0) }
     }
-    let document = try BenchmarkDocument(
+    return try BenchmarkDocument(
         provenance: provenance(.init()),
         processPolicy: .freshWorkers,
         benchmarks: records,
         executionOrder: references,
-        repeatedUnits: [.init(repetitions: records.map { [$0.id] })]
+        repeatedUnits: shifts.count > 1 ? [.init(repetitions: records.map { [$0.id] })] : nil
     )
+}
+
+@Test func timingCommandMarksWithinWorkerDiagnosticsInBothViews() throws {
+    let document = try timingDiagnosticFixture([0, 15])
     let compact = TimingCommand.render(document)
     #expect(compact.contains("batch times shifted in 1/2 assessable workers"))
     #expect(!compact.contains("early-to-late residual shift"))
@@ -259,10 +262,32 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     #expect(warnings.first?.contains("--detailed") == true)
 }
 
+@Test(arguments: [1, 2])
+func savedComparisonReportsWithinWorkerWarningsOnTheAffectedSide(_ passes: Int) throws {
+    let before = try timingDiagnosticFixture(Array(repeating: 0, count: passes))
+    let after = try timingDiagnosticFixture(Array(repeating: 0, count: passes - 1) + [15])
+    let scope = passes == 1 ? "results" : "workers"
+    let baselineCount = "0/\(passes) assessable \(scope)"
+    let candidateCount = "1/\(passes) assessable \(scope)"
+    let comparison = try BenchmarkRunComparison(baseline: before, candidate: after)
+    let notice = try #require(comparison.rows.first?.notices.first { $0.field == "Within-worker batch times shifted" })
+    #expect(notice.baseline == baselineCount)
+    #expect(notice.candidate == candidateCount)
+    #expect(notice.isWarning)
+
+    let html = try BenchmarkReport.html(
+        baseline: .init(name: "baseline.json", data: before.json()),
+        candidate: .init(name: "candidate.json", data: after.json())
+    )
+    #expect(String(decoding: html, as: UTF8.self).contains(
+        "Within-worker batch times shifted: \(baselineCount) → \(candidateCount)"
+    ))
+}
+
 @Test func timingEnvironmentPlacesSharedAndWorkerSpecificNoticesAtTheirScope() throws {
     func run(quota: UInt64, secondMask: String, secondThrottledPeriods: UInt64) throws -> BenchmarkDocument {
         let workers = try ["first", "second"].map { name in
-            try BenchmarkRecord(result: fixtureResult(name, identity: fixtureWorkerIdentity()))
+            try BenchmarkRecord(result: fixtureResult(name, identity: fixtureWorkerIdentity(), slope: 20))
         }
         let observations = workers.enumerated().map { index, worker in
             func snapshot(_ periods: UInt64) -> TimingEnvironment.Snapshot {
