@@ -92,6 +92,17 @@ private func checkComparison(
     )
     try require(text.hasPrefix("Unpaired comparison"), "comparison output did not start with its explanation")
     try run(executable, ["compare", baseline.path, baseline.path], status: 1, contains: ["same timing run"])
+    let budget = ["--max-slowdown-percent", "5"]
+    let gate = try run(executable, ["compare", baseline.path, candidate.path, "--json"] + budget, status: 3)
+    let verdict = try JSONSerialization.jsonObject(with: Data(gate.utf8)) as! [String: Any]
+    try require(
+        verdict["kind"] as? String == "criterion-comparison-verdict" && verdict["schemaVersion"] as? Int == 1
+            && verdict["status"] as? String == "inconclusive",
+        "timing gate did not emit a versioned inconclusive verdict"
+    )
+    try run(executable, ["compare", baseline.path, baseline.path] + budget, status: 1, contains: ["same timing run"])
+    try run(executable, ["compare", baseline.path, candidate.path, "--json"], status: 64)
+    try run(executable, ["compare", baseline.path, candidate.path, "--max-slowdown-percent=-1"], status: 64)
     try run(executable, ["compare", baseline.path, candidate.path, "--help"], contains: ["USAGE:"])
     try run(
         executable,
@@ -114,6 +125,19 @@ private func checkComparison(
         status: 1,
         contains: ["share no measurement kind"]
     )
+    try run(
+        executable,
+        ["compare", baseline.path, memory.path] + budget,
+        status: 3,
+        contains: ["Baseline: \(baseline.path)", "Candidate: \(memory.path)"]
+    )
+    try run(
+        executable,
+        ["compare", memory.path, memory.path] + budget,
+        status: 1,
+        contains: ["a slowdown budget requires timing evidence"]
+    )
+    try checkTimingGate(executable: executable, directory: directory, original: original)
     let output = directory.appendingPathComponent("comparison.html")
     let flags = ["-o", output.path, "--renderer", renderer]
     try run(executable, ["report", "--compare", baseline.path, memory.path] + flags, status: 1)
@@ -144,6 +168,83 @@ private func checkComparison(
     ])
     try require(String(contentsOf: svg, encoding: .utf8).contains("Baseline time"), "ratio chart axis missing")
     return (baseline, candidate)
+}
+
+private func checkTimingGate(executable: URL, directory: URL, original: Data) throws {
+    func fixture(name: String, slope: Int, unsupported: [String]) throws -> URL {
+        var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
+        var provenance = document["provenance"] as! [String: Any]
+        let parent = freshIdentity(provenance["identity"] as! [String: Any])
+        provenance["identity"] = parent
+        let prototype = (document["benchmarks"] as! [[String: Any]])[0]
+        var result = (prototype["outcome"] as! [String: Any])["result"] as! [String: Any]
+        result.removeValue(forKey: "description")
+        let batches = (result["samples"] as! [[String: Any]]).map { sample in
+            let count = sample["iterations"] as! Int
+            return ["iterations": count, "elapsedNanoseconds": String(slope * count)] as [String: Any]
+        }
+        result["samples"] = batches
+        var statistics = result["statistics"] as! [String: Any]
+        statistics.removeValue(forKey: "diagnostics")
+        var interval = statistics["slopeBootstrap"] as! [String: Any]
+        interval["lower"] = slope
+        interval["upper"] = slope
+        var descriptive = Dictionary(uniqueKeysWithValues:
+            ["mean", "median", "p10", "p25", "p75", "p90"].map { ($0, slope) }
+        )
+        descriptive["count"] = batches.count
+        descriptive["standardDeviation"] = 0
+        statistics["descriptive"] = descriptive
+        statistics["slopeBootstrap"] = interval
+        statistics["regression"] = [
+            "status": "available",
+            "fit": ["slopeNanoseconds": slope, "interceptNanoseconds": 0, "residualSumOfSquares": 0, "rSquared": 1],
+        ]
+        result["statistics"] = statistics
+        let names = ["work"] + unsupported
+        let ids = names.map { _ in (0 ..< 10).map { _ in UUID().uuidString } }
+        document["benchmarks"] = zip(names, ids).flatMap { label, group in
+            group.map { id -> [String: Any] in
+                if label == "work" {
+                    result["id"] = id
+                    result["name"] = label
+                    result["identity"] = freshIdentity(parent)
+                    return ["id": id, "name": label, "outcome": ["status": "measured", "result": result]]
+                }
+                return ["id": id, "name": label, "outcome": ["status": "unsupported", "reason": "fixture"]]
+            }
+        }
+        document["executionOrder"] = ids[0].flatMap { id in
+            batches.indices.map { ["benchmarkID": id, "sampleIndex": $0] as [String: Any] }
+        }
+        document["repeatedUnits"] = ids.map { ["repetitions": $0.map { [$0] }] }
+        document["workerSummaries"] = [[
+            "benchmarkID": ids[0][0], "workerCount": 10, "median": slope, "range": [slope, slope],
+            "interval": [slope, slope], "unavailablePasses": [], "unusualPasses": [],
+        ]]
+        document["provenance"] = provenance
+        document["processPolicy"] = "freshWorkers"
+        document["comparisons"] = []
+        document["comparisonEstimates"] = []
+        document.removeValue(forKey: "timingEnvironment")
+        let path = directory.appendingPathComponent(name)
+        try JSONSerialization.data(withJSONObject: document).write(to: path)
+        return path
+    }
+
+    let before = try fixture(name: "gate-before.json", slope: 100, unsupported: ["GPU"])
+    let after = try fixture(name: "gate-after.json", slope: 115, unsupported: ["GPU", "new"])
+    let args = ["compare", before.path, after.path, "--json", "--max-slowdown-percent"]
+    let pass = try run(executable, args + ["15"])
+    let verdict = try JSONSerialization.jsonObject(with: Data(pass.utf8)) as! [String: Any]
+    let rows = verdict["rows"] as! [[String: Any]]
+    let skipped = verdict["skippedCases"] as! [[String: Any]]
+    try require(
+        verdict["status"] as? String == "pass" && rows.count == 1
+            && skipped.map { $0["reason"] as! String } == ["unsupportedOnBothSides", "candidateOnly"],
+        "timing gate misclassified the exact boundary or skipped cases"
+    )
+    try run(executable, args + ["14"], status: 2, contains: ["Worker interval exceeds the budget"])
 }
 
 private func checkMemoryComparison(

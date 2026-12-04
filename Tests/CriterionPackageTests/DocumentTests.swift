@@ -925,3 +925,185 @@ func schemaOneRequiresProcessPolicyAndOccurrenceIDsAndRejectsOtherVersions() thr
     }
     #expect(throws: (any Error).self) { try JSONDecoder().decode(BenchmarkDocument.self, from: missing) }
 }
+
+@Test func timingGateUsesClosedBudgetBoundaries() throws {
+    let budget = try SlowdownBudget(argument: "15")
+    let limit = 100.0 / 115
+    let boundary = GateVerdict.Timing(budget: budget, speedup: limit, workerSpeedupInterval: limit ... limit)
+    #expect(boundary.verdict == .pass)
+    #expect(boundary.lowerBound == boundary.maximumSlowdownRatio)
+    #expect(boundary.upperBound == boundary.maximumSlowdownRatio)
+    #expect(boundary.slowdownRatio == boundary.maximumSlowdownRatio)
+    #expect(GateVerdict.Timing(budget: budget, workerSpeedupInterval: limit ... 1).verdict == .pass)
+    #expect(GateVerdict.Timing(budget: budget, workerSpeedupInterval: 0.8 ... limit).verdict == .inconclusive)
+    #expect(GateVerdict.Timing(budget: budget, workerSpeedupInterval: 0.8 ... 0.86).verdict == .regression)
+    #expect(GateVerdict.Timing(budget: budget, speedup: 0.8).verdict == .inconclusive)
+
+    let decimal = try SlowdownBudget(argument: "7.49")
+    let exact = 100_000.0 / 107_490
+    let exactlyAtBudget = GateVerdict.Timing(budget: decimal, workerSpeedupInterval: exact ... exact)
+    #expect(exactlyAtBudget.verdict == .pass)
+    #expect(exactlyAtBudget.upperBound == 1.0749)
+}
+
+@Test func timingGatePreservesBudgetPrecisionInTextAndJSON() throws {
+    let budget = try SlowdownBudget(argument: "7.6")
+    let passing = GateVerdict.Timing(
+        budget: budget,
+        speedup: 1 / 1.05,
+        workerSpeedupInterval: (1 / 1.074) ... (1 / 0.93)
+    )
+    #expect(passing.verdict == .pass)
+    #expect(passing.text.contains("Slowdown budget 1.076×"))
+    #expect(passing.text.contains("95% worker CI 0.93–1.07×"))
+    let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(passing))
+    let ratios = try #require(json as? [String: Double])
+    #expect(ratios["maximumSlowdownRatio"] == 1.076)
+
+    let narrowBudget = try SlowdownBudget(argument: "7.49")
+    let crossing = GateVerdict.Timing(
+        budget: narrowBudget,
+        speedup: 1 / 1.2,
+        workerSpeedupInterval: (1 / 1.3) ... (1 / 1.0749512345678912)
+    )
+    #expect(crossing.verdict == .regression)
+    #expect(crossing.text.contains("95% worker CI 1.075–1.30×"))
+
+    let limit = 100.0 / 100.6
+    let faster = limit.nextUp
+    let slower = limit.nextDown
+    let tightBudget = try SlowdownBudget(argument: "0.6")
+    let justWithin = GateVerdict.Timing(budget: tightBudget, workerSpeedupInterval: faster ... faster)
+    #expect(justWithin.verdict == .pass)
+    #expect(try #require(justWithin.upperBound) < justWithin.maximumSlowdownRatio)
+    let justBeyond = GateVerdict.Timing(budget: tightBudget, workerSpeedupInterval: slower ... slower)
+    #expect(justBeyond.verdict == .regression)
+    let regressionJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(justBeyond))
+    let regressionRatios = try #require(regressionJSON as? [String: Double])
+    #expect(try #require(regressionRatios["lowerBound"]) > justBeyond.maximumSlowdownRatio)
+}
+
+@Test func slowdownBudgetAcceptsExistingFiniteNonnegativeInputs() throws {
+    let exponential = try SlowdownBudget(argument: "+7.6e0")
+    #expect(exponential.maximumSlowdownRatio == 1.076)
+    let hexadecimal = try SlowdownBudget(argument: "0x1.ep2")
+    #expect(hexadecimal.maximumSlowdownRatio == 1.075)
+    let large = try SlowdownBudget(argument: "1e150")
+    #expect(large.maximumSlowdownRatio == 1e148)
+    #expect(large.minimumSpeedup == 1e-148)
+    let tiny = try SlowdownBudget(argument: "1e-150")
+    #expect(tiny.maximumSlowdownRatio == 1)
+    #expect(tiny.minimumSpeedup == 1)
+    for invalid in ["inf", "-1"] {
+        #expect(throws: (any Error).self) { try SlowdownBudget(argument: invalid) }
+    }
+}
+
+@Test func timingGateRequiresEligibleWorkersAndKnownCompatibleConditions() throws {
+    func run(
+        _ slope: Int,
+        name: String = "case",
+        workers: Int = 10,
+        quota: UInt64? = nil,
+        samples: Int = 4,
+        observeWithoutQuota: Bool = false
+    ) throws -> BenchmarkDocument {
+        let records = try (1 ... workers).map { _ in
+            try BenchmarkRecord(result: fixtureResult(
+                name,
+                identity: fixtureWorkerIdentity(),
+                slope: slope,
+                samples: samples
+            ))
+        }
+        let environment = if quota != nil || observeWithoutQuota {
+            records.map { record in
+                let cgroup = TimingEnvironment.Cgroup(
+                    effectiveCPUList: .known("0-3"),
+                    groups: [.init(
+                        id: .init(device: 1, inode: 2),
+                        cpuQuota: quota.map { .known(.init(quotaMicroseconds: $0, periodMicroseconds: 100_000)) }
+                            ?? .unavailable(reason: "fixture"),
+                        throttling: .known(.init(periods: 0, microseconds: 0))
+                    )],
+                    ancestorsMayBeHidden: false
+                )
+                let snapshot = TimingEnvironment.Snapshot(linux: .init(
+                    sampledThreadCPUList: .known("0-3"), cgroup: .known(cgroup)
+                ))
+                return TimingEnvironment(identity: record.result!.identity, before: snapshot, after: snapshot)
+            }
+        } else {
+            nil as [TimingEnvironment]?
+        }
+        return try BenchmarkDocument(
+            provenance: provenance(.init()),
+            processPolicy: .freshWorkers,
+            benchmarks: records,
+            executionOrder: records.flatMap { record in
+                record.result!.samples.indices.map { .init(benchmarkID: record.id, sampleIndex: $0) }
+            },
+            repeatedUnits: workers > 1 ? [.init(repetitions: records.map { [$0.id] })] : nil,
+            timingEnvironment: environment
+        )
+    }
+
+    let baseline = try run(100, quota: 100_000)
+    let budgets = try ComparisonBudgets.parse(["--max-slowdown-percent", "5"])
+    func check(_ candidate: BenchmarkDocument, against reference: BenchmarkDocument? = nil) throws -> GateVerdict {
+        try GateVerdict(
+            comparison: SavedRunComparison(
+                baseline: .init(name: "baseline.json", data: (reference ?? baseline).json()),
+                candidate: .init(name: "candidate.json", data: candidate.json()),
+                timingGate: true
+            ),
+            budgets: budgets,
+            baseline: "baseline.json",
+            candidate: "candidate.json"
+        )
+    }
+
+    let withinBudget = try check(run(105, observeWithoutQuota: true))
+    #expect(withinBudget.status == .pass)
+    #expect(withinBudget.rows.first?.timing.upperBound == 1.05)
+    #expect(withinBudget.rows.first?.warnings.contains { $0.contains("CPU quotas") } == true)
+    #expect(withinBudget.warnings.isEmpty)
+    let regression = try check(run(107, quota: 100_000))
+    #expect(regression.status == .regression)
+    #expect(regression.rows.first?.timing.slowdownRatio == 1.07)
+    let quotaChanged = try check(run(110, quota: 50000))
+    #expect(quotaChanged.status == .inconclusive)
+    #expect(quotaChanged.rows.first?.reason.contains("Visible cgroup CPU quotas") == true)
+    let parametersChanged = try check(run(100, samples: 8))
+    #expect(parametersChanged.status == .inconclusive)
+    #expect(parametersChanged.rows.first?.reason.contains("Sample count") == true)
+    #expect(try check(run(100, workers: 9)).status == .inconclusive)
+    #expect(try check(run(100, workers: 1)).rows.first?.timing.lowerBound == nil)
+    let missing = try check(run(100, name: "added"))
+    #expect(missing.status == .inconclusive)
+    #expect(missing.rows.map(\.benchmark) == ["case"])
+    #expect(missing.rows.first?.reason == "Candidate: absent")
+    #expect(missing.skippedCases.map(\.benchmark) == ["added"])
+    #expect(missing.skippedCases.map(\.reason) == [.candidateOnly])
+    func unsupported() throws -> BenchmarkDocument {
+        try .sequential(provenance: provenance(.init()), benchmarks: [
+            .init(unsupported: "case", reason: "fixture"),
+        ])
+    }
+    let oneSided = try check(unsupported())
+    #expect(oneSided.status == .inconclusive && oneSided.rows.count == 1)
+    let allSkipped = try check(unsupported(), against: unsupported())
+    #expect(allSkipped.status == .inconclusive)
+    #expect(allSkipped.rows.map(\.reason) == ["No eligible timing cases to evaluate"])
+    #expect(allSkipped.rows.first?.benchmark == nil)
+    #expect(allSkipped.skippedCases.map(\.reason) == [.unsupportedOnBothSides])
+
+    let missingEnvironment = try check(run(105))
+    #expect(missingEnvironment.warnings == ["Timing environment: recorded → unrecorded"])
+    #expect(missingEnvironment.rows.first?.warnings.contains { $0.contains("CPU quotas") } == false)
+
+    let raw = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(regression)) as? [String: Any])
+    #expect(raw["kind"] as? String == "criterion-comparison-verdict")
+    #expect(raw["schemaVersion"] as? Int == 1)
+    #expect(raw["status"] as? String == "regression")
+}

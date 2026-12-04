@@ -129,6 +129,19 @@ package struct RatioFormat: Sendable {
         distinctText(ratio, decimals)
     }
 
+    /// Increase precision when a ratio would appear on the wrong side of a limit.
+    package func callAsFunction(_ ratio: Double, relativeTo limit: Double) -> String {
+        if ratio == limit { return String(limit) }
+        let below = ratio < limit
+        for precision in decimals ... max(decimals, maximumDistinctDecimals) {
+            let text = distinctText(ratio, precision)
+            if let rounded = Double(text), below ? rounded < limit : rounded > limit {
+                return text
+            }
+        }
+        return String(ratio)
+    }
+
     /// An estimate in this format, without the multiplication sign.
     package func estimate(_ ratio: Double) -> String {
         distinctText(ratio, distinctDecimals(ratio, from: max(decimals, significantDecimals(ratio))))

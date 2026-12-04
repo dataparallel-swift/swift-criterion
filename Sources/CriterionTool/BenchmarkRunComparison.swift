@@ -27,6 +27,16 @@ struct BenchmarkRunComparison: Sendable {
         let candidate: String
         /// Whether the evidence warrants caution when interpreting the ratio.
         let isWarning: Bool
+        /// A known incompatibility for a regression gate.
+        let blocksGate: Bool
+
+        init(field: String, baseline: String, candidate: String, isWarning: Bool, blocksGate: Bool = false) {
+            self.field = field
+            self.baseline = baseline
+            self.candidate = candidate
+            self.isWarning = isWarning
+            self.blocksGate = blocksGate
+        }
 
         /// Known values only produce a notice when they differ, so equal sides are
         /// the same unknown in both runs.
@@ -55,18 +65,20 @@ struct BenchmarkRunComparison: Sendable {
         let baselineInterval: ClosedRange<Double>?
         let candidateInterval: ClosedRange<Double>?
         let workerLevel: Bool
+        let gateExclusion: GateVerdict.SkipReason?
     }
 
     /// Rows ordered by label. Duplicate matching identities produce an ambiguous row.
     let rows: [Row]
     /// Differences and unknowns in the recorded run environments.
     let notices: [Notice]
+    let missingEnvironmentObservation: Notice?
 
     /// Compares unique keys or qualified names from distinct validated timing runs.
     /// Environment differences produce notices, so intentional changes such as
     /// a compiler upgrade can be compared directly.
     /// - Throws: If both documents identify the same run or use different methods.
-    init(baseline: BenchmarkDocument, candidate: BenchmarkDocument) throws {
+    init(baseline: BenchmarkDocument, candidate: BenchmarkDocument, timingGate: Bool = false) throws {
         guard baseline.method == candidate.method else {
             throw BenchmarkPlotError("timing measurement methods differ")
         }
@@ -78,6 +90,16 @@ struct BenchmarkRunComparison: Sendable {
 
         let baselineEnvironment = baseline.timingEnvironment ?? []
         let candidateEnvironment = candidate.timingEnvironment ?? []
+        missingEnvironmentObservation = if baselineEnvironment.isEmpty || candidateEnvironment.isEmpty {
+            .init(
+                field: "Timing environment",
+                baseline: baselineEnvironment.isEmpty ? "unrecorded" : "recorded",
+                candidate: candidateEnvironment.isEmpty ? "unrecorded" : "recorded",
+                isWarning: true
+            )
+        } else {
+            nil
+        }
         let runEnvironment = Self.environmentNotices(baselineEnvironment, candidateEnvironment, sharedOnly: true)
         let sharedFields = Set(runEnvironment.map(\.field))
         let baselineByWorker = Dictionary(uniqueKeysWithValues: baselineEnvironment.map { ($0.identity, $0) })
@@ -91,11 +113,14 @@ struct BenchmarkRunComparison: Sendable {
                 candidate: match.candidate,
                 baselineEnvironment: baselineByWorker,
                 candidateEnvironment: candidateByWorker,
-                sharedEnvironmentFields: sharedFields
+                sharedEnvironmentFields: sharedFields,
+                includeUnrecordedEnvironment: timingGate && !baselineEnvironment.isEmpty && !candidateEnvironment.isEmpty
             )
         }
         var process = Notices()
-        process.difference("Process policy", baseline.processPolicy.rawValue, candidate.processPolicy.rawValue)
+        process.difference(
+            "Process policy", baseline.processPolicy.rawValue, candidate.processPolicy.rawValue, blocksGate: true
+        )
         process.difference("Timing passes", baseline.workerRepetitions, candidate.workerRepetitions)
         notices = process.values + provenanceDifferences(baseline.provenance, candidate.provenance) + runEnvironment
     }
@@ -106,7 +131,8 @@ struct BenchmarkRunComparison: Sendable {
         candidate: [BenchmarkDocument.TimingPlacement],
         baselineEnvironment: [BenchmarkRunIdentity: TimingEnvironment],
         candidateEnvironment: [BenchmarkRunIdentity: TimingEnvironment],
-        sharedEnvironmentFields: Set<String>
+        sharedEnvironmentFields: Set<String>,
+        includeUnrecordedEnvironment: Bool
     ) -> Row {
         if baseline.count > 1 || candidate.count > 1 {
             return Row(
@@ -119,7 +145,8 @@ struct BenchmarkRunComparison: Sendable {
                 notices: [],
                 baselineInterval: nil,
                 candidateInterval: nil,
-                workerLevel: false
+                workerLevel: false,
+                gateExclusion: baseline.isEmpty ? .candidateOnly : nil
             )
         }
         let before = baseline.first
@@ -136,7 +163,8 @@ struct BenchmarkRunComparison: Sendable {
         }
         let workerNotices = environmentNotices(
             before?.records.compactMap { $0.result.flatMap { baselineEnvironment[$0.identity] } } ?? [],
-            after?.records.compactMap { $0.result.flatMap { candidateEnvironment[$0.identity] } } ?? []
+            after?.records.compactMap { $0.result.flatMap { candidateEnvironment[$0.identity] } } ?? [],
+            includeUnrecorded: includeUnrecordedEnvironment && before != nil && after != nil
         ).filter { !sharedEnvironmentFields.contains($0.field) }
         let notices = workloadChanges + collectionNotices(before, after) + workerNotices
             + timingDiagnosticNotices(before, after)
@@ -177,6 +205,13 @@ struct BenchmarkRunComparison: Sendable {
             ].compactMap { $0 }.joined(separator: " · ")
         }
 
+        let gateExclusion: GateVerdict.SkipReason? = if before == nil {
+            .candidateOnly
+        } else if before?.first.unsupportedReason != nil, after?.first.unsupportedReason != nil {
+            .unsupportedOnBothSides
+        } else {
+            nil
+        }
         return Row(
             name: name,
             baselineNanoseconds: baselineNS,
@@ -187,7 +222,8 @@ struct BenchmarkRunComparison: Sendable {
             notices: notices,
             baselineInterval: before?.displayInterval,
             candidateInterval: after?.displayInterval,
-            workerLevel: workerLevel
+            workerLevel: workerLevel,
+            gateExclusion: gateExclusion
         )
     }
 
@@ -231,7 +267,7 @@ struct BenchmarkRunComparison: Sendable {
         let b = after.first
         notices.difference("Workload description", a.description ?? "unrecorded", b.description ?? "unrecorded")
         if let a = a.result, let b = b.result {
-            notices.difference("Execution mode", a.execution.rawValue, b.execution.rawValue)
+            notices.difference("Execution mode", a.execution.rawValue, b.execution.rawValue, blocksGate: true)
             notices.difference(
                 "First batch OS thread", before.workerEvidence { $0.firstBatchThread.rawValue },
                 after.workerEvidence { $0.firstBatchThread.rawValue }
@@ -243,12 +279,12 @@ struct BenchmarkRunComparison: Sendable {
             )
             let x = a.configuration
             let y = b.configuration
-            notices.difference("Sample count", x.samples, y.samples)
-            notices.difference("Warmup operations", x.warmupIterations, y.warmupIterations)
-            notices.difference("Calibration threshold (ns)", x.targetSampleNanoseconds, y.targetSampleNanoseconds)
-            notices.difference("Calibration batch limit", x.maximumCalibrationBatches, y.maximumCalibrationBatches)
-            notices.difference("Batch iteration limit", x.maximumIterationsPerBatch, y.maximumIterationsPerBatch)
-            notices.difference("Batch multipliers", x.batchMultipliers, y.batchMultipliers)
+            notices.difference("Sample count", x.samples, y.samples, blocksGate: true)
+            notices.difference("Warmup operations", x.warmupIterations, y.warmupIterations, blocksGate: true)
+            notices.difference("Calibration threshold (ns)", x.targetSampleNanoseconds, y.targetSampleNanoseconds, blocksGate: true)
+            notices.difference("Calibration batch limit", x.maximumCalibrationBatches, y.maximumCalibrationBatches, blocksGate: true)
+            notices.difference("Batch iteration limit", x.maximumIterationsPerBatch, y.maximumIterationsPerBatch, blocksGate: true)
+            notices.difference("Batch multipliers", x.batchMultipliers, y.batchMultipliers, blocksGate: true)
         }
         let unusual = [before, after].map { placement in
             placement.summary?.unusualPasses.map(String.init).joined(separator: ", ") ?? ""
@@ -267,7 +303,8 @@ struct BenchmarkRunComparison: Sendable {
     private static func environmentNotices(
         _ before: [TimingEnvironment],
         _ after: [TimingEnvironment],
-        sharedOnly: Bool = false
+        sharedOnly: Bool = false,
+        includeUnrecorded: Bool = false
     ) -> [Notice] {
         guard !before.isEmpty || !after.isEmpty else { return [] }
 
@@ -306,11 +343,15 @@ struct BenchmarkRunComparison: Sendable {
         let a = settings(before)
         let b = settings(after)
         var notices = Notices()
-        for field in a.keys.sorted() {
-            guard let baseline = a[field], let candidate = b[field] else { continue }
-            notices.difference(
-                field, baseline.sorted().joined(separator: "; "), candidate.sorted().joined(separator: "; ")
-            )
+        for field in Set(a.keys).union(b.keys).sorted() {
+            let baseline = a[field]?.sorted().joined(separator: "; ")
+            let candidate = b[field]?.sorted().joined(separator: "; ")
+            if !includeUnrecorded, baseline == nil || candidate == nil { continue }
+            let blocksGate = switch field {
+            case "Sampled thread CPU list", "Cgroup effective CPU list", "Visible cgroup CPU quotas", "Low Power Mode": true
+            default: false
+            }
+            notices.difference(field, baseline, candidate, blocksGate: blocksGate)
         }
         let baselineWarnings = warningCounts(before)
         let candidateWarnings = warningCounts(after)
@@ -352,12 +393,12 @@ private extension BenchmarkDocument.TimingPlacement {
 
 func provenanceDifferences(_ a: BenchmarkProvenance, _ b: BenchmarkProvenance) -> [BenchmarkRunComparison.Notice] {
     var notices = Notices()
-    notices.difference("Operating system", a.operatingSystem, b.operatingSystem)
-    notices.difference("Architecture", a.architecture, b.architecture)
-    notices.difference("Logical processors", a.logicalProcessorCount, b.logicalProcessorCount)
-    notices.evidence("Processor model", a.processorModel, b.processorModel)
-    notices.evidence("Toolchain", a.toolchain, b.toolchain)
-    notices.evidence("Build configuration", a.buildConfiguration, b.buildConfiguration)
+    notices.difference("Operating system", a.operatingSystem, b.operatingSystem, blocksGate: true)
+    notices.difference("Architecture", a.architecture, b.architecture, blocksGate: true)
+    notices.difference("Logical processors", a.logicalProcessorCount, b.logicalProcessorCount, blocksGate: true)
+    notices.evidence("Processor model", a.processorModel, b.processorModel, blocksGate: true)
+    notices.evidence("Toolchain", a.toolchain, b.toolchain, blocksGate: true)
+    notices.evidence("Build configuration", a.buildConfiguration, b.buildConfiguration, blocksGate: true)
     for key in Set(a.environment.keys).union(b.environment.keys).sorted() {
         notices.difference("Environment \(key)", a.environment[key], b.environment[key])
     }
@@ -375,18 +416,26 @@ func provenanceDifferences(_ a: BenchmarkProvenance, _ b: BenchmarkProvenance) -
 struct Notices {
     var values: [BenchmarkRunComparison.Notice] = []
 
-    mutating func difference<T: Equatable>(_ field: String, _ a: T?, _ b: T?, isWarning: Bool = true) {
+    mutating func difference<T: Equatable>(
+        _ field: String, _ a: T?, _ b: T?, isWarning: Bool = true, blocksGate: Bool = false
+    ) {
         guard a != b else { return }
         let baseline = a.map { String(describing: $0) } ?? "unrecorded"
         let candidate = b.map { String(describing: $0) } ?? "unrecorded"
-        append(field, baseline, candidate, isWarning)
+        values.append(.init(
+            field: field, baseline: baseline, candidate: candidate,
+            isWarning: isWarning, blocksGate: blocksGate && a != nil && b != nil
+        ))
     }
 
-    mutating func evidence(_ field: String, _ a: BenchmarkEvidence?, _ b: BenchmarkEvidence?, isWarning: Bool = true) {
+    mutating func evidence(
+        _ field: String, _ a: BenchmarkEvidence?, _ b: BenchmarkEvidence?,
+        isWarning: Bool = true, blocksGate: Bool = false
+    ) {
         if case let .known(x) = a, case let .known(y) = b {
-            difference(field, x, y, isWarning: isWarning)
+            difference(field, x, y, isWarning: isWarning, blocksGate: blocksGate)
         } else {
-            append(field, evidenceText(a), evidenceText(b), isWarning)
+            values.append(.init(field: field, baseline: evidenceText(a), candidate: evidenceText(b), isWarning: isWarning))
         }
     }
 
@@ -396,10 +445,6 @@ struct Notices {
         case let .unavailable(reason): "unavailable (\(reason))"
         case nil: "unrecorded"
         }
-    }
-
-    private mutating func append(_ field: String, _ a: String, _ b: String, _ warning: Bool) {
-        values.append(.init(field: field, baseline: a, candidate: b, isWarning: warning))
     }
 }
 

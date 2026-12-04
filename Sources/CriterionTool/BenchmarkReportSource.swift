@@ -116,18 +116,21 @@ struct SavedRunComparison {
     let sections: [Section]
     let missingEvidence: String?
 
-    init(baseline: BenchmarkReportSource, candidate: BenchmarkReportSource) throws {
+    init(
+        baseline: BenchmarkReportSource, candidate: BenchmarkReportSource,
+        allowMissingEvidence: Bool = false, timingGate: Bool = false
+    ) throws {
         if let source = [baseline, candidate].first(where: { $0.timingRecovery != nil }) {
             throw BenchmarkPlotError("\(source.name): saved-run comparison requires complete timing results")
         }
         var sections: [Section] = []
         if let a = baseline.timing, let b = candidate.timing {
-            try sections.append(.timing(a, b, BenchmarkRunComparison(baseline: a, candidate: b)))
+            try sections.append(.timing(a, b, BenchmarkRunComparison(baseline: a, candidate: b, timingGate: timingGate)))
         }
         if let a = baseline.memory, let b = candidate.memory {
             try sections.append(.memory(a, b, MemoryRunComparison(baseline: a, candidate: b)))
         }
-        guard !sections.isEmpty else {
+        guard allowMissingEvidence || !sections.isEmpty else {
             throw BenchmarkPlotError(
                 "baseline and candidate share no measurement kind; provide timing or memory evidence on both sides"
             )

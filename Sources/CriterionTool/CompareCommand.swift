@@ -31,17 +31,29 @@ struct CompareCommand: ParsableCommand {
     @Argument(help: .init("Candidate results.", valueName: "candidate.json"), completion: .file(extensions: ["json"]))
     var candidate: String
 
+    @OptionGroup var budgets: ComparisonBudgets
+
+    @Flag(help: "Write only the versioned gate verdict as JSON. Requires a budget.")
+    var json = false
+
     func validate() throws {
         guard !baseline.isEmpty, !candidate.isEmpty else { throw ValidationError("Provide two nonempty input paths.") }
+        guard !json || budgets.isEnabled else { throw ValidationError("--json requires a comparison budget.") }
     }
 
     func run() throws {
+        let status: GateVerdict.Status?
         do {
-            try compareRuns(baseline: baseline, candidate: candidate)
+            status = try compareRuns(self)
         } catch {
             let message = "criterion compare: " + terminalText(String(describing: error))
             FileHandle.standardError.write(Data((message + "\n").utf8))
             throw ExitCode.failure
+        }
+        switch status {
+        case .regression: throw ExitCode(2)
+        case .inconclusive: throw ExitCode(3)
+        case .pass, nil: break
         }
     }
 }
@@ -85,13 +97,32 @@ private func printTable(_ headers: [String], _ rows: [[String]], notesColumn: Bo
     }
 }
 
-private func compareRuns(baseline baselinePath: String, candidate candidatePath: String) throws {
+private func compareRuns(_ options: CompareCommand) throws -> GateVerdict.Status? {
+    let baselinePath = options.baseline
+    let candidatePath = options.candidate
     let baseline = try BenchmarkReportSource.read(from: URL(fileURLWithPath: baselinePath))
     let candidate = try BenchmarkReportSource.read(from: URL(fileURLWithPath: candidatePath))
-    let comparison = try SavedRunComparison(baseline: baseline, candidate: candidate)
+    try options.budgets.validateEvidence(baseline: baseline, candidate: candidate)
+    let comparison = try SavedRunComparison(
+        baseline: baseline, candidate: candidate,
+        allowMissingEvidence: options.budgets.isEnabled, timingGate: options.budgets.maxSlowdownPercent != nil
+    )
+    let verdict = options.budgets.isEnabled ? GateVerdict(
+        comparison: comparison, budgets: options.budgets, baseline: baselinePath, candidate: candidatePath
+    ) : nil
+    if options.json, let verdict {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(verdict) + Data("\n".utf8))
+        return verdict.status
+    }
     if let missing = comparison.missingEvidence {
         print("Warning: " + missing)
         print()
+    }
+    if comparison.sections.isEmpty {
+        print("Baseline: " + terminalText(baselinePath))
+        print("Candidate: " + terminalText(candidatePath))
     }
     for (index, section) in comparison.sections.enumerated() {
         if index > 0 { print() }
@@ -124,6 +155,21 @@ private func compareRuns(baseline baselinePath: String, candidate candidatePath:
             }
         }
     }
+    if let verdict {
+        print()
+        print("Gate: \(verdict.status.rawValue)")
+        for warning in verdict.warnings {
+            print("  Warning: " + terminalText(warning))
+        }
+        for skipped in verdict.skippedCases {
+            print("  Skipped: \(terminalText(skipped.benchmark)) · \(skipped.kind) · \(skipped.reason.text)")
+        }
+        for row in verdict.rows {
+            let label = row.benchmark.map { "\(terminalText($0)) · " } ?? ""
+            print("  \(label)\(row.metric.label) · \(row.status.rawValue) · \(row.evidenceText) · \(terminalText(row.reason))")
+        }
+    }
+    return verdict?.status
 }
 
 private func printNotices(_ notices: [BenchmarkRunComparison.Notice]) {
