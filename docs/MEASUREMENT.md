@@ -243,3 +243,34 @@ and the interval stays unavailable.
 derived analysis against the raw observations. The [result model](RESULTS.md)
 explains the versioned provenance envelope and comparison eligibility. Equal
 array positions or seeds do not establish paired observations.
+
+
+## Within-worker diagnostics
+
+Fit residuals use centered integer coordinates, like the regression. Dividing
+each residual by its operation count and the positive fitted slope puts the
+deviation on a relative per-operation scale. A change in fixed overhead can
+still move those residuals, particularly for smaller batches. The early-to-late
+measure describes a shift in batch times over sample order. It does not isolate
+operation-cost drift or convert sample order to elapsed time.
+
+The first and last halves use equal numbers of complete multiplier blocks,
+with at least two blocks on each side. The early and late medians omit any
+incomplete final block and unmatched middle block. All batches still inform
+the fit and the per-multiplier centering for matched ratios. The balanced
+split limits the effect of isolated stalls on the medians. A burst confined to the middle can escape both the median shift
+and the influence warning. Use the sample-order plot to inspect those cases.
+
+The single-batch sensitivity uses the OLS deletion identity. For centered
+count `x`, elapsed residual `e`, count sum of squares `Sxx` and leverage `h`,
+omitting the batch changes the slope by `-e * x / (Sxx * (1 - h))`. The
+diagnostic reports the maximum absolute relative change if each omitted batch
+leaves an identifiable fit. A disturbance spread across batches can move the
+estimate more than any individual omission suggests.
+
+Matched comparisons apply the same balanced split to log ratios after
+subtracting the median at each multiplier. A change that affects both members
+proportionally in every round cancels. Differing execution conditions within
+a round can still affect that ratio. Member timing warnings and ratio drift
+describe separate observations. None of these diagnostics changes the OLS
+estimate, ratio estimate, bootstrap interval or collection schedule.

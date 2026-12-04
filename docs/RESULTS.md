@@ -173,6 +173,36 @@ the configured bootstrap seed and count. It is not a ratio of OLS slopes. Any
 zero elapsed batch makes this comparison unavailable; invalid rounds are not
 silently dropped.
 
+## Within-worker timing diagnostics
+
+A positive timing fit records optional `statistics.diagnostics` with
+`method: "balanced-residuals-v1"` and `policy: "timing-warnings-v1"`.
+`relativeBatchShift` is the signed early-to-late median shift in fitted
+residuals per operation, divided by the fitted slope. An absolute shift of at
+least 0.04 records `batchTimesShifted`. `maximumRelativeSlopeChange` records
+the largest relative change under a single-batch deletion and warns
+`influentialBatch` at 0.03. Unavailable measures are omitted.
+`relativeIntervalWidth` is the full interval width divided by the slope.
+`mildOutliers` counts residuals beyond the 1.5 IQR fences excluding those
+counted by `severeOutliers` beyond the 3 IQR fences. Interval width and outlier
+counts are descriptive. Validation permits a different classification for a
+batch within floating-point tolerance of an outlier fence.
+
+An eligible `comparisonEstimates[].diagnostics` records
+`method: "balanced-log-ratios-v1"` under the same policy.
+`logRatioShift` is the difference of the late and early median centered
+log ratios. `ratioShifted` is true if the absolute log change reaches
+`log(1.03)`. This requires enough complete matched rounds and an available
+ratio. Older readable documents can derive the same diagnostics from raw
+observations. The reader checks stored numbers against the evidence within
+floating-point tolerance. It checks stored warnings against the recorded
+numbers and policy.
+
+Warnings are advisory within a process. A quiet diagnostic can miss a uniform
+slowdown or a transient disturbance. The interval quantifies uncertainty about
+a pooled estimate, while a shift describes change across the observed batches.
+See the [calculation and its limits](MEASUREMENT.md#within-worker-diagnostics).
+
 ## Process diagnostics
 
 The standalone schema-1 `criterion-diagnostics` document has collection
@@ -335,9 +365,10 @@ schedule, checks operation counts, and recomputes descriptive statistics, OLS
 and bootstrap analysis. Document construction/decoding additionally checks
 occurrence identities, timeline coverage, rounds and derived comparisons.
 Floating estimates allow a small tolerance for target/toolchain rounding, as
-specified by `BenchmarkResult.validate()`; statuses, counts and budgets must
-match exactly. Decoding therefore costs analysis work, including bootstrap
-resampling. Standalone statistic fragments provide structural Codable decoding;
+specified by `BenchmarkResult.validate()`. The outlier fence rule is
+described under [within-worker diagnostics](#within-worker-timing-diagnostics).
+Decoding therefore costs analysis work, including bootstrap resampling.
+Standalone statistic fragments provide structural Codable decoding;
 the result/document boundaries own consistency checks. Inputs are evidence
 files, not a resource-limited parser for hostile payloads.
 
@@ -353,8 +384,9 @@ This is atomic publication, not a power-loss durability guarantee.
 
 `BenchmarkDocument.preflightWrite(to:overwrite:)` tests destination policy and
 creates/removes a probe in the parent directory using the selected publication
-operation. Both collector CLIs perform this check before setup. The check does not reserve the destination:
-space, permissions and directory contents may change during collection.
+operation. Both collector CLIs perform this check before setup. The check does
+not reserve the destination: space, permissions and directory contents may
+change during collection.
 Preflight and publication failures carry the requested URL in
 `BenchmarkPublicationError`.
 

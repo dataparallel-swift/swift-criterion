@@ -161,3 +161,108 @@ func configurationAndObservationDecodingCannotBypassValidation() throws {
         )
     }
 }
+
+@Test
+func timingDiagnosticsSeparateBatchShiftFromInfluence() throws {
+    let levels = Array(repeating: [1, 5, 3, 2, 4], count: 8).flatMap { $0 }
+    let counts = levels.enumerated().map { index, count in
+        (count, UInt64(count * 10000 + 5000 + (index < 20 ? 0 : count * 800)))
+    }
+    let stable = try BenchmarkStatistics.analyze(observations(levels.map { ($0, UInt64($0 * 20000 + 5000)) }))
+    #expect(stable.diagnostics?.relativeBatchShift == 0)
+    #expect(stable.diagnostics?.warnings == [])
+
+    let shifted = try BenchmarkStatistics.analyze(observations(counts))
+    let diagnostics = try #require(shifted.diagnostics)
+    #expect(diagnostics.relativeBatchShift.map { $0 > 0.07 } == true)
+    #expect(diagnostics.relativeIntervalWidth != nil)
+    #expect(diagnostics.warnings == [.batchTimesShifted])
+
+    var stalled = levels.map { ($0, UInt64($0 * 10000)) }
+    stalled[1].1 += 30000
+    let spike = try BenchmarkStatistics.analyze(observations(stalled))
+    let influence = try #require(spike.diagnostics)
+    #expect(influence.warnings == [.influentialBatch])
+    #expect(influence.severeOutliers == 1)
+    let slope = try #require(spike.regression.fit?.slopeNanoseconds)
+    #expect(try abs(#require(influence.maximumRelativeSlopeChange) - (slope - 10000) / slope) < 1e-12)
+
+    let short = try BenchmarkStatistics.analyze(observations([(1, 5), (1, 6), (2, 10)]))
+    #expect(short.diagnostics?.relativeBatchShift == nil)
+    #expect(short.diagnostics?.maximumRelativeSlopeChange == nil)
+    #expect(short.diagnostics?.warnings == [])
+}
+
+@Test
+func matchedRatioDiagnosticsAccountForMultiplierAndSharedSlowdown() throws {
+    let levels = Array(repeating: [1, 3, 2], count: 6).flatMap { $0 } + [1]
+    let baseline = levels.map { Double($0 + 1) }
+    let shared = levels.enumerated().map { $0 < 9 ? Double($1 + 1) : 1.2 * Double($1 + 1) }
+    let ratios = zip(shared, baseline).map { $0 / $1 }
+    let stable = try #require(MatchedRatioDiagnostics.analyze(baseline, multipliers: levels))
+    #expect(!stable.ratioShifted)
+    let shift = try #require(MatchedRatioDiagnostics.analyze(ratios, multipliers: levels))
+    #expect(shift.ratioShifted)
+    #expect(abs(shift.logRatioShift - log(1.2)) < 1e-12)
+    #expect(MatchedRatioDiagnostics.analyze([1, 2, 1, 2], multipliers: [1, 2, 1, 2]) == nil)
+    #expect(MatchedRatioDiagnostics.analyze(Array(ratios.prefix(8)), multipliers: levels) == nil)
+}
+
+@Test func savedTimingWarningClassificationUsesRecordedNumbers() throws {
+    let samples = try observations([(1, 10), (2, 20)])
+    let regression = try BenchmarkStatistics.analyze(samples, configuration: .standard).regression
+    func timing(_ shift: Double, warnings: [TimingDiagnostics.Warning]) -> TimingDiagnostics {
+        .init(
+            method: .balancedResidualsV1, policy: .timingWarningsV1, relativeBatchShift: shift,
+            maximumRelativeSlopeChange: nil, relativeIntervalWidth: nil, mildOutliers: 0, severeOutliers: 0,
+            warnings: warnings
+        )
+    }
+    let timingRecorded = timing(0.04, warnings: [.batchTimesShifted])
+    let timingRecomputed = timing(0.04.nextDown, warnings: [])
+    #expect(timingRecorded.agrees(with: timingRecomputed, samples: samples, regression: regression))
+    #expect(!timing(0.04, warnings: []).agrees(with: timingRecomputed, samples: samples, regression: regression))
+
+    func ratio(_ shift: Double, shifted: Bool) -> MatchedRatioDiagnostics {
+        .init(method: .balancedLogRatiosV1, policy: .timingWarningsV1, logRatioShift: shift, ratioShifted: shifted)
+    }
+    let boundary = 0.02955880224154443
+    let ratioRecorded = ratio(boundary, shifted: true)
+    let ratioRecomputed = ratio(boundary.nextDown, shifted: false)
+    #expect(ratioRecorded.agrees(with: ratioRecomputed))
+    #expect(!ratio(boundary, shifted: false).agrees(with: ratioRecomputed))
+}
+
+@Test func savedOutlierCountsAllowRoundingOnlyAtFences() throws {
+    // Residuals are symmetric at each level, leaving an exact slope of 128.
+    // The quartiles are ±1/128. Points at ±4/128 and ±7/128 are on the fences.
+    let firstLevel = [-7, -4, -1, -1, 1, 1, 4, 7]
+    let secondLevel = [-1, -1, -1, -1, 1, 1, 1, 1]
+    let samples = try observations(
+        firstLevel.map { (1, UInt64(128 + $0)) }
+            + secondLevel.map { (2, UInt64(2 * (128 + $0))) }
+    )
+    let statistics = try BenchmarkStatistics.analyze(samples, configuration: .standard)
+    let derived = try #require(statistics.diagnostics)
+    #expect(derived.mildOutliers == 2 && derived.severeOutliers == 0)
+    func saved(mild: Int, severe: Int) -> TimingDiagnostics {
+        .init(
+            method: derived.method,
+            policy: derived.policy,
+            relativeBatchShift: derived.relativeBatchShift,
+            maximumRelativeSlopeChange: derived.maximumRelativeSlopeChange,
+            relativeIntervalWidth: derived.relativeIntervalWidth,
+            mildOutliers: mild,
+            severeOutliers: severe,
+            warnings: derived.warnings
+        )
+    }
+
+    let rounded = saved(mild: 1, severe: 2)
+    #expect(rounded.agrees(with: derived, samples: samples, regression: statistics.regression))
+    // At most four batches can be outliers and at most two can be severe.
+    for (mild, severe) in [(0, 3), (4, 2), (-1, 0), (Int.max, 1)] {
+        let invalid = saved(mild: mild, severe: severe)
+        #expect(!invalid.agrees(with: derived, samples: samples, regression: statistics.regression))
+    }
+}

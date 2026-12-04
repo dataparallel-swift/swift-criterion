@@ -26,10 +26,11 @@ private func fixtureResult(
     zero: Bool = false,
     offset: UInt64 = 0,
     slope: Int? = nil,
-    sampleSlopes: [Int]? = nil
+    sampleSlopes: [Int]? = nil,
+    samples sampleCount: Int = 4
 ) throws -> BenchmarkResult {
     let config = try BenchmarkConfiguration(
-        samples: 4,
+        samples: sampleCount,
         targetSampleNanoseconds: 1,
         batchMultipliers: [1, 2],
         warmupIterations: 0,
@@ -82,12 +83,15 @@ private func document(
     paired: Bool = true,
     zero: Bool = false,
     independent: Bool = false,
-    asynchronous: Bool = false
+    asynchronous: Bool = false,
+    samples sampleCount: Int = 4
 ) throws -> BenchmarkDocument {
     let identity = BenchmarkRunIdentity()
-    let base = try fixtureResult("base", identity: identity, zero: zero)
+    let base = try fixtureResult("base", identity: identity, zero: zero, samples: sampleCount)
     let execution: BenchmarkExecution = asynchronous ? .asynchronous : .synchronous
-    let other = try fixtureResult("other", identity: independent ? .init() : identity, execution: execution, offset: 10)
+    let other = try fixtureResult(
+        "other", identity: independent ? .init() : identity, execution: execution, offset: 10, samples: sampleCount
+    )
     let records = try [
         BenchmarkRecord(result: base),
         BenchmarkRecord(result: other),
@@ -117,6 +121,92 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     var value = try #require(JSONSerialization.jsonObject(with: document.json()) as? [String: Any])
     try body(&value)
     return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+}
+
+@Test func timingDocumentKeepsStoredDiagnosticsWithinReplayTolerance() throws {
+    let source = try document(samples: 12)
+    let timing = try #require(source.benchmarks.first?.result?.timingDiagnostics)
+    let matched = try #require(source.comparisonEstimates.first?.diagnostics)
+    let batchShift = try #require(timing.relativeBatchShift) + 5e-13
+    let ratioShift = matched.logRatioShift + 5e-13
+    #expect(batchShift != timing.relativeBatchShift)
+    #expect(ratioShift != matched.logRatioShift)
+
+    let bytes = try mutate(source) { json in
+        var rows = try #require(json["benchmarks"] as? [[String: Any]])
+        var outcome = try #require(rows[0]["outcome"] as? [String: Any])
+        var result = try #require(outcome["result"] as? [String: Any])
+        var statistics = try #require(result["statistics"] as? [String: Any])
+        var diagnostics = try #require(statistics["diagnostics"] as? [String: Any])
+        diagnostics["relativeBatchShift"] = batchShift
+        statistics["diagnostics"] = diagnostics
+        result["statistics"] = statistics
+        outcome["result"] = result
+        rows[0]["outcome"] = outcome
+        json["benchmarks"] = rows
+
+        var estimates = try #require(json["comparisonEstimates"] as? [[String: Any]])
+        var ratioDiagnostics = try #require(estimates[0]["diagnostics"] as? [String: Any])
+        ratioDiagnostics["logRatioShift"] = ratioShift
+        estimates[0]["diagnostics"] = ratioDiagnostics
+        json["comparisonEstimates"] = estimates
+    }
+
+    let restored = try JSONDecoder().decode(BenchmarkDocument.self, from: bytes)
+    #expect(restored.benchmarks.first?.result?.statistics.diagnostics?.relativeBatchShift == batchShift)
+    #expect(restored.comparisonEstimates.first?.diagnostics?.logRatioShift == ratioShift)
+}
+
+@Test func withinWorkerDiagnosticsValidateStoredEvidenceAndRecoverLegacyValues() throws {
+    let source = try document(samples: 12)
+    let original = try #require(source.benchmarks.first?.result)
+    let diagnostic = try #require(original.statistics.diagnostics)
+    let ratio = try #require(source.comparisonEstimates.first?.diagnostics)
+
+    for field in ["timing", "ratio"] {
+        let invalid = try mutate(source) { json in
+            if field == "timing" {
+                var rows = try #require(json["benchmarks"] as? [[String: Any]])
+                var outcome = try #require(rows[0]["outcome"] as? [String: Any])
+                var result = try #require(outcome["result"] as? [String: Any])
+                var statistics = try #require(result["statistics"] as? [String: Any])
+                var diagnostics = try #require(statistics["diagnostics"] as? [String: Any])
+                diagnostics["relativeBatchShift"] = 100
+                statistics["diagnostics"] = diagnostics
+                result["statistics"] = statistics
+                outcome["result"] = result
+                rows[0]["outcome"] = outcome
+                json["benchmarks"] = rows
+            } else {
+                var estimates = try #require(json["comparisonEstimates"] as? [[String: Any]])
+                var diagnostics = try #require(estimates[0]["diagnostics"] as? [String: Any])
+                diagnostics["ratioShifted"] = !ratio.ratioShifted
+                estimates[0]["diagnostics"] = diagnostics
+                json["comparisonEstimates"] = estimates
+            }
+        }
+        #expect(throws: BenchmarkDocumentError.self) {
+            try JSONDecoder().decode(BenchmarkDocument.self, from: invalid)
+        }
+    }
+
+    var legacyResult = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+    var statistics = try #require(legacyResult["statistics"] as? [String: Any])
+    statistics.removeValue(forKey: "diagnostics")
+    legacyResult["statistics"] = statistics
+    let restored = try JSONDecoder().decode(BenchmarkResult.self, from: JSONSerialization.data(withJSONObject: legacyResult))
+    #expect(restored.statistics.diagnostics == nil)
+    #expect(restored.timingDiagnostics == diagnostic)
+
+    let legacy = try mutate(source) { json in
+        var estimates = try #require(json["comparisonEstimates"] as? [[String: Any]])
+        estimates[0].removeValue(forKey: "diagnostics")
+        json["comparisonEstimates"] = estimates
+    }
+    let restoredDocument = try JSONDecoder().decode(BenchmarkDocument.self, from: legacy)
+    let estimate = try #require(restoredDocument.comparisonEstimates.first)
+    #expect(estimate.diagnostics == nil)
+    #expect(estimate.resolvedDiagnostics(baseline: original, contender: source.benchmarks[1].result) == ratio)
 }
 
 @Test func timingEnvironmentPlacesSharedAndWorkerSpecificNoticesAtTheirScope() throws {
@@ -620,7 +710,8 @@ func pairedEstimatorUsesMedianOfRoundRatiosAndRetainsUnavailable() throws {
             slopeBootstrap: .unavailable(
                 .attemptBudgetExhausted,
                 diagnostics: .init(requested: 30, accepted: 0, attempted: 0)
-            )
+            ),
+            diagnostics: record.statistics.diagnostics
         )
     )
     #expect(throws: (any Error).self) {

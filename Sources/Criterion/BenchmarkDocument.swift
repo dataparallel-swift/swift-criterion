@@ -46,7 +46,7 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     /// The comparison membership and recorded matched rounds.
     public let comparisons: [BenchmarkComparisonRecord]
     /// The validated ratios derived from recorded comparison rounds.
-    public let comparisonEstimates: [BenchmarkComparisonEstimate]
+    public private(set) var comparisonEstimates: [BenchmarkComparisonEstimate]
     /// Repetition membership in declaration order, or nil for a single pass.
     public let repeatedUnits: [BenchmarkRepeatedUnit]?
     /// Between-process estimates and diagnostic flags, present with repeated units.
@@ -175,9 +175,17 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         )
         try requireDocument(
             comparisonEstimates.count == estimates.count
-                && zip(comparisonEstimates, estimates).allSatisfy { $0.agrees(with: $1) },
+                && zip(estimates, comparisonEstimates).allSatisfy { $0.agrees(with: $1) },
             "comparison estimates disagree with raw rounds"
         )
+        comparisonEstimates = zip(comparisonEstimates, estimates).map { derived, stored in
+            .init(
+                comparisonID: derived.comparisonID,
+                contenderID: derived.contenderID,
+                estimate: derived.estimate,
+                diagnostics: stored.diagnostics
+            )
+        }
         let summaries = try p.decodeIfPresent([BenchmarkWorkerSummary].self, forKey: .workerSummaries)
         switch (workerSummaries, summaries) {
         case (nil, nil): break
@@ -204,7 +212,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     /// Reads and validates a current-version JSON document.
     ///
     /// - Parameter url: The file to read.
-    /// - Returns: The validated document with analysis recomputed from raw evidence.
+    /// - Returns: The validated document with comparison estimates and worker
+    ///   summaries recomputed from raw evidence and stored diagnostics retained.
     /// - Throws: A file-reading error, `DecodingError` for malformed JSON or fields,
     ///   or ``BenchmarkDocumentError`` for unsupported or inconsistent evidence.
     ///   Older schemas are rejected without migration.

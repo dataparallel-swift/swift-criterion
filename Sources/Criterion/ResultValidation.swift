@@ -19,7 +19,8 @@ public extension BenchmarkResult {
     ///
     /// Recomputing bootstrap analysis costs the same order of work as the original
     /// analysis. Floating estimates permit relative error `1e-10` or absolute error
-    /// `1e-12`; statuses, counts and budgets must match exactly.
+    /// `1e-12`. Outlier counts may differ at a fence within that tolerance.
+    /// Other counts, statuses and budgets must agree with the evidence.
     ///
     /// - Throws: ``BenchmarkDocumentError`` for inconsistent evidence.
     func validate() throws {
@@ -55,7 +56,10 @@ public extension BenchmarkResult {
             }
 
             let expected = try BenchmarkStatistics.analyze(samples, configuration: configuration.statistics)
-            try requireDocument(statistics.agrees(with: expected), "statistics disagree with raw observations")
+            try requireDocument(
+                statistics.agrees(with: expected, samples: samples),
+                "statistics disagree with raw observations"
+            )
         }
     }
 }
@@ -269,6 +273,15 @@ public struct BenchmarkComparisonEstimate: Codable, Sendable, Equatable {
     public let contenderID: UUID
     /// The median ratio and interval, or the reason they are unavailable.
     public let estimate: Estimate
+    /// Within-worker ratio drift recorded for sufficiently long matched rounds.
+    public let diagnostics: MatchedRatioDiagnostics?
+
+    init(comparisonID: UUID, contenderID: UUID, estimate: Estimate, diagnostics: MatchedRatioDiagnostics? = nil) {
+        self.comparisonID = comparisonID
+        self.contenderID = contenderID
+        self.estimate = estimate
+        self.diagnostics = diagnostics
+    }
 
     /// A median within-round ratio and confidence interval, or an unavailable reason.
     public enum Estimate: Codable, Sendable, Equatable {
@@ -320,8 +333,7 @@ extension BenchmarkResult {
     }
 }
 
-/// Analysis can differ in the last few bits across targets/toolchains. Only
-/// floating estimates get tolerance; status, counts and budgets remain exact.
+/// Analysis can differ in the last few bits across targets and toolchains.
 func closeEstimate(_ lhs: Double?, _ rhs: Double?) -> Bool {
     switch (lhs, rhs) {
     case (nil, nil): true
@@ -331,8 +343,14 @@ func closeEstimate(_ lhs: Double?, _ rhs: Double?) -> Bool {
 }
 
 extension TimingStatistics {
-    func agrees(with other: Self) -> Bool {
+    /// Checks stored analysis against estimates replayed from the raw evidence.
+    func agrees(with other: Self, samples: [BatchObservation]) -> Bool {
         let a = descriptive, b = other.descriptive
+        if let diagnostics {
+            guard let derived = other.diagnostics,
+                  diagnostics.agrees(with: derived, samples: samples, regression: other.regression)
+            else { return false }
+        }
         guard a.count == b.count,
               zip(
                   [a.p10, a.p25, a.median, a.p75, a.p90, a.mean, a.standardDeviation],
@@ -361,8 +379,12 @@ extension TimingStatistics {
 }
 
 extension BenchmarkComparisonEstimate {
+    /// Checks a stored comparison estimate against the analysis replayed from the raw rounds.
     func agrees(with other: Self) -> Bool {
-        guard comparisonID == other.comparisonID, contenderID == other.contenderID else { return false }
+        guard comparisonID == other.comparisonID,
+              contenderID == other.contenderID,
+              diagnostics.map({ stored in other.diagnostics.map(stored.agrees(with:)) ?? false }) ?? true
+        else { return false }
         switch (estimate, other.estimate) {
         case let (.available(a, b, c, d, e), .available(x, y, z, u, v)):
             return d == u && e == v && closeEstimate(a, x) && closeEstimate(b, y) && closeEstimate(c, z)
@@ -373,6 +395,24 @@ extension BenchmarkComparisonEstimate {
 }
 
 extension BenchmarkComparisonEstimate {
+    package func resolvedDiagnostics(baseline: BenchmarkResult?, contender: BenchmarkResult?) -> MatchedRatioDiagnostics? {
+        if let diagnostics { return diagnostics }
+        guard case .available = estimate,
+              let baseline,
+              let contender,
+              baseline.samples.count == contender.samples.count
+        else { return nil }
+        return MatchedRatioDiagnostics.analyze(
+            Self.ratios(baseline, contender), multipliers: baseline.batchMultipliers
+        )
+    }
+
+    private static func ratios(_ baseline: BenchmarkResult, _ contender: BenchmarkResult) -> [Double] {
+        zip(baseline.samples, contender.samples).map {
+            $0.nanosecondsPerOperation / $1.nanosecondsPerOperation
+        }
+    }
+
     /// Members and rounds must already satisfy the collection/document invariants.
     static func analyze(_ comparison: BenchmarkComparisonRecord, records: [UUID: BenchmarkRecord]) -> [Self] {
         let members = [comparison.baselineID] + comparison.contenderIDs
@@ -389,12 +429,12 @@ extension BenchmarkComparisonEstimate {
         let base = records[comparison.baselineID]!.result!
         return comparison.contenderIDs.map { contender in
             let other = records[contender]!.result!
-            let ratios = zip(base.samples, other.samples).map {
-                $0.nanosecondsPerOperation / $1.nanosecondsPerOperation
-            }
+            let ratios = ratios(base, other)
             let estimate: BenchmarkComparisonEstimate.Estimate
+            let diagnostics: MatchedRatioDiagnostics?
             if ratios.contains(where: { !$0.isFinite || $0 <= 0 }) {
                 estimate = .unavailable(reason: "zero elapsed batch in matched rounds")
+                diagnostics = nil
             } else {
                 let config = base.configuration.statistics
                 var random = BenchmarkRandom(seed: config.seed)
@@ -405,6 +445,7 @@ extension BenchmarkComparisonEstimate {
                     bootstrap.append(BenchmarkStatistics.percentile(draw, 0.5))
                 }
                 bootstrap.sort()
+                diagnostics = MatchedRatioDiagnostics.analyze(ratios, multipliers: base.batchMultipliers)
                 estimate = .available(
                     median: BenchmarkStatistics.percentile(ratios.sorted(), 0.5),
                     lower: BenchmarkStatistics.percentile(bootstrap, 0.025),
@@ -414,7 +455,9 @@ extension BenchmarkComparisonEstimate {
                 )
             }
 
-            return .init(comparisonID: comparison.id, contenderID: contender, estimate: estimate)
+            return .init(
+                comparisonID: comparison.id, contenderID: contender, estimate: estimate, diagnostics: diagnostics
+            )
         }
     }
 }

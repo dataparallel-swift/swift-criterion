@@ -111,6 +111,8 @@ public struct TimingStatistics: Sendable, Equatable, Codable {
     public let regression: RegressionAnalysis
     /// The confidence interval for the fitted operation cost.
     public let slopeBootstrap: SlopeBootstrap
+    /// Within-worker diagnostics stored by the collector, when a slope is available.
+    public let diagnostics: TimingDiagnostics?
 }
 
 /// Analyzes raw batches independently of benchmark execution.
@@ -163,7 +165,8 @@ public enum BenchmarkStatistics {
                 slopeBootstrap: .unavailable(
                     .regressionUnavailable,
                     diagnostics: .init(requested: configuration.resamples, accepted: 0, attempted: 0)
-                )
+                ),
+                diagnostics: nil
             )
         }
 
@@ -203,7 +206,8 @@ public enum BenchmarkStatistics {
         return TimingStatistics(
             descriptive: descriptive,
             regression: regression,
-            slopeBootstrap: interval
+            slopeBootstrap: interval,
+            diagnostics: TimingDiagnostics.analyze(samples, regression: regression, interval: interval)
         )
     }
 
@@ -270,24 +274,12 @@ public enum BenchmarkStatistics {
     }
 
     static func linearFit(_ samples: [BatchObservation]) -> LinearFit? {
-        // Subtract integer origins before conversion. Adjacent large elapsed
-        // times must not collapse just because their absolute values exceed 2^53.
-        let originX = samples[0].iterations
-        let originY = samples[0].elapsedNanoseconds
-        let xs = samples.map { Double($0.iterations - originX) }
-        let ys = samples.map { sample in
-            sample.elapsedNanoseconds >= originY
-                ?  Double(sample.elapsedNanoseconds - originY)
-                : -Double(originY - sample.elapsedNanoseconds)
-        }
-
-        let meanX = mean(xs)
-        let meanY = mean(ys)
-        let variance = xs.reduce(0) { $0 + ($1 - meanX) * ($1 - meanX) }
+        let data = RegressionCoordinates(samples)
+        let (xs, ys, meanX, meanY, variance) = (data.xs, data.ys, data.meanX, data.meanY, data.variance)
         guard variance > 0 else { return nil }
         let covariance = zip(xs, ys).reduce(0) { $0 + ($1.0 - meanX) * ($1.1 - meanY) }
         let slope = covariance / variance
-        let intercept = (Double(originY) - slope * Double(originX)) + (meanY - slope * meanX)
+        let intercept = (Double(samples[0].elapsedNanoseconds) - slope * Double(samples[0].iterations)) + (meanY - slope * meanX)
 
         let total = ys.reduce(0) { $0 + ($1 - meanY) * ($1 - meanY) }
         let residual = zip(xs, ys).reduce(0) {
@@ -303,5 +295,30 @@ public enum BenchmarkStatistics {
             rSquared: rSquared,
             residualSumOfSquares: residual
         )
+    }
+}
+
+/// Center using integer origins before floating-point conversion, including
+/// when deriving residuals from a stored fit.
+struct RegressionCoordinates {
+    let xs: [Double]
+    let ys: [Double]
+    let meanX: Double
+    let meanY: Double
+    let variance: Double
+
+    init(_ samples: [BatchObservation]) {
+        let originX = samples[0].iterations
+        let originY = samples[0].elapsedNanoseconds
+        xs = samples.map { Double($0.iterations - originX) }
+        ys = samples.map { sample in
+            sample.elapsedNanoseconds >= originY
+                ? Double(sample.elapsedNanoseconds - originY)
+                : -Double(originY - sample.elapsedNanoseconds)
+        }
+        let x = BenchmarkStatistics.mean(xs)
+        meanX = x
+        meanY = BenchmarkStatistics.mean(ys)
+        variance = xs.reduce(0) { $0 + ($1 - x) * ($1 - x) }
     }
 }

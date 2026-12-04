@@ -38,7 +38,8 @@ default. Pass `overwrite: true` to atomically replace a regular file after encod
 symlinks and directories are rejected. Preflight never changes the old file, and
 failed publication preserves it. Both collector executables accept `--force`
 alongside `--output` for this policy. Read it with
-``BenchmarkDocument/read(from:)``; decoding validates evidence and recomputes analysis.
+``BenchmarkDocument/read(from:)``. The reader replays the analysis to
+validate the evidence and retains the stored diagnostics.
 Readers reject other schema versions explicitly; no implicit migration or name-based
 pairing occurs. Seeds and raw nanosecond values are decimal JSON strings, preserving
 their full `UInt64` range through JSON tools. Counts and indices are numeric safe

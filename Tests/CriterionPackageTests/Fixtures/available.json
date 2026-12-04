@@ -80,6 +80,17 @@
               "p90" : 25,
               "standardDeviation" : 1.4433756729740645
             },
+            "diagnostics" : {
+              "maximumRelativeSlopeChange" : 0,
+              "method" : "balanced-residuals-v1",
+              "mildOutliers" : 0,
+              "policy" : "timing-warnings-v1",
+              "relativeIntervalWidth" : 0,
+              "severeOutliers" : 0,
+              "warnings" : [
+
+              ]
+            },
             "regression" : {
               "fit" : {
                 "interceptNanoseconds" : 5,
@@ -183,6 +194,17 @@
               "p75" : 15,
               "p90" : 15,
               "standardDeviation" : 1.4433756729740645
+            },
+            "diagnostics" : {
+              "maximumRelativeSlopeChange" : 0,
+              "method" : "balanced-residuals-v1",
+              "mildOutliers" : 0,
+              "policy" : "timing-warnings-v1",
+              "relativeIntervalWidth" : 0,
+              "severeOutliers" : 0,
+              "warnings" : [
+
+              ]
             },
             "regression" : {
               "fit" : {
