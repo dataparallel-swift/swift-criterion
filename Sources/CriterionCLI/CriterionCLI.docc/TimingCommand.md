@@ -75,6 +75,23 @@ unavailable worker estimate leaves the aggregate median and interval
 unavailable. The summary flags unusually fast or slow workers and keeps their
 evidence. Use `--detailed` to see each worker's timing and diagnostics.
 
+## Inspect within-worker warnings
+
+Compact timing output marks a shift in batch times, a batch that substantially
+influences the timing estimate, or a changing matched ratio. The command
+summarizes the number of flagged results and matched ratios on stderr. In
+repeated-worker output, row annotations show how many workers were flagged
+out of those where the diagnostic could be assessed. Between-process
+estimates and unusual worker passes describe a separate source of variation.
+
+Use `--detailed` to see the size of the early-to-late shift, the largest
+single-batch slope change, the full relative interval width, and mild and
+severe outlier counts. The command keeps every measured batch in the estimate
+and interval. When a result warns, use `criterion plot --kind order` or
+`criterion plot --kind residuals` with the saved timing file to inspect the
+observations. A stable-looking worker can still be consistently slow. Repeat
+workers to measure that variation.
+
 ## Stamp build evidence
 
 Before timing or smoke execution, the command warns if Criterion was compiled

@@ -395,14 +395,16 @@ func commandStreamsCompletedUnitsWithFinalReportFormatting(detailed: Bool) async
     #expect(outputs[3].contains("pair/same [occurrence 4]"))
     #expect(outputs[3].contains("pair/same [occurrence 5]"))
     #expect(outputs[4].contains("comparison unavailable"))
-    #expect(diagnostics.filter { $0.hasPrefix("Running ") } == [
+    let diagnosticPrefix = "warning: within-worker timing diagnostics"
+    let buildWarning = TimingCommand.debugWarning(isDebugBuild: BenchmarkRunner.isDebugBuild).map { [$0] } ?? []
+    #expect(diagnostics.filter { !$0.hasPrefix(diagnosticPrefix) } == buildWarning + [
         "Running same…",
         "Running same…",
         "Running gpu…",
         "Running pair…",
         "Running unsupported…",
     ])
-    #expect(diagnostics.filter { $0.hasPrefix("warning:") }.count == (BenchmarkRunner.isDebugBuild ? 1 : 0))
+    #expect(diagnostics.count { $0.hasPrefix(diagnosticPrefix) } <= 1)
 }
 
 @Test @MainActor
@@ -424,7 +426,8 @@ func commandProgressDoesNotPublishFailedUnits() async throws {
         )
     }
     #expect(output.count == 1 && output[0].hasPrefix("first "))
-    #expect(diagnostics.filter { $0.hasPrefix("Running ") } == ["Running first…", "Running bad…"])
+    let buildWarning = TimingCommand.debugWarning(isDebugBuild: BenchmarkRunner.isDebugBuild).map { [$0] } ?? []
+    #expect(diagnostics == buildWarning + ["Running first…", "Running bad…"])
 }
 
 @Test @MainActor
@@ -450,7 +453,8 @@ func commandDebugWarningPolicyPreservesStampedMetadata() async throws {
         )
         let executes = arguments != ["--help"] && arguments != ["--list"]
         #expect(
-            diagnostics.filter { $0.hasPrefix("warning:") }.count == (executes && BenchmarkRunner.isDebugBuild ? 1 : 0)
+            diagnostics.count { $0.hasPrefix("warning: Criterion was compiled with DEBUG") }
+                == (executes && BenchmarkRunner.isDebugBuild ? 1 : 0)
         )
         if let document = result.document {
             #expect(document.provenance.buildConfiguration == .known("consumer flags"))

@@ -199,6 +199,7 @@ enum TimingCommand {
                 let count = recovery.completed.count
                 diagnostics("Recovering \(count) completed collection unit\(count == 1 ? "" : "s").")
                 environmentWarnings(recovery.evidence, emit: diagnostics)
+                diagnosticWarnings(recovery.evidence, view: options.view, emit: diagnostics)
                 recover(recovery, outputURL: recoveryOutputURL ?? outputURL, errorOutput: diagnostics)
             }
         } else {
@@ -219,7 +220,10 @@ enum TimingCommand {
                 timingEnvironment: options.observeEnvironment ? observation.map { [$0] } ?? [] : nil
             )
         }
-        if let errorOutput { environmentWarnings(document, emit: errorOutput) }
+        if let errorOutput {
+            environmentWarnings(document, emit: errorOutput)
+            diagnosticWarnings(document, view: options.view, emit: errorOutput)
+        }
         let text = render(document, view: options.view)
         if repetitions > 1 {
             output?(text)

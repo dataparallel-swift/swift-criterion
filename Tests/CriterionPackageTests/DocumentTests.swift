@@ -117,6 +117,22 @@ private func document(
     )
 }
 
+@Test func timingDiagnosticWarningIncludesRecomputedMatchedRatio() throws {
+    let source = try document(samples: 12)
+    #expect(source.comparisonEstimates.first?.diagnostics?.ratioShifted == true)
+    let bytes = try mutate(source) { json in
+        var estimates = try #require(json["comparisonEstimates"] as? [[String: Any]])
+        estimates[0].removeValue(forKey: "diagnostics")
+        json["comparisonEstimates"] = estimates
+    }
+    let restored = try JSONDecoder().decode(BenchmarkDocument.self, from: bytes)
+    var warnings: [String] = []
+    TimingCommand.diagnosticWarnings(restored, view: .detailed) { warnings.append($0) }
+    #expect(warnings.count == 1)
+    #expect(warnings.first?.contains("matched ratio shifted: 1") == true)
+    #expect(warnings.first?.contains("--detailed") == false)
+}
+
 private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any]) throws -> Void) throws -> Data {
     var value = try #require(JSONSerialization.jsonObject(with: document.json()) as? [String: Any])
     try body(&value)
@@ -207,6 +223,40 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     let estimate = try #require(restoredDocument.comparisonEstimates.first)
     #expect(estimate.diagnostics == nil)
     #expect(estimate.resolvedDiagnostics(baseline: original, contender: source.benchmarks[1].result) == ratio)
+}
+
+@Test func timingCommandMarksWithinWorkerDiagnosticsInBothViews() throws {
+    let count = 12
+    let stable = Array(repeating: 100, count: count)
+    let shifted = Array(repeating: 100, count: count / 2) + Array(repeating: 115, count: count / 2)
+    let records = try [stable, shifted].map { slopes in
+        try BenchmarkRecord(result: fixtureResult(
+            "shift probe", identity: fixtureWorkerIdentity(), sampleSlopes: slopes, samples: count
+        ))
+    }
+    let references = records.flatMap { record in
+        record.result!.samples.indices.map { BenchmarkExecutionReference(benchmarkID: record.id, sampleIndex: $0) }
+    }
+    let document = try BenchmarkDocument(
+        provenance: provenance(.init()),
+        processPolicy: .freshWorkers,
+        benchmarks: records,
+        executionOrder: references,
+        repeatedUnits: [.init(repetitions: records.map { [$0.id] })]
+    )
+    let compact = TimingCommand.render(document)
+    #expect(compact.contains("batch times shifted in 1/2 assessable workers"))
+    #expect(!compact.contains("early-to-late residual shift"))
+    let detailed = TimingCommand.render(document, view: .detailed)
+    #expect(detailed.contains("early-to-late residual shift"))
+    #expect(detailed.contains("largest single-batch slope change"))
+    #expect(detailed.contains("full interval width"))
+    #expect(detailed.contains("outliers 0 mild / 0 severe"))
+    var warnings: [String] = []
+    TimingCommand.diagnosticWarnings(document) { warnings.append($0) }
+    #expect(warnings.count == 1)
+    #expect(warnings.first?.contains("batch times shifted: 1") == true)
+    #expect(warnings.first?.contains("--detailed") == true)
 }
 
 @Test func timingEnvironmentPlacesSharedAndWorkerSpecificNoticesAtTheirScope() throws {

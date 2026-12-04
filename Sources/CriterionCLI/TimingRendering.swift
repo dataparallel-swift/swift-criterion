@@ -33,17 +33,19 @@ extension TimingCommand {
         var rows = zip(placements, labels).map { placement, label in
             let padding = String(repeating: " ", count: width - label.count + 2)
             let estimate = placement.summary?.timingText ?? "unsupported: \(placement.first.unsupportedReason!)"
-            return label + padding + estimate
+            return label + padding + estimate + warningSuffix(placement.diagnosticTallies.map(\.text))
         }
         let labelsByID = Dictionary(uniqueKeysWithValues: zip(placements.map(\.first.id), labels))
         let matched = Dictionary(grouping: document.workerSummaries ?? [], by: \.comparisonID)
+        let ratioTallies = document.matchedRatioDiagnosticTallies()
         for comparison in document.firstPassComparisons {
             if comparison.rounds.isEmpty {
                 rows.append("\(comparison.name): matched comparison unavailable (unsupported member)")
             }
             for summary in matched[comparison.id] ?? [] {
                 let pair = "\(labelsByID[summary.benchmarkID]!) vs \(labelsByID[comparison.baselineID]!)"
-                rows.append("\(comparison.name): \(pair): \(summary.matchedRatioText)")
+                let warning = ratioTallies[summary.benchmarkID].map { warningSuffix([$0.text]) } ?? ""
+                rows.append("\(comparison.name): \(pair): \(summary.matchedRatioText)\(warning)")
             }
         }
         return rows.joined(separator: "\n")
@@ -77,6 +79,27 @@ extension TimingCommand {
         }
 
         return blocks.joined(separator: "\n")
+    }
+
+    private static func warningSuffix(_ warnings: [String]) -> String {
+        warnings.isEmpty ? "" : " [\(warnings.joined(separator: " · "))]"
+    }
+
+    static func diagnosticWarnings(
+        _ document: BenchmarkDocument, view: BenchmarkArguments.View = .compact, emit: (String) -> Void
+    ) {
+        let rowWarnings = document.benchmarks.compactMap { $0.result?.timingDiagnostics?.warnings }.flatMap { $0 }
+        var counts = TimingDiagnostics.Warning.allCases.compactMap { warning -> String? in
+            let count = rowWarnings.count { $0 == warning }
+            return count > 0 ? "\(warning.label): \(count)" : nil
+        }
+        let ratios = document.matchedRatioDiagnosticTallies().values.reduce(0) { $0 + $1.flagged }
+        if ratios > 0 { counts.append("\(MatchedRatioDiagnostics.warningLabel): \(ratios)") }
+        guard !counts.isEmpty else { return }
+        let hint = view == .compact
+            ? "Use --detailed or inspect sample order and residuals with criterion plot."
+            : "Inspect sample order and residuals with criterion plot."
+        emit("warning: within-worker timing diagnostics (\(counts.joined(separator: " · "))). " + hint)
     }
 
     static func label(_ name: String, at index: Int, names: [String]) -> String {
@@ -113,6 +136,7 @@ extension TimingCommand {
                 rows.append(name)
             }
             let estimate = result.estimate
+            let diagnostics = result.timingDiagnostics
             if let ns = estimate.nanosecondsPerOperation {
                 let duration = DurationFormat(ns, interval: estimate.interval)
                 let time = duration.estimate(ns)
@@ -125,7 +149,7 @@ extension TimingCommand {
                 case let .unavailable(reason, _):
                     row += " (CI unavailable: \(reason.rawValue))"
                 }
-                rows.append(row)
+                rows.append(row + warningSuffix(diagnostics?.warnings.map(\.label) ?? []))
             } else if let reason = estimate.unavailableReason {
                 rows.append("\(prefix)timing unavailable (\(reason.rawValue))")
             }
@@ -157,6 +181,12 @@ extension TimingCommand {
                 rows.append("                mean \(batch(summary.mean)); std dev \(deviation)")
                 let levels = Set(result.samples.map(\.iterations)).count
                 rows.append("  collection    \(summary.count) samples; \(levels) iteration levels")
+                if let diagnostics {
+                    for (index, detail) in diagnostics.details.enumerated() {
+                        rows.append((index == 0 ? "  diagnostics   " : "                ") + detail)
+                    }
+                    if statistics.diagnostics == nil { rows.append("                recomputed from raw batches") }
+                }
                 rows.append("")
             }
         }
@@ -164,6 +194,11 @@ extension TimingCommand {
         for estimate in estimates {
             let comparison = comparisons.first { $0.id == estimate.comparisonID }!
             let pair = "\(label(estimate.contenderID)) vs \(label(comparison.baselineID))"
+            let diagnostics = estimate.resolvedDiagnostics(
+                baseline: benchmarks.first { $0.id == comparison.baselineID }?.result,
+                contender: benchmarks.first { $0.id == estimate.contenderID }?.result
+            )
+            let warning = diagnostics?.ratioShifted == true ? warningSuffix([MatchedRatioDiagnostics.warningLabel]) : ""
             switch estimate.estimate {
             case let .available(median, lower, upper, rounds, _):
                 // Baseline time ÷ contender time; above one favours the contender.
@@ -180,8 +215,12 @@ extension TimingCommand {
                 rows.append(
                     "\(comparison.name): \(pair): \(ratio.estimate(median))× "
                         + "(95% CI \(ratio(lower))–\(ratio(upper)); "
-                        + "\(rounds) rounds), \(reading)"
+                        + "\(rounds) rounds), \(reading)\(warning)"
                 )
+                if view == .detailed, let diagnostics {
+                    let source = estimate.diagnostics == nil ? " (recomputed from raw rounds)" : ""
+                    rows.append("  diagnostics   " + diagnostics.detail + source)
+                }
             case let .unavailable(reason):
                 rows.append("\(comparison.name): \(pair): comparison unavailable (\(reason))")
             }

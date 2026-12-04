@@ -185,3 +185,92 @@ package extension BenchmarkResult {
         return rates
     }
 }
+
+package extension TimingDiagnostics.Warning {
+    var label: String {
+        switch self {
+        case .batchTimesShifted: "batch times shifted"
+        case .influentialBatch: "influential batch"
+        }
+    }
+
+    func assesses(_ result: TimingDiagnostics) -> Bool {
+        switch self {
+        case .batchTimesShifted: result.relativeBatchShift != nil
+        case .influentialBatch: result.maximumRelativeSlopeChange != nil
+        }
+    }
+}
+
+package extension TimingDiagnostics {
+    var details: [String] {
+        let shift = relativeBatchShift.map { timingPercent($0, signed: true) } ?? "unavailable"
+        let influence = maximumRelativeSlopeChange.map { timingPercent($0) } ?? "unavailable"
+        let width = relativeIntervalWidth.map { timingPercent($0) } ?? "unavailable"
+        return [
+            "early-to-late residual shift \(shift)",
+            "largest single-batch slope change \(influence)",
+            "full interval width \(width)",
+            "outliers \(mildOutliers) mild / \(severeOutliers) severe",
+        ]
+    }
+}
+
+package extension MatchedRatioDiagnostics {
+    static var warningLabel: String {
+        "matched ratio shifted"
+    }
+
+    var detail: String {
+        "early-to-late matched ratio change \(timingPercent(expm1(logRatioShift), signed: true))"
+    }
+}
+
+private func timingPercent(_ fraction: Double, signed: Bool = false) -> String {
+    String(format: signed ? "%+.1f%%" : "%.1f%%", locale: Locale(identifier: "en_US_POSIX"), fraction * 100)
+}
+
+package struct TimingDiagnosticTally {
+    package let label: String
+    package let flagged: Int
+    package let assessable: Int
+
+    package var text: String {
+        "\(label) in \(flagged)/\(assessable) assessable workers"
+    }
+}
+
+package extension BenchmarkDocument.TimingPlacement {
+    var diagnosticTallies: [TimingDiagnosticTally] {
+        let diagnostics = records.compactMap { $0.result?.timingDiagnostics }
+        return TimingDiagnostics.Warning.allCases.compactMap { warning in
+            let flagged = diagnostics.count { $0.warnings.contains(warning) }
+            guard flagged > 0 else { return nil }
+            return TimingDiagnosticTally(
+                label: warning.label,
+                flagged: flagged,
+                assessable: diagnostics.count { warning.assesses($0) }
+            )
+        }
+    }
+}
+
+package extension BenchmarkDocument {
+    func matchedRatioDiagnosticTallies() -> [UUID: TimingDiagnosticTally] {
+        let estimates = Dictionary(uniqueKeysWithValues: comparisonEstimates.map { ($0.contenderID, $0) })
+        let comparisons = Dictionary(uniqueKeysWithValues: comparisons.map { ($0.id, $0) })
+        let results = Dictionary(uniqueKeysWithValues: benchmarks.compactMap { row in row.result.map { (row.id, $0) } })
+        return Dictionary(uniqueKeysWithValues: timingPlacements.compactMap { placement in
+            let diagnostics = placement.records.compactMap { record -> MatchedRatioDiagnostics? in
+                guard let estimate = estimates[record.id], let comparison = comparisons[estimate.comparisonID]
+                else { return nil }
+                return estimate.resolvedDiagnostics(baseline: results[comparison.baselineID], contender: record.result)
+            }
+            let flagged = diagnostics.count(where: \.ratioShifted)
+            guard flagged > 0 else { return nil }
+            return (placement.first.id, TimingDiagnosticTally(
+                label: MatchedRatioDiagnostics.warningLabel, flagged: flagged, assessable: diagnostics.count
+            ))
+        })
+    }
+}
