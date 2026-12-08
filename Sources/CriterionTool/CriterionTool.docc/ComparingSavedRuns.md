@@ -92,8 +92,10 @@ changes require matching allocator backends. RSS changes require matching RSS
 sources. The comparison also shows peak RSS increases where recorded. It
 calculates an increase delta when both workers recorded the same window method
 and measured compatible workloads. Heap metrics appear where the collector
-recorded them. Completed cases from an incomplete run appear alongside failed
-and unattempted cases.
+recorded them. A limitation shared by a run's measured cases appears once
+above the results. Case-specific limitations appear with their benchmarks.
+Completed cases from an incomplete run appear alongside failed and unattempted
+cases.
 
 ## Compare bundles
 

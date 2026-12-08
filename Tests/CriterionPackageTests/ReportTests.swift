@@ -49,9 +49,10 @@ private func workerProvenance(
 private func reportMemory(
     incomplete: Bool = false,
     identity: BenchmarkRunIdentity? = nil,
-    heap: MemoryHeap = .init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20),
+    heap: MemoryHeapEvidence = .available(.init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20)),
     window: MemoryResidentWindowEvidence? = nil,
     name: String = "same",
+    secondName: String? = nil,
     key: String? = nil,
     workload: BenchmarkWorkload? = nil,
     configuration: MemoryConfiguration = .standard,
@@ -66,44 +67,50 @@ private func reportMemory(
     }
     let suite = try BenchmarkSuite(benchmarks: [
         Benchmark(name, comparisonKey: key, workload: workload) {},
-        Benchmark("same") {},
+        Benchmark(secondName ?? "same") {},
         Benchmark.unsupported("missing", reason: "no backend"),
     ])
     let descriptors = MemoryBenchmarkDescriptor.manifest(suite)
-    let worker = try workerIdentity(provenance.identity)
-
-    let result = MemoryAllocationResult(
-        identity: worker,
-        name: name,
-        description: nil,
-        execution: .synchronous,
-        configuration: configuration,
-        backend: "glibc-entry-points-v1",
-        ledgerCapacity: 65536,
-        processIdentifier: 42,
-        allocationEvents: events,
-        requestedBytes: bytes,
-        heap: .available(heap)
-    )
-    let first = try MemoryBenchmarkRecord(
-        descriptor: descriptors[0],
-        result: result,
-        provenance: workerProvenance(provenance, worker),
-        residentWorker: .init(
-            processIdentifier: 43,
-            provenance: workerProvenance(provenance, workerIdentity(provenance.identity)),
-            processPeakResidentBytes: 1000,
-            residentSource: "proc-self-status.VmHWM-kibibytes-v1",
-            window: window
+    let measured = Array(descriptors.prefix(incomplete || secondName == nil ? 1 : 2))
+    let linux = if case .available = heap {
+        true
+    } else {
+        false
+    }
+    let records = try measured.map { descriptor in
+        let worker = try workerIdentity(provenance.identity)
+        let processIdentifier = 40 + descriptor.occurrence * 2
+        let result = MemoryAllocationResult(
+            identity: worker,
+            name: descriptor.name,
+            description: nil,
+            execution: .synchronous,
+            configuration: configuration,
+            backend: linux ? "glibc-entry-points-v1" : "darwin-malloc-logger-v1",
+            ledgerCapacity: linux ? 65536 : nil,
+            processIdentifier: processIdentifier,
+            allocationEvents: events,
+            requestedBytes: bytes,
+            heap: heap
         )
-    )
+        return try MemoryBenchmarkRecord(
+            descriptor: descriptor,
+            result: result,
+            provenance: workerProvenance(provenance, worker),
+            residentWorker: .init(
+                processIdentifier: processIdentifier + 1,
+                provenance: workerProvenance(provenance, workerIdentity(provenance.identity)),
+                processPeakResidentBytes: 1000,
+                residentSource: linux ? "proc-self-status.VmHWM-kibibytes-v1" : "getrusage.ru_maxrss-bytes-v1",
+                window: window
+            )
+        )
+    }
 
-    // Complete documents require distinct worker run identities. A single selected
-    // record suffices to exercise full-width evidence without manufacturing runs.
     return try MemoryDocument(
         configuration: configuration,
-        selected: incomplete ? descriptors : [descriptors[0]],
-        records: [first],
+        selected: incomplete ? descriptors : measured,
+        records: records,
         failure: incomplete ? .init(occurrence: 2, message: "worker </script><script>alert(1)</script> failed") : nil,
         provenance: provenance
     )
@@ -544,11 +551,11 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
 
 @Test func memoryComparisonRetainsSignedHeapPrecisionAndAmbiguousNames() throws {
     let baseline = try reportMemory(
-        heap: .init(baselineBytes: UInt64.max, peakAdditionalBytes: 0, exitDeltaBytes: Int64.min)
+        heap: .available(.init(baselineBytes: UInt64.max, peakAdditionalBytes: 0, exitDeltaBytes: Int64.min))
     )
     let candidate = try reportMemory(
         identity: .init(),
-        heap: .init(baselineBytes: 0, peakAdditionalBytes: UInt64(Int64.max), exitDeltaBytes: Int64.max)
+        heap: .available(.init(baselineBytes: 0, peakAdditionalBytes: UInt64(Int64.max), exitDeltaBytes: Int64.max))
     )
     let comparison = try MemoryRunComparison(baseline: baseline, candidate: candidate)
     let row = try #require(comparison.rows.first)
@@ -609,14 +616,32 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
     let unavailable = try reportMemory(identity: .init(), window: .unavailable(reason: "reset denied"))
     let legacy = try reportMemory(identity: .init())
     for (document, expectedNote) in [
-        (unavailable, "Candidate RSS window: unavailable (reset denied)"),
-        (legacy, "Candidate RSS window: unrecorded"),
+        (unavailable, "RSS window for candidate: unavailable (reset denied)"),
+        (legacy, "RSS window for candidate: unrecorded"),
     ] {
-        let row = try #require(MemoryRunComparison(baseline: baseline, candidate: document).rows.first)
-        #expect(row.notes.contains(expectedNote))
+        let comparison = try MemoryRunComparison(baseline: baseline, candidate: document)
+        let row = try #require(comparison.rows.first)
+        #expect(comparison.availabilityNotes == [expectedNote])
         #expect(row.metrics.first { $0.name == label }?.delta == "—")
         #expect(row.metrics.first { $0.name == "Peak RSS (bytes)" }?.delta == "0")
     }
+}
+
+@Test(arguments: [1, 2])
+func savedMemoryComparisonSummarizesSharedLimitations(_ count: Int) throws {
+    let heap = MemoryHeapEvidence.unavailable(reason: "tracked heap unsupported")
+    let window = MemoryResidentWindowEvidence.unavailable(reason: "reset unsupported")
+    let secondName = count == 2 ? "another case" : nil
+    let baseline = try reportMemory(heap: heap, window: window, secondName: secondName)
+    let candidate = try reportMemory(identity: .init(), heap: heap, window: window, secondName: secondName)
+
+    let comparison = try MemoryRunComparison(baseline: baseline, candidate: candidate)
+    #expect(comparison.availabilityNotes == [
+        "Tracked heap for both runs: unavailable (tracked heap unsupported)",
+        "RSS window for both runs: unavailable (reset unsupported)",
+    ])
+    #expect(comparison.rows.count == count)
+    #expect(comparison.rows.allSatisfy { $0.notes.isEmpty })
 }
 
 @Test func reportBundlesShowBothMembersWithOneDownload() throws {

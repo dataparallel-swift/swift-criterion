@@ -39,6 +39,7 @@ struct MemoryRunComparison {
 
     let rows: [Row]
     let notices: [BenchmarkRunComparison.Notice]
+    let availabilityNotes: [String]
 
     init(baseline: MemoryDocument, candidate: MemoryDocument) throws {
         guard baseline.method == candidate.method else {
@@ -51,6 +52,21 @@ struct MemoryRunComparison {
         }
         let notices = provenanceDifferences(baseline.provenance, candidate.provenance)
         self.notices = notices
+        let hasWindows = baseline.records.contains { $0.residentWorker?.window != nil }
+            || candidate.records.contains { $0.residentWorker?.window != nil }
+        let shared = (
+            baseline: Self.sharedAvailability(baseline, includeWindow: hasWindows),
+            candidate: Self.sharedAvailability(candidate, includeWindow: hasWindows)
+        )
+        availabilityNotes = Self.runNotes(
+            "Tracked heap",
+            baseline: shared.baseline.heap,
+            candidate: shared.candidate.heap
+        ) + Self.runNotes(
+            "RSS window",
+            baseline: shared.baseline.window,
+            candidate: shared.candidate.window
+        )
         let matches = savedRunMatches(
             Self.occurrences(baseline),
             Self.occurrences(candidate),
@@ -58,7 +74,42 @@ struct MemoryRunComparison {
             key: \.descriptor.comparisonKey
         )
         rows = matches.map {
-            Self.compare($0.name, baseline: $0.baseline, candidate: $0.candidate, parentNotices: notices)
+            Self.compare(
+                $0.name,
+                baseline: $0.baseline,
+                candidate: $0.candidate,
+                parentNotices: notices,
+                shared: shared
+            )
+        }
+    }
+
+    private struct Availability {
+        let heap: String?
+        let window: String?
+    }
+
+    private static func sharedAvailability(_ document: MemoryDocument, includeWindow: Bool) -> Availability {
+        let heap = commonLimitation(document.records.compactMap(\.result).map { heapLimitation($0) })
+        let window = includeWindow
+            ? commonLimitation(document.records.compactMap(\.residentWorker).map { windowLimitation($0) })
+            : nil
+        return Availability(heap: heap, window: window)
+    }
+
+    private static func commonLimitation(_ limitations: [String?]) -> String? {
+        guard let first = limitations.first ?? nil,
+              limitations.dropFirst().allSatisfy({ $0 == first })
+        else { return nil }
+        return first
+    }
+
+    private static func runNotes(_ field: String, baseline: String?, candidate: String?) -> [String] {
+        if let baseline, baseline == candidate {
+            return ["\(field) for both runs: \(baseline)"]
+        }
+        return [("baseline", baseline), ("candidate", candidate)].compactMap { side, limitation in
+            limitation.map { "\(field) for \(side): \($0)" }
         }
     }
 
@@ -89,7 +140,8 @@ struct MemoryRunComparison {
         _ name: String,
         baseline: [Occurrence],
         candidate: [Occurrence],
-        parentNotices: [BenchmarkRunComparison.Notice]
+        parentNotices: [BenchmarkRunComparison.Notice],
+        shared: (baseline: Availability, candidate: Availability)
     ) -> Row {
         if baseline.count > 1 || candidate.count > 1 {
             return Row(
@@ -155,9 +207,16 @@ struct MemoryRunComparison {
             differences.difference("Workload description", before.descriptor.description, after.descriptor.description)
         }
         notes += differences.values.map(\.text)
-        for (label, result) in [("Baseline", a), ("Candidate", b)] {
-            if case let .unavailable(reason) = result?.heap {
-                notes.append("\(label) tracked heap: unavailable (\(reason))")
+        let hasWindowEvidence = rssA?.window != nil || rssB?.window != nil
+        for (label, record, availability) in [
+            ("Baseline", before?.record, shared.baseline),
+            ("Candidate", after?.record, shared.candidate),
+        ] {
+            if availability.heap == nil, let limitation = heapLimitation(record?.result) {
+                notes.append("\(label) tracked heap: \(limitation)")
+            }
+            if hasWindowEvidence, availability.window == nil, let limitation = windowLimitation(record?.residentWorker) {
+                notes.append("\(label) RSS window: \(limitation)")
             }
         }
 
@@ -168,9 +227,9 @@ struct MemoryRunComparison {
             ("Requested bytes", a?.requestedBytes, b?.requestedBytes, comparable),
             ("Peak RSS (bytes)", rssA?.processPeakResidentBytes, rssB?.processPeakResidentBytes, comparableRSS),
         ]
-        if rssA?.window != nil || rssB?.window != nil {
-            let windowA = windowMeasurement(rssA, label: "Baseline", notes: &notes)
-            let windowB = windowMeasurement(rssB, label: "Candidate", notes: &notes)
+        if hasWindowEvidence {
+            let windowA = windowMeasurement(rssA)
+            let windowB = windowMeasurement(rssB)
             if let windowA, let windowB, windowA.method != windowB.method {
                 notes.append("Peak RSS increase delta withheld because RSS window methods differ")
             }
@@ -221,21 +280,23 @@ struct MemoryRunComparison {
         )
     }
 
-    private static func windowMeasurement(
-        _ worker: MemoryResidentWorker?,
-        label: String,
-        notes: inout [String]
-    ) -> MemoryResidentWindow? {
+    private static func heapLimitation(_ result: MemoryAllocationResult?) -> String? {
+        guard case let .unavailable(reason) = result?.heap else { return nil }
+        return "unavailable (\(reason))"
+    }
+
+    private static func windowLimitation(_ worker: MemoryResidentWorker?) -> String? {
         guard let worker else { return nil }
         switch worker.window {
-        case let .available(window):
-            return window
-        case let .unavailable(reason):
-            notes.append("\(label) RSS window: unavailable (\(reason))")
-        case nil:
-            notes.append("\(label) RSS window: unrecorded")
+        case .available: return nil
+        case let .unavailable(reason): return "unavailable (\(reason))"
+        case nil: return "unrecorded"
         }
-        return nil
+    }
+
+    private static func windowMeasurement(_ worker: MemoryResidentWorker?) -> MemoryResidentWindow? {
+        guard case let .available(window) = worker?.window else { return nil }
+        return window
     }
 
     private static func trackedHeap(_ result: MemoryAllocationResult?) -> MemoryHeap? {

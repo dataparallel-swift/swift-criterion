@@ -329,6 +329,10 @@ private struct ReportBuilder {
     }
 
     mutating func crossRunMemory(_ comparison: MemoryRunComparison) {
+        if !comparison.availabilityNotes.isEmpty {
+            body += "<aside class=\"comparison-warning\"><strong>Memory evidence</strong>"
+                + noteList(comparison.availabilityNotes) + "</aside>"
+        }
         for row in comparison.rows {
             body += "<section><h4>\(escape(row.name))</h4>"
             if !row.notes.isEmpty {

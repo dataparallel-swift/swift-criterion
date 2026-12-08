@@ -137,6 +137,12 @@ private func compareRuns(_ options: CompareCommand) throws -> GateVerdict.Status
             printTable(timing)
         case let .memory(a, b, memory):
             printNotices(memory.notices)
+            if !memory.availabilityNotes.isEmpty {
+                for note in memory.availabilityNotes {
+                    print(terminalText(note))
+                }
+                print()
+            }
             if a.status == .incomplete || b.status == .incomplete {
                 print("Run status: baseline \(a.status.rawValue) · candidate \(b.status.rawValue)")
                 print()

@@ -346,7 +346,7 @@ private func checkMemoryComparison(
         "-18,446,744,073,709,551,615",
         "Candidate: failed (worker failed)",
         "Candidate: not attempted",
-        "tracked heap: unavailable",
+        "Tracked heap for both runs: unavailable (not implemented)",
     ])
     try run(executable, ["compare", baseline.path, baseline.path], status: 1, contains: ["same memory run"])
 
@@ -384,7 +384,91 @@ private func checkMemoryComparison(
         "Operations: 1 → 2",
         "Warmup operations: 0 → 1",
     ])
+    try checkMemoryAvailability(executable: executable, directory: directory, original: incomplete)
     return (baseline, candidate)
+}
+
+private func checkMemoryAvailability(executable: URL, directory: URL, original: Data) throws {
+    func fixture(_ name: String, _ limitations: [(heap: String, window: String?)]) throws -> URL {
+        var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
+        var parent = document["provenance"] as! [String: Any]
+        parent["identity"] = freshIdentity(parent["identity"] as! [String: Any])
+        let template = (document["records"] as! [[String: Any]])[0]
+        let records = limitations.enumerated().map { index, limitation in
+            var record = template
+            var descriptor = record["descriptor"] as! [String: Any]
+            descriptor["name"] = "memory-case-\(index + 1)"
+            descriptor["occurrence"] = index + 1
+            var result = record["result"] as! [String: Any]
+            var worker = record["provenance"] as! [String: Any]
+            worker["identity"] = freshIdentity(worker["identity"] as! [String: Any])
+            result["identity"] = worker["identity"]
+            result["name"] = descriptor["name"]
+            result["heap"] = ["status": "unavailable", "reason": limitation.heap]
+            var resident = record["residentWorker"] as! [String: Any]
+            var residentProvenance = resident["provenance"] as! [String: Any]
+            residentProvenance["identity"] = freshIdentity(residentProvenance["identity"] as! [String: Any])
+            resident["provenance"] = residentProvenance
+            resident["window"] = limitation.window.map { ["status": "unavailable", "reason": $0] }
+            record["descriptor"] = descriptor
+            record["result"] = result
+            record["provenance"] = worker
+            record["residentWorker"] = resident
+            return record
+        }
+        document["status"] = "complete"
+        document["failure"] = nil
+        document["provenance"] = parent
+        document["selected"] = records.map { $0["descriptor"]! }
+        document["records"] = records
+        let url = directory.appendingPathComponent(name)
+        try JSONSerialization.data(withJSONObject: document).write(to: url)
+        return url
+    }
+
+    let limitation: (heap: String, window: String?) = ("heap backend limitation", "RSS platform limitation")
+    let shared = [limitation, limitation]
+    let baseline = try fixture("memory-availability-baseline.json", shared)
+    let candidate = try fixture("memory-availability-candidate.json", shared)
+    let sharedNotes = [
+        "Tracked heap for both runs: unavailable (heap backend limitation)",
+        "RSS window for both runs: unavailable (RSS platform limitation)",
+    ]
+    let text = try run(executable, ["compare", baseline.path, candidate.path], contains: sharedNotes)
+    let output = directory.appendingPathComponent("memory-availability-comparison.html")
+    try run(executable, ["report", "--compare", baseline.path, candidate.path, "-o", output.path])
+    let html = try String(contentsOf: output, encoding: .utf8)
+    try require(
+        html.contains("<aside class=\"comparison-warning\"><strong>Memory evidence</strong>"),
+        "shared memory limitations should use the comparison notice style"
+    )
+    for presentation in [text, html] {
+        for reason in ["heap backend limitation", "RSS platform limitation"] {
+            try require(presentation.components(separatedBy: reason).count == 2, "repeated memory limitation \(reason)")
+        }
+        try require(sharedNotes.allSatisfy(presentation.contains), "comparison lost shared memory evidence")
+    }
+
+    let mixed = try fixture("memory-availability-mixed.json", [
+        limitation,
+        (heap: "other heap limitation", window: nil),
+    ])
+    let mixedText = try run(executable, ["compare", baseline.path, mixed.path], contains: [
+        "Tracked heap for baseline: unavailable (heap backend limitation)",
+        "RSS window for baseline: unavailable (RSS platform limitation)",
+        "Candidate tracked heap: unavailable (heap backend limitation)",
+        "Candidate tracked heap: unavailable (other heap limitation)",
+        "Candidate RSS window: unavailable (RSS platform limitation)",
+        "Candidate RSS window: unrecorded",
+    ])
+    try require(!mixedText.contains("for both runs:"), "a case-specific limitation was presented as run-wide")
+
+    let legacy = try fixture("memory-availability-legacy.json", shared.map { (heap: $0.heap, window: nil) })
+    let legacyText = try run(executable, ["compare", legacy.path, candidate.path], contains: [
+        "RSS window for baseline: unrecorded",
+        "RSS window for candidate: unavailable (RSS platform limitation)",
+    ])
+    try require(legacyText.components(separatedBy: "unrecorded").count == 2, "repeated unrecorded RSS window")
 }
 
 private func checkAllocationGate(
