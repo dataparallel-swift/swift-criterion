@@ -102,19 +102,24 @@ public struct MemoryResidentWorker: Sendable, Equatable, Codable {
     public let processPeakResidentBytes: UInt64
     /// Platform source and conversion used for RSS.
     public let residentSource: String
+    /// RSS during the selected workload, or nil for a file recorded without window evidence.
+    public let window: MemoryResidentWindowEvidence?
 
     package init(
         processIdentifier: Int,
         provenance: BenchmarkProvenance,
         processPeakResidentBytes: UInt64,
-        residentSource: String
+        residentSource: String,
+        window: MemoryResidentWindowEvidence? = nil
     ) throws {
         try memoryRequire((1 ... 9_007_199_254_740_991).contains(processIdentifier), "invalid RSS worker process identifier")
         try validateResidentMemory(bytes: processPeakResidentBytes, source: residentSource)
+        try window?.validate(processPeak: processPeakResidentBytes, source: residentSource)
         self.processIdentifier = processIdentifier
         self.provenance = provenance
         self.processPeakResidentBytes = processPeakResidentBytes
         self.residentSource = residentSource
+        self.window = window
     }
 
     private struct Wire: Codable {
@@ -122,6 +127,7 @@ public struct MemoryResidentWorker: Sendable, Equatable, Codable {
         let provenance: BenchmarkProvenance
         let processPeakResidentBytes: String
         let residentSource: String
+        let window: MemoryResidentWindowEvidence?
     }
 
     public init(from decoder: any Decoder) throws {
@@ -130,7 +136,8 @@ public struct MemoryResidentWorker: Sendable, Equatable, Codable {
             processIdentifier: wire.processIdentifier,
             provenance: wire.provenance,
             processPeakResidentBytes: unsigned(wire.processPeakResidentBytes),
-            residentSource: wire.residentSource
+            residentSource: wire.residentSource,
+            window: wire.window
         )
     }
 
@@ -139,7 +146,8 @@ public struct MemoryResidentWorker: Sendable, Equatable, Codable {
             processIdentifier: processIdentifier,
             provenance: provenance,
             processPeakResidentBytes: String(processPeakResidentBytes),
-            residentSource: residentSource
+            residentSource: residentSource,
+            window: window
         ).encode(to: encoder)
     }
 }

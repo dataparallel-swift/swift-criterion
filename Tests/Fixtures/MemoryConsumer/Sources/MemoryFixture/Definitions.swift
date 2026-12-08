@@ -251,6 +251,10 @@ package func definitions() throws -> BenchmarkSuite {
         return try BenchmarkSuite(benchmarks: [benchmark])
     }
     if let path = environment["MEMORY_RSS_TEARDOWN_LOG"] {
+        if isRSS {
+            let earlier = memory_fixture_retain(96 * 1024 * 1024)
+            memory_fixture_free(earlier)
+        }
         let benchmark = Benchmark(
             "rss-boundary",
             setup: { memory_fixture_retain(32 * 1024 * 1024) },
@@ -262,7 +266,10 @@ package func definitions() throws -> BenchmarkSuite {
                     try Data(String(memory_fixture_rss()).utf8).write(to: URL(fileURLWithPath: path))
                 }
             },
-            operation: { _ in 1 }
+            operation: { _ in
+                let transient = memory_fixture_retain(16 * 1024 * 1024)
+                memory_fixture_free(transient)
+            }
         )
         return try BenchmarkSuite(benchmarks: [benchmark])
     }

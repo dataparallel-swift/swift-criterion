@@ -858,6 +858,14 @@ private struct ReportBuilder {
             downloadAs: downloadAs
         )
         let results = document.records.compactMap(\.result)
+        let windows = document.records.compactMap(\.residentWorker).map(\.window)
+        let windowAvailable = windows.contains {
+            if case .available = $0 {
+                true
+            } else {
+                false
+            }
+        }
         let heapAvailable = results.contains {
             if case .available = $0.heap {
                 true
@@ -871,6 +879,20 @@ private struct ReportBuilder {
             + "Requested bytes are allocation traffic, not net heap growth. "
         lede += "Peak RSS is the high-water mark of a separate worker without allocator instrumentation. "
             + "It includes startup, setup and warmup."
+        if windowAvailable {
+            lede += " The RSS window covers setup through the end of operations."
+        } else {
+            let reasons = Set(windows.compactMap { window -> String? in
+                guard case let .unavailable(reason) = window else { return nil }
+                return reason
+            }).sorted()
+            if !reasons.isEmpty {
+                lede += " RSS window unavailable (\(reasons.joined(separator: "; ")))."
+            }
+            if windows.contains(nil) {
+                lede += " RSS window unrecorded for \(reasons.isEmpty ? "this document" : "some workers")."
+            }
+        }
         if !heapAvailable, let reason = results.lazy.compactMap({
             if case let .unavailable(reason) = $0.heap {
                 reason
@@ -887,7 +909,10 @@ private struct ReportBuilder {
                 + "Earlier completed records are retained.</p>"
         }
 
-        var headers = ["#", "Benchmark", "Allocations", "Requested", "Peak RSS"]
+        var headers = ["#", "Benchmark", "Allocations", "Requested", "Process peak RSS"]
+        if windowAvailable {
+            headers += ["RSS at entry", "Peak RSS increase"]
+        }
         if heapAvailable {
             headers += ["Tracked baseline", "Peak additional", "Exit delta"]
         }
@@ -921,6 +946,19 @@ private struct ReportBuilder {
                 ),
                 exact(bytes(Double(resident.processPeakResidentBytes)), "\(resident.processPeakResidentBytes) bytes"),
             ]
+            if windowAvailable {
+                switch resident.window {
+                case let .available(window):
+                    cells += [
+                        exact(bytes(Double(window.baselineBytes)), "\(window.baselineBytes) bytes"),
+                        exact(bytes(Double(window.peakAdditionalBytes)), "\(window.peakAdditionalBytes) bytes"),
+                    ]
+                case let .unavailable(reason):
+                    cells.append("<td colspan=\"2\">Unavailable: \(escape(reason))</td>")
+                case nil:
+                    cells.append("<td colspan=\"2\">Unrecorded</td>")
+                }
+            }
             if heapAvailable {
                 switch result.heap {
                 case let .available(heap):

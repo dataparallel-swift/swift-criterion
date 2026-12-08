@@ -61,6 +61,8 @@ display or publication. Backend invalidity rejects the allocation result.
 | Peak additional tracked usable heap | Maximum observed tracked live heap above its entry value, bounded below by zero. |
 | Exit tracked usable heap delta | Signed change from the entry value. Frees of pre-scope tracked allocations can make this negative. |
 | Process peak RSS | Whole-process resident high-water mark of the RSS worker, including startup, fixtures and warmup through the end of the operation batch. |
+| RSS window baseline | The RSS worker's high-water mark immediately after reset, following suite construction and selection. |
+| Peak RSS increase | Highest observed RSS in the window minus its baseline, covering setup, warmup and the operation batch. |
 | Logical payload (not collected) | A caller-defined count of useful data. It cannot be inferred from allocator traffic, usable sizes or RSS. |
 
 Allocation totals are primary evidence. Per-operation event and requested-byte
@@ -68,6 +70,28 @@ rates are derived from those totals and the recorded operation count. Heap and
 RSS peaks are absolute quantities and must not be divided by the operation
 count. Batch overhead is retained rather than estimated away; users can compare
 explicit operation counts to investigate amortization.
+
+### Resident memory window
+
+The Linux RSS worker saves `VmHWM`, writes `5` to `/proc/self/clear_refs`
+and reads the new high-water mark just before entering the fixed-count
+lifecycle. Linux resets the counter to current RSS. The worker samples the
+peak again just after the operations with the fixture still live. The
+whole-process peak is the maximum of the readings across the reset. The
+write changes the high-water mark observed by code inside the RSS worker.
+
+The increase describes the process as it entered this window. It includes
+anonymous, file-backed and shared pages, and can include runtime work.
+Reusing pages already resident when the window opens can make the increase
+smaller than in a standalone program starting from a different baseline.
+Linux RSS accounting is approximate and batched. Small increases can read
+as zero, particularly with more CPUs or larger pages.
+
+When procfs prevents resetting or the window observations are unusable,
+the worker records an unavailable reason and reports the whole-process peak
+when it can be read. macOS reports its process peak from `ru_maxrss`. The
+window is unavailable because macOS lacks an equivalent resettable RSS
+counter.
 
 Tracked heap follows completed allocation notifications, not the allocator's
 internal transient working set. Moving realloc can briefly hold old and new
@@ -196,8 +220,9 @@ The temporary transport survives until the aggregate is assembled.
 Memory schema 1 has kind `criterion-memory` and method
 `fixedCount-allProcessThreads-observeRelease-splitRSS-v1`. Completed records
 carry allocation evidence and provenance in `result` and `provenance`.
-`residentWorker` holds peak RSS, its platform source, process ID and
-provenance. Worker provenance records the public command line. The reader
+`residentWorker` holds peak RSS, its platform source, process ID,
+provenance and the [window evidence](RESULTS.md#resident-memory-evidence).
+Worker provenance records the public command line. The reader
 requires two fresh process and run identities for every measured occurrence.
 Full-width unsigned metrics and
 signed heap deltas are canonical decimal strings. Bounded counts and selectors

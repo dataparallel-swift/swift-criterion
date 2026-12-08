@@ -109,9 +109,10 @@ func runResidentWorker(
     do {
         let (descriptor, benchmark) = try request.select(in: makeSuite())
         let identity = BenchmarkRunIdentity()
+        let window = ProcessResidentMemory.Window()
         let rss = try await benchmark.withFixedOperationsAsync(request.configuration, isolation: isolation) { operations in
             try await operations()
-            return try ProcessResidentMemory.peak()
+            return try window.finish()
         }
         try request.respond(
             ResidentWorkerEvidence(memory: rss, processIdentifier: Int(ProcessInfo.processInfo.processIdentifier)),

@@ -220,12 +220,12 @@ public struct MemoryAllocationResult: Sendable, Equatable, Codable {
         let heap: MemoryHeapEvidence
     }
 
-    private enum ResidentKeys: CodingKey { case processPeakResidentBytes, residentSource }
+    private enum ResidentKeys: CodingKey { case processPeakResidentBytes, residentSource, window }
 
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: ResidentKeys.self)
         try memoryRequire(
-            !fields.contains(.processPeakResidentBytes) && !fields.contains(.residentSource),
+            !fields.contains(.processPeakResidentBytes) && !fields.contains(.residentSource) && !fields.contains(.window),
             "allocation result contains RSS fields"
         )
         try self.init(wire: Wire(from: decoder))
@@ -292,17 +292,19 @@ public struct MemoryAllocationResult: Sendable, Equatable, Codable {
     }
 }
 
+let linuxResidentSource = "proc-self-status.VmHWM-kibibytes-v1"
+
 func validateResidentMemory(bytes: UInt64, source: String) throws {
     try memoryRequire(bytes > 0, "invalid peak RSS")
     try memoryRequire(
-        source == "proc-self-status.VmHWM-kibibytes-v1" || source == "getrusage.ru_maxrss-bytes-v1",
+        source == linuxResidentSource || source == "getrusage.ru_maxrss-bytes-v1",
         "unsupported RSS source"
     )
 }
 
 func validateResidentMemorySource(_ source: String, backend: String) throws {
     switch (backend, source) {
-    case ("glibc-entry-points-v1", "proc-self-status.VmHWM-kibibytes-v1"),
+    case ("glibc-entry-points-v1", linuxResidentSource),
          ("darwin-malloc-logger-v1", "getrusage.ru_maxrss-bytes-v1"):
         break
     default: throw MemoryBenchmarkError("RSS source does not match the allocator backend")

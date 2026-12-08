@@ -187,7 +187,8 @@ enum MemoryCommand {
                             processIdentifier: rss.evidence.processIdentifier,
                             provenance: rss.provenance,
                             processPeakResidentBytes: rss.evidence.memory.bytes,
-                            residentSource: rss.evidence.memory.source
+                            residentSource: rss.evidence.memory.source,
+                            window: rss.evidence.memory.window
                         )
                     )
                 } else {
@@ -242,6 +243,15 @@ enum MemoryCommand {
         text += "\n  \(result.eventsPerOperation) events/op; "
             + "\(result.requestedBytesPerOperation) requested bytes/op; "
             + "process peak RSS \(resident.processPeakResidentBytes) bytes (separate worker)"
+        switch resident.window {
+        case let .available(window):
+            text += "\n  RSS window: baseline \(window.baselineBytes) bytes; "
+                + "peak increase \(window.peakAdditionalBytes) bytes"
+        case let .unavailable(reason):
+            text += "\n  RSS window: unavailable (\(reason))"
+        case nil:
+            break
+        }
         switch result.heap {
         case let .available(heap):
             text += "\n  tracked heap: baseline \(heap.baselineBytes), "

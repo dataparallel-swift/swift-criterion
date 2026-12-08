@@ -829,14 +829,47 @@ func checkMeasurementBoundaries(at root: URL) throws {
 
     let output = root.appendingPathComponent("rss-boundary.json")
     let log = root.appendingPathComponent("rss-after-teardown.txt")
-    _ = try invoke(["--warmup", "0", "-o", output.path], environment: ["MEMORY_RSS_TEARDOWN_LOG": log.path])
+    let collection = try invoke(["--warmup", "0", "-o", output.path], environment: ["MEMORY_RSS_TEARDOWN_LOG": log.path])
     let resident = try records(object(output))[0]["residentWorker"] as! [String: Any]
     let measured = UInt64(resident["processPeakResidentBytes"] as! String)!
     let duringTeardown = try UInt64(String(contentsOf: log, encoding: .utf8))!
     try require(
-        measured >= 32 * 1024 * 1024 && duringTeardown > measured + 32 * 1024 * 1024,
-        "RSS missed the touched fixture or included teardown: measured \(measured), teardown \(duringTeardown)"
+        measured >= 96 * 1024 * 1024 && duringTeardown > measured + 32 * 1024 * 1024,
+        "process RSS missed the earlier peak or included teardown: peak \(measured), teardown \(duringTeardown)"
     )
+    let window = resident["window"] as! [String: Any]
+
+    #if os(Linux)
+        if window["status"] as? String == "available" {
+            let value = window["value"] as! [String: Any]
+            let baseline = UInt64(value["baselineBytes"] as! String)!
+            let peak = UInt64(value["peakBytes"] as! String)!
+            try require(
+                baseline > 0 && peak >= baseline + 44 * 1024 * 1024 && peak < measured - 32 * 1024 * 1024
+                    && peak <= baseline + 60 * 1024 * 1024
+                    && value["method"] as? String == "linux-vmhwm-setup-through-operations-v1",
+                "RSS window missed setup or the transient operation, or included teardown"
+            )
+            try require(
+                collection.output.contains("RSS window: baseline \(baseline) bytes; peak increase \(peak - baseline) bytes"),
+                "missing RSS window metrics in command output"
+            )
+        } else {
+            try require(
+                window["status"] as? String == "unavailable"
+                    && window["reason"] as? String == "cannot reset peak RSS using /proc/self/clear_refs"
+                    && collection.output.contains("RSS window: unavailable"),
+                "expected an RSS window or an unavailable reset"
+            )
+        }
+    #else
+        try require(
+            window["status"] as? String == "unavailable"
+                && window["reason"] as? String == "platform does not expose a resettable RSS high-water mark"
+                && collection.output.contains("RSS window: unavailable"),
+            "expected explicit RSS window unavailability on macOS"
+        )
+    #endif
 
     #if os(Linux)
         let invalid = root.appendingPathComponent("invalid-capacity.json")
@@ -945,7 +978,9 @@ func runChecks() throws {
         try require(
             UInt64(resident["processPeakResidentBytes"] as? String ?? "") ?? 0 > 0
                 && resident["residentSource"] is String
-                && allocation["processPeakResidentBytes"] == nil && allocation["residentSource"] == nil,
+                && resident["window"] is [String: Any]
+                && allocation["processPeakResidentBytes"] == nil && allocation["residentSource"] == nil
+                && allocation["window"] == nil,
             "peak RSS was not scoped to its worker"
         )
         processes.append((provenance["identity"] as! [String: Any])["processID"] as! String)

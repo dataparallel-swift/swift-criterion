@@ -351,6 +351,22 @@ and command changes are shown as context. Seeds and observed calibration
 counts can vary independently. Comparisons are derived for display and the
 original timing documents remain the persisted evidence.
 
+## Resident memory evidence
+
+Memory schema 1 records whole-process RSS in
+`residentWorker.processPeakResidentBytes`, as canonical decimal bytes.
+An available `residentWorker.window` uses `status: "available"` and
+`value` containing `baselineBytes`, `peakBytes` (both canonical decimal
+strings), and method `linux-vmhwm-setup-through-operations-v1`. Its increase
+is derived as peak minus baseline. The reader requires a positive baseline
+no greater than the window peak, and a window peak no greater than the
+whole-process peak. The method must match the resident source.
+
+An unavailable window has `status: "unavailable"` and a reason. Older
+documents can omit the field, which leaves it unrecorded. See
+[memory measurement design](MEMORY.md#resident-memory-window) for the
+window boundary and resolution.
+
 ## Comparing saved memory runs
 
 Memory comparison uses the full selection in both documents, including occurrences left
@@ -361,9 +377,11 @@ differences. There is no resampling.
 In addition to workload compatibility, deltas require equal operation counts,
 warmup counts and execution modes.
 Allocation and heap deltas also require the same allocator backend. RSS deltas
-require the same resident-size source. Heap deltas require tracked-heap evidence
-on both sides. Environment and source differences are shown from the parent and
-both workers. Raw values remain visible where a delta is withheld.
+require the same resident-size source. A peak RSS increase delta additionally
+requires an available window with the same method on both sides. Heap deltas
+require tracked-heap evidence on both sides. Environment and source differences
+are shown from the parent and both workers. Raw values remain visible where a
+delta is withheld.
 
 ## Saved comparison verdict
 

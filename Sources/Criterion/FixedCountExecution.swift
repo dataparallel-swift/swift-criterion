@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import CCriterionSupport
-
 /// Shared workload for allocation and RSS collection. The callback receives
 /// the warmed fixture's configured operation batch; input stays alive through cleanup.
 package extension Benchmark {
@@ -52,16 +50,5 @@ package extension Benchmark {
             },
             teardown: teardown
         )
-    }
-}
-
-package struct ProcessResidentMemory: Codable, Sendable {
-    package let bytes: UInt64
-    package let source: String
-
-    package static func peak() throws -> Self {
-        var bytes: UInt64 = 0
-        try memoryRequire(criterion_process_peak_rss(&bytes) == 1, "cannot read process peak RSS")
-        return Self(bytes: bytes, source: String(cString: criterion_process_rss_source()))
     }
 }

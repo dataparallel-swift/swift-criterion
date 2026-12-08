@@ -69,9 +69,13 @@ describes worker policy, output views and publication recovery.
 
 Memory uses the same fixed operation count and warmup in an allocation worker
 and a separate RSS worker. Warmup defaults to one. `--warmup 0` skips it in both.
-Allocation traffic includes destruction of each operation's result. Peak RSS
-includes process startup, setup and warmup, and is read before teardown.
-Each record keeps allocation and RSS provenance independently.
+Allocation traffic includes destruction of each operation's result. The
+whole-process RSS peak includes startup. Where supported, the RSS worker also
+reports its baseline before setup and the peak increase through setup, warmup
+and operations. Both peaks are read before teardown. Already-resident pages
+can be reused in the window, and small increases can read as zero. macOS
+reports the whole-process peak. Each record keeps allocation and RSS
+provenance independently.
 
 Pass `--occurrence` with the number from `--only-memory --list` to select one
 declaration. `--timeout` limits each worker independently. If a worker fails,

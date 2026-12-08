@@ -103,9 +103,10 @@ diagnostics and raw evidence. Distributions describe batch averages, not
 individual invocation latency.
 
 Memory tables show allocation traffic, per-operation traffic, whole-process peak
-RSS and available tracked-heap metrics, with byte counts in binary units and exact
-values on hover. Metrics unavailable for a whole document are noted once, with
-their reason.
+RSS, the RSS window baseline and increase, and available tracked-heap metrics.
+Byte counts use binary units with exact values on hover. If window or
+tracked-heap evidence is unavailable throughout a document, the report omits
+its columns and explains the availability once above the table.
 Incomplete memory runs distinguish completed, failed and unattempted
 occurrences. A recovered timing run shows where collection stopped and the
 completed passes per selected unit. Its charts and tables use the completed

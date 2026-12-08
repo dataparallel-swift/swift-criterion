@@ -50,6 +50,7 @@ private func reportMemory(
     incomplete: Bool = false,
     identity: BenchmarkRunIdentity? = nil,
     heap: MemoryHeap = .init(baselineBytes: 100, peakAdditionalBytes: 10, exitDeltaBytes: -20),
+    window: MemoryResidentWindowEvidence? = nil,
     name: String = "same",
     key: String? = nil,
     workload: BenchmarkWorkload? = nil,
@@ -92,7 +93,8 @@ private func reportMemory(
             processIdentifier: 43,
             provenance: workerProvenance(provenance, workerIdentity(provenance.identity)),
             processPeakResidentBytes: 1000,
-            residentSource: "proc-self-status.VmHWM-kibibytes-v1"
+            residentSource: "proc-self-status.VmHWM-kibibytes-v1",
+            window: window
         )
     )
 
@@ -344,7 +346,7 @@ func reportDiagnosticProfilesRenderRawEventsAndValidatePair(_ profile: Benchmark
     #expect(error?.description == "RSS source does not match the allocator backend")
 }
 
-@Test(arguments: ["processPeakResidentBytes", "residentSource"])
+@Test(arguments: ["processPeakResidentBytes", "residentSource", "window"])
 func memoryEvidenceRejectsRSSFieldsInAllocationResult(_ key: String) throws {
     let result = try #require(reportMemory().records[0].result)
     var object = try #require(
@@ -358,6 +360,56 @@ func memoryEvidenceRejectsRSSFieldsInAllocationResult(_ key: String) throws {
             try JSONDecoder().decode(MemoryAllocationResult.self, from: data)
         }
         #expect(error?.description == "allocation result contains RSS fields")
+    }
+}
+
+@Test func memoryResidentWindowRoundTripsAndChecksBounds() throws {
+    let window = try MemoryResidentWindow(baselineBytes: 600, peakBytes: 600, method: .linuxVmHWM)
+    #expect(window.peakAdditionalBytes == 0)
+    let examples: [MemoryResidentWindowEvidence?] = [.available(window), .unavailable(reason: "read-only proc"), nil]
+    for evidence in examples {
+        let report = try reportMemory(window: evidence)
+        let decoded = try MemoryDocument.decode(report.json())
+        #expect(decoded == report)
+        #expect(decoded.records.first?.residentWorker?.window == evidence)
+    }
+
+    let worker = try #require(reportMemory(window: .available(window)).records.first?.residentWorker)
+    let original = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(worker)) as? [String: Any])
+    let evidence = try #require(original["window"] as? [String: Any])
+    let value = try #require(evidence["value"] as? [String: Any])
+    #expect(value["baselineBytes"] as? String == "600")
+    #expect(value["peakBytes"] as? String == "600")
+    #expect(value["peakAdditionalBytes"] == nil)
+    let mutations: [(String, Any)] = [
+        ("baselineBytes", "0"),
+        ("baselineBytes", "0600"),
+        ("baselineBytes", 600),
+        ("peakBytes", "599"),
+        ("peakBytes", "1001"),
+        ("method", "unknown"),
+    ]
+    for (field, replacement) in mutations {
+        let changed = value.merging([field: replacement]) { _, new in new }
+        let invalid = original.merging(["window": ["status": "available", "value": changed]]) { _, new in new }
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(MemoryResidentWorker.self, from: JSONSerialization.data(withJSONObject: invalid))
+        }
+    }
+    let unavailable: [[String: Any]] = [
+        ["status": "unavailable", "reason": " \n"],
+        ["status": "unavailable", "reason": "denied", "value": value],
+        ["status": "available", "reason": "denied", "value": value],
+    ]
+    for changed in unavailable {
+        let invalid = original.merging(["window": changed]) { _, new in new }
+        #expect(throws: MemoryBenchmarkError.self) {
+            try JSONDecoder().decode(MemoryResidentWorker.self, from: JSONSerialization.data(withJSONObject: invalid))
+        }
+    }
+    let darwin = original.merging(["residentSource": "getrusage.ru_maxrss-bytes-v1"]) { _, new in new }
+    #expect(throws: MemoryBenchmarkError.self) {
+        try JSONDecoder().decode(MemoryResidentWorker.self, from: JSONSerialization.data(withJSONObject: darwin))
     }
 }
 
@@ -414,6 +466,25 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
     #expect(!html.contains("<script>bad()"))
     #expect(!html.contains("<script>alert(1)"))
     #expect(!html.contains("Unsupported: no backend")) // This definition was never attempted.
+}
+
+@Test func reportShowsMeasuredAndUnavailableRSSWindows() throws {
+    let window = try MemoryResidentWindow(baselineBytes: 600, peakBytes: 600, method: .linuxVmHWM)
+    let sources = try [
+        BenchmarkReportSource(name: "available.json", data: reportMemory(window: .available(window)).json()),
+        BenchmarkReportSource(name: "unavailable.json", data: reportMemory(window: .unavailable(reason: "<denied>")).json()),
+        BenchmarkReportSource(name: "legacy.json", data: reportMemory().json()),
+    ]
+    let html = try String(decoding: BenchmarkReport.html(groups: [.init(name: "Program", sources: sources)]), as: UTF8.self)
+    #expect(html.components(separatedBy: "RSS at entry").count == 2)
+    #expect(html.components(separatedBy: "Peak RSS increase").count == 2)
+    #expect(html.components(separatedBy: "The RSS window covers setup").count == 2)
+    #expect(html.contains("title=\"600 bytes\">600 B</td>"))
+    #expect(html.contains("title=\"0 bytes\">0 B</td>"))
+    #expect(html.components(separatedBy: "RSS window unavailable (&lt;denied&gt;).").count == 2)
+    #expect(html.components(separatedBy: "RSS window unrecorded for this document.").count == 2)
+    #expect(!html.contains("<td colspan=\"2\">Unavailable: &lt;denied&gt;"))
+    #expect(!html.contains("<td colspan=\"2\">Unrecorded"))
 }
 
 @Test func reportRejectsInvalidEvidenceAndEmptyComposition() throws {
@@ -514,6 +585,37 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
         #expect(row.notes.contains("Allocation, heap and peak RSS deltas withheld because workload metadata differs"))
         #expect(row.metrics.map(\.name) == matched.metrics.map(\.name))
         #expect(row.metrics.allSatisfy { $0.baseline != "—" && $0.candidate != "—" && $0.delta == "—" })
+    }
+}
+
+@Test func savedMemoryComparisonComparesRSSIncreasesOnlyWithCompatibleEvidence() throws {
+    let first = try MemoryResidentWindow(baselineBytes: 600, peakBytes: 750, method: .linuxVmHWM)
+    let second = try MemoryResidentWindow(baselineBytes: 700, peakBytes: 900, method: .linuxVmHWM)
+    let baseline = try reportMemory(window: .available(first))
+    let candidate = try reportMemory(identity: .init(), window: .available(second))
+    let label = "Peak RSS increase (bytes)"
+    let matched = try #require(MemoryRunComparison(baseline: baseline, candidate: candidate).rows.first)
+    let metric = try #require(matched.metrics.first { $0.name == label })
+    #expect(metric.baseline == "150" && metric.candidate == "200" && metric.delta == "+50")
+
+    let fewerWarmups = try reportMemory(
+        identity: .init(),
+        window: .available(second),
+        configuration: MemoryConfiguration(warmup: 0)
+    )
+    let incompatible = try #require(MemoryRunComparison(baseline: baseline, candidate: fewerWarmups).rows.first)
+    #expect(incompatible.metrics.first { $0.name == label }?.delta == "—")
+
+    let unavailable = try reportMemory(identity: .init(), window: .unavailable(reason: "reset denied"))
+    let legacy = try reportMemory(identity: .init())
+    for (document, expectedNote) in [
+        (unavailable, "Candidate RSS window: unavailable (reset denied)"),
+        (legacy, "Candidate RSS window: unrecorded"),
+    ] {
+        let row = try #require(MemoryRunComparison(baseline: baseline, candidate: document).rows.first)
+        #expect(row.notes.contains(expectedNote))
+        #expect(row.metrics.first { $0.name == label }?.delta == "—")
+        #expect(row.metrics.first { $0.name == "Peak RSS (bytes)" }?.delta == "0")
     }
 }
 

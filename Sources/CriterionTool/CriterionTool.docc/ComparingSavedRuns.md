@@ -89,8 +89,11 @@ candidate. Each side pairs an allocation worker with a separate RSS worker.
 Peak RSS includes startup, setup and warmup of the RSS worker. Changes require
 matching operation counts, warmup and execution mode. Allocation and heap
 changes require matching allocator backends. RSS changes require matching RSS
-sources. Heap metrics appear where the collector recorded them. Completed cases
-from an incomplete run appear alongside failed and unattempted cases.
+sources. The comparison also shows peak RSS increases where recorded. It
+calculates an increase delta when both workers recorded the same window method
+and measured compatible workloads. Heap metrics appear where the collector
+recorded them. Completed cases from an incomplete run appear alongside failed
+and unattempted cases.
 
 ## Compare bundles
 

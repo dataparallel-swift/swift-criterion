@@ -163,10 +163,25 @@ struct MemoryRunComparison {
 
         let x = trackedHeap(a)
         let y = trackedHeap(b)
-        let pairs: [(String, UInt64?, UInt64?, Bool)] = [
+        var pairs: [(String, UInt64?, UInt64?, Bool)] = [
             ("Allocation events", a?.allocationEvents, b?.allocationEvents, comparable),
             ("Requested bytes", a?.requestedBytes, b?.requestedBytes, comparable),
             ("Peak RSS (bytes)", rssA?.processPeakResidentBytes, rssB?.processPeakResidentBytes, comparableRSS),
+        ]
+        if rssA?.window != nil || rssB?.window != nil {
+            let windowA = windowMeasurement(rssA, label: "Baseline", notes: &notes)
+            let windowB = windowMeasurement(rssB, label: "Candidate", notes: &notes)
+            if let windowA, let windowB, windowA.method != windowB.method {
+                notes.append("Peak RSS increase delta withheld because RSS window methods differ")
+            }
+            pairs.append((
+                "Peak RSS increase (bytes)",
+                windowA?.peakAdditionalBytes,
+                windowB?.peakAdditionalBytes,
+                comparableRSS && windowA?.method == windowB?.method
+            ))
+        }
+        pairs += [
             ("Tracked heap at entry (bytes)", x?.baselineBytes, y?.baselineBytes, comparable),
             ("Peak additional tracked heap (bytes)", x?.peakAdditionalBytes, y?.peakAdditionalBytes, comparable),
         ]
@@ -204,6 +219,23 @@ struct MemoryRunComparison {
             gateExclusion: gateExclusion,
             allocation: .init(baseline: a, candidate: b, comparable: comparable, workerNotices: workerNotices)
         )
+    }
+
+    private static func windowMeasurement(
+        _ worker: MemoryResidentWorker?,
+        label: String,
+        notes: inout [String]
+    ) -> MemoryResidentWindow? {
+        guard let worker else { return nil }
+        switch worker.window {
+        case let .available(window):
+            return window
+        case let .unavailable(reason):
+            notes.append("\(label) RSS window: unavailable (\(reason))")
+        case nil:
+            notes.append("\(label) RSS window: unrecorded")
+        }
+        return nil
     }
 
     private static func trackedHeap(_ result: MemoryAllocationResult?) -> MemoryHeap? {
