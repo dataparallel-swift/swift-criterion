@@ -264,9 +264,13 @@ and the influence warning. Use the sample-order plot to inspect those cases.
 The single-batch sensitivity uses the OLS deletion identity. For centered
 count `x`, elapsed residual `e`, count sum of squares `Sxx` and leverage `h`,
 omitting the batch changes the slope by `-e * x / (Sxx * (1 - h))`. The
-diagnostic reports the maximum absolute relative change if each omitted batch
-leaves an identifiable fit. A disturbance spread across batches can move the
-estimate more than any individual omission suggests.
+diagnostic reports the maximum absolute relative change. When a batch
+accounts for more than half of `Sxx`, its deletion uses the remaining
+batches' count variance and a direct refit to avoid cancellation. The
+diagnostic is unavailable if any deletion leaves a leverage complement
+of `1e-12` or less, including when all remaining batches have the same
+count. A disturbance spread across batches can move the estimate more
+than any individual omission suggests.
 
 Matched comparisons apply the same balanced split to log ratios after
 subtracting the median at each multiplier. A change that affects both members

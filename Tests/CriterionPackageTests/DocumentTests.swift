@@ -173,6 +173,55 @@ private func mutate(_ document: BenchmarkDocument, _ body: (inout [String: Any])
     #expect(restored.comparisonEstimates.first?.diagnostics?.logRatioShift == ratioShift)
 }
 
+@Test(arguments: [707_108, 707_109])
+func savedTimingInfluenceMustMatchReplay(_ largest: Int) throws {
+    let configuration = try BenchmarkConfiguration(
+        samples: 3,
+        targetSampleNanoseconds: 1,
+        batchMultipliers: [1, 2, largest],
+        warmupIterations: 0,
+        statistics: .init(resamples: 30)
+    )
+    let calibration = try MeasurementEngine.calibrate(configuration: configuration) {
+        try .init(iterations: $0, elapsedNanoseconds: 10)
+    }
+    let multipliers = MeasurementEngine.schedule(configuration)
+    let samples = try multipliers.map { count in
+        let rate = count == largest ? 200 : 100
+        return try BatchObservation(iterations: count, elapsedNanoseconds: UInt64(100 + count * rate))
+    }
+    let result = try MeasurementEngine.finish(
+        name: "influence probe",
+        identity: .init(),
+        execution: .synchronous,
+        firstBatch: .init(thread: .main, processThreadCount: 2),
+        configuration: configuration,
+        calibration: calibration,
+        multipliers: multipliers,
+        samples: samples
+    )
+    let available = largest == 707_108
+    #expect((result.timingDiagnostics?.maximumRelativeSlopeChange != nil) == available)
+    let encoded = try JSONEncoder().encode(result)
+    #expect(try JSONDecoder().decode(BenchmarkResult.self, from: encoded) == result)
+
+    let json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    let invalidValues: [Double?] = available ? [nil, 0.75] : [0.75]
+    for value in invalidValues {
+        var mutated = json
+        var statistics = try #require(mutated["statistics"] as? [String: Any])
+        var diagnostics = try #require(statistics["diagnostics"] as? [String: Any])
+        diagnostics["maximumRelativeSlopeChange"] = value
+        diagnostics["warnings"] = value == nil ? [] : [TimingDiagnostics.Warning.influentialBatch.rawValue]
+        statistics["diagnostics"] = diagnostics
+        mutated["statistics"] = statistics
+        let bytes = try JSONSerialization.data(withJSONObject: mutated)
+        #expect(throws: BenchmarkDocumentError.invalid("statistics disagree with raw observations")) {
+            try JSONDecoder().decode(BenchmarkResult.self, from: bytes)
+        }
+    }
+}
+
 @Test func withinWorkerDiagnosticsValidateStoredEvidenceAndRecoverLegacyValues() throws {
     let source = try document(samples: 12)
     let original = try #require(source.benchmarks.first?.result)

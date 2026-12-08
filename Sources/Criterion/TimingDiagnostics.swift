@@ -38,7 +38,8 @@ public struct TimingDiagnostics: Codable, Equatable, Sendable {
     /// Requires at least two complete multiplier blocks in each section.
     public let relativeBatchShift: Double?
     /// Largest absolute slope change on deleting one batch, divided by the
-    /// fitted slope. Unavailable if a deletion would leave an unidentified fit.
+    /// fitted slope. Unavailable with fewer than three batches or when a
+    /// deletion leaves too little iteration-count variation to estimate a slope.
     public let maximumRelativeSlopeChange: Double?
     /// Full bootstrap interval width divided by the fitted slope.
     public let relativeIntervalWidth: Double?
@@ -97,9 +98,8 @@ public struct TimingDiagnostics: Codable, Equatable, Sendable {
         let residuals = TimingResiduals(samples, slope: slope)
         let shift = balancedMedianShift(residuals.perOperation, levels: samples.map(\.iterations))
         let influence = maximumRelativeInfluence(
-            centeredX: residuals.centeredX,
-            residuals: residuals.errors,
-            variance: residuals.variance,
+            samples,
+            residuals: residuals,
             slope: slope
         )
         let width: Double? = switch interval {
@@ -141,20 +141,35 @@ public struct TimingDiagnostics: Codable, Equatable, Sendable {
     }
 
     private static func maximumRelativeInfluence(
-        centeredX: [Double],
-        residuals: [Double],
-        variance: Double,
+        _ samples: [BatchObservation],
+        residuals: TimingResiduals,
         slope: Double
     ) -> Double? {
-        let n = centeredX.count
-        guard n >= 3 else { return nil }
+        guard samples.count >= 3 else { return nil }
+        let retainedFraction = 1 - 1 / Double(samples.count)
+        let variance = residuals.variance
         var maximum = 0.0
-        for (x, error) in zip(centeredX, residuals) {
-            // Deleting point i changes the slope by -eᵢ xᵢ / (Sxx (1 - hᵢ)).
-            // Leverage of one leaves no identifiable slope after the deletion.
-            let complement = 1 - 1 / Double(n) - x * x / variance
-            guard complement > 1e-12 else { return nil }
-            maximum = max(maximum, abs((error * x / variance) / complement) / slope)
+        for index in samples.indices {
+            let x = residuals.centeredX[index]
+            let squaredX = x * x
+            if squaredX <= variance / 2 {
+                // Deleting point i changes the slope by -eᵢ xᵢ / (Sxx (1 - hᵢ)).
+                // Here the complement is at least 2/3 - 1/2 = 1/6.
+                let complement = retainedFraction - squaredX / variance
+                let error = residuals.errors[index]
+                maximum = max(maximum, abs((error * x / variance) / complement) / slope)
+            } else {
+                // The deletion formula loses precision near leverage one.
+                // At most one batch accounts for more than half of Sxx, so
+                // the direct refit keeps the calculation linear in batch count.
+                var remaining = samples
+                remaining.remove(at: index)
+                let fit = RegressionCoordinates(remaining)
+                // Sxx (1 - hᵢ) = ((n - 1) / n) Sxx after deleting point i.
+                guard retainedFraction * fit.variance / variance > 1e-12 else { return nil }
+                let deletedSlope = fit.covariance / fit.variance
+                maximum = max(maximum, abs(deletedSlope - slope) / slope)
+            }
         }
         return maximum
     }

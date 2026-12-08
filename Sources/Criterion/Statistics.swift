@@ -277,8 +277,7 @@ public enum BenchmarkStatistics {
         let data = RegressionCoordinates(samples)
         let (xs, ys, meanX, meanY, variance) = (data.xs, data.ys, data.meanX, data.meanY, data.variance)
         guard variance > 0 else { return nil }
-        let covariance = zip(xs, ys).reduce(0) { $0 + ($1.0 - meanX) * ($1.1 - meanY) }
-        let slope = covariance / variance
+        let slope = data.covariance / variance
         let intercept = (Double(samples[0].elapsedNanoseconds) - slope * Double(samples[0].iterations)) + (meanY - slope * meanX)
 
         let total = ys.reduce(0) { $0 + ($1 - meanY) * ($1 - meanY) }
@@ -306,6 +305,10 @@ struct RegressionCoordinates {
     let meanX: Double
     let meanY: Double
     let variance: Double
+
+    var covariance: Double {
+        zip(xs, ys).reduce(0) { $0 + ($1.0 - meanX) * ($1.1 - meanY) }
+    }
 
     init(_ samples: [BatchObservation]) {
         let originX = samples[0].iterations

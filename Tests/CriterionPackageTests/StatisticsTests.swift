@@ -193,6 +193,38 @@ func timingDiagnosticsSeparateBatchShiftFromInfluence() throws {
     #expect(short.diagnostics?.warnings == [])
 }
 
+@Test(arguments: [67, 707_071, 707_108, 707_109])
+func timingInfluenceMatchesDirectRefitsAtHighLeverage(_ largest: Int) throws {
+    let pairs: [(Int, UInt64)] = if largest == 67 {
+        // Nearly linear data with a leverage complement of 1/8582 for the largest batch.
+        [(1, 1_001_000), (2, 1_002_000), (67, 1_067_001)]
+    } else {
+        [(1, 200), (2, 300), (largest, UInt64(100 + 200 * largest))]
+    }
+    // In a three-point fit, the complement is the remaining squared pair
+    // distance divided by the sum of all three squared pair distances.
+    let squaredDistances = 1 + (largest - 1) * (largest - 1) + (largest - 2) * (largest - 2)
+    let available = squaredDistances < 1_000_000_000_000
+    let deletedSlopes = [
+        Double(pairs[1].1 - pairs[0].1),
+        Double(pairs[2].1 - pairs[0].1) / Double(largest - 1),
+        Double(pairs[2].1 - pairs[1].1) / Double(largest - 2),
+    ]
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let samples = try observations(order.map { pairs[$0] })
+        let statistics = try BenchmarkStatistics.analyze(samples, configuration: .init(resamples: 30))
+        let diagnostic = try #require(statistics.diagnostics)
+        let influence = diagnostic.maximumRelativeSlopeChange
+        #expect((influence != nil) == available, "Batch order: \(order)")
+        if available, let influence {
+            let slope = try #require(statistics.regression.fit?.slopeNanoseconds)
+            let expected = try #require(deletedSlopes.map { abs($0 - slope) / slope }.max())
+            #expect(abs(influence - expected) < 1e-12, "Batch order: \(order)")
+            #expect(diagnostic.warnings == (expected >= 0.03 ? [.influentialBatch] : []))
+        }
+    }
+}
+
 @Test
 func matchedRatioDiagnosticsAccountForMultiplierAndSharedSlowdown() throws {
     let levels = Array(repeating: [1, 3, 2], count: 6).flatMap { $0 } + [1]

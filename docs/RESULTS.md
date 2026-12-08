@@ -181,7 +181,9 @@ A positive timing fit records optional `statistics.diagnostics` with
 residuals per operation, divided by the fitted slope. An absolute shift of at
 least 0.04 records `batchTimesShifted`. `maximumRelativeSlopeChange` records
 the largest relative change under a single-batch deletion and warns
-`influentialBatch` at 0.03. Unavailable measures are omitted.
+`influentialBatch` at 0.03. Unavailable measures are omitted. When diagnostics
+are stored, the reader requires each measure exactly when replay finds it
+available.
 `relativeIntervalWidth` is the full interval width divided by the slope.
 `mildOutliers` counts residuals beyond the 1.5 IQR fences excluding those
 counted by `severeOutliers` beyond the 3 IQR fences. Interval width and outlier
