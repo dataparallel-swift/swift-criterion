@@ -363,6 +363,39 @@ func loadRun(_ run: Run, document: [String: Any]?, into observations: inout Obse
             observations.record(run, "operations", operations)
         }
 
+    case "rss":
+        let processPeak: Any?
+        let baseline: Any?
+        let windowPeak: Any?
+        if run.configuration == "criterion/worker-rss" {
+            let document = jsonObject(directory.appending(path: "criterion-memory.json"))
+            guard let records = document?["records"] as? [[String: Any]] else { return }
+            guard records.count == 1, let record = records.first,
+                  dig(record, "descriptor", "name") as? String == run.kernel
+            else {
+                let names = records.map { dig($0, "descriptor", "name") as? String ?? "(unnamed)" }
+                let message = "\(directory.path): expected one RSS record for \(run.kernel), found \(names)\n"
+                FileHandle.standardError.write(Data(message.utf8))
+                return
+            }
+            let worker = record["residentWorker"]
+            processPeak = dig(worker, "processPeakResidentBytes")
+            baseline = dig(worker, "window", "value", "baselineBytes")
+            windowPeak = dig(worker, "window", "value", "peakBytes")
+        } else {
+            let record = jsonLines(directory.appending(path: "stdout.txt")).first { $0["record"] as? String == "resident" }
+            processPeak = record?["process_peak_bytes"]
+            baseline = record?["baseline_bytes"]
+            windowPeak = record?["window_peak_bytes"]
+        }
+        if let peak = number(processPeak) {
+            observations.record(run, "process_peak_rss_bytes", peak)
+        }
+        if let baseline = number(baseline), let peak = number(windowPeak) {
+            observations.record(run, "rss_entry_bytes", baseline)
+            observations.record(run, "rss_peak_increase_bytes", peak - baseline)
+        }
+
     case "compare":
         for estimate in document?["comparisonEstimates"] as? [[String: Any]] ?? [] {
             // Criterion reports baseline/contender time; invert to contender/baseline.

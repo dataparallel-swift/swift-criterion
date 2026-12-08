@@ -34,6 +34,8 @@ import CFidelitySupport
 /// - `FIDELITY_WARMUP`: untimed operations first (default: operations / 10).
 /// - `FIDELITY_THREAD`: `current` (default) or `secondary`, which runs the
 ///   protocol on a newly created thread with an 8 MiB stack.
+/// - `FIDELITY_RSS_WINDOW`: on Linux, measure one batch from before input setup
+///   through the end of operations using the resettable process RSS counter.
 public func runFixedWorkIfRequested(adapter: String) -> Bool {
     guard let kernelName = environmentValue("FIDELITY_KERNEL") else { return false }
     let request = FixedWorkRequest(
@@ -41,7 +43,8 @@ public func runFixedWorkIfRequested(adapter: String) -> Bool {
         kernel: kernelName,
         operations: environmentValue("FIDELITY_OPERATIONS").flatMap { Int($0) },
         samples: environmentValue("FIDELITY_SAMPLES").flatMap { Int($0) } ?? 5,
-        warmup: environmentValue("FIDELITY_WARMUP").flatMap { Int($0) }
+        warmup: environmentValue("FIDELITY_WARMUP").flatMap { Int($0) },
+        windowedRSS: environmentValue("FIDELITY_RSS_WINDOW") == "1"
     )
 
     let found: Bool
@@ -93,6 +96,7 @@ private struct FixedWorkRequest: Sendable {
     var operations: Int?
     var samples: Int
     var warmup: Int?
+    var windowedRSS: Bool
 
     func run() -> Bool {
         var runner = FixedWorkRunner(request: self)
@@ -110,6 +114,15 @@ private struct FixedWorkRunner: FidelityKernelVisitor {
         found = true
 
         let operations = request.operations ?? kernel.fixedOperations
+        if request.windowedRSS {
+            runResidentWork(
+                kernel,
+                adapter: request.adapter,
+                operations: operations,
+                warmup: request.warmup ?? 1
+            )
+            return
+        }
         let warmup = request.warmup ?? max(1, operations / 10)
         precondition(operations > 0 && request.samples > 0 && warmup > 0, "counts must be positive")
 

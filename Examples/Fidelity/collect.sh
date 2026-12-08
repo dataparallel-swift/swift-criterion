@@ -7,7 +7,7 @@
 #   --suite-repetitions N  whole-suite processes per harness; default 5
 #   --seed N          shuffle seed for the run order; default 1
 #   --kernels LIST    space-separated kernel names; default: every kernel
-#   --kinds LIST      subset of: fixed harness memory compare suite; default: all
+#   --kinds LIST      subset of: fixed harness memory compare suite rss; default: all except rss
 #   --configurations LIST  subset of configurations, such as "criterion/timing
 #                     plain/main"; default: all
 #
@@ -61,6 +61,7 @@ if [[ -z "${kernels}" ]]; then
   kernels="$("${PLAIN}" --list | tr '\n' ' ')"
 fi
 "${PLAIN}" --describe > "${OUTPUT}/environment/kernels.jsonl"
+"${PLAIN}" --list > "${OUTPUT}/environment/kernel-names.txt"
 "${PLAIN}" --comparisons > "${OUTPUT}/environment/comparisons.txt"
 
 # Environment and linkage manifest.
@@ -70,6 +71,7 @@ fi
   echo "repetitions=${repetitions}"
   echo "suite_repetitions=${suite_repetitions}"
   echo "kinds=${kinds}"
+  echo "rss_warmup=${FIDELITY_WARMUP:-1}"
   echo "kernels=${kernels}"
   echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "${OUTPUT}/environment/settings.txt"
@@ -79,6 +81,9 @@ ldd --version > "${OUTPUT}/environment/glibc.txt"
 cat /etc/os-release > "${OUTPUT}/environment/os-release.txt"
 cat /proc/cpuinfo > "${OUTPUT}/environment/cpuinfo.txt"
 nproc > "${OUTPUT}/environment/nproc.txt"
+getconf PAGE_SIZE > "${OUTPUT}/environment/page-size.txt"
+cat /sys/devices/system/cpu/online > "${OUTPUT}/environment/online-cpus.txt"
+grep '^Cpus_allowed_list:' /proc/self/status > "${OUTPUT}/environment/affinity.txt"
 cat /sys/kernel/mm/transparent_hugepage/enabled > "${OUTPUT}/environment/thp.txt" 2>/dev/null || true
 env | sort | grep -v -E '^(HOSTNAME|PWD|OLDPWD|SHLVL|_)=' > "${OUTPUT}/environment/env.txt"
 dpkg -l libjemalloc2 2>/dev/null | tail -1 > "${OUTPUT}/environment/jemalloc.txt" || true
@@ -168,6 +173,13 @@ for repetition in $(seq 1 "${repetitions}"); do
           echo "memory criterion/memory ${kernel} ${repetition}"
         done
         ;;
+      rss)
+        for kernel in ${kernels}; do
+          for configuration in plain/main criterion/fixed-rss criterion/worker-rss; do
+            echo "rss ${configuration} ${kernel} ${repetition}"
+          done
+        done
+        ;;
       compare)
         # Only comparisons whose members are both selected.
         while read -r group baseline contender; do
@@ -248,6 +260,19 @@ while read -r kind configuration kernel repetition; do
           --filter "${kernel}" \
           --operations "$(fixed_operations "${kernel}")" \
           --output "${directory}/criterion-memory.json" ;;
+      rss/plain/main | rss/criterion/fixed-rss)
+        executable="${PLAIN}"
+        if [[ "${configuration}" == criterion/fixed-rss ]]; then executable="${BENCHMARKS}"; fi
+        FIDELITY_KERNEL="${kernel}" FIDELITY_RSS_WINDOW=1 FIDELITY_THREAD=current \
+          FIDELITY_OPERATIONS="$(fixed_operations "${kernel}")" FIDELITY_WARMUP="${FIDELITY_WARMUP:-1}" \
+          "${LAUNCH}" "${directory}/external.jsonl" -- "${executable}" ;;
+      rss/criterion/worker-rss)
+        # Report formatting from the thread diagnostic would be measured as part of setup.
+        unset FIDELITY_REPORT_THREAD
+        occurrence="$(awk -v name="${kernel}" '$0 == name { print NR; exit }' "${OUTPUT}/environment/kernel-names.txt")"
+        "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" --only-memory \
+          --occurrence "${occurrence}" --operations "$(fixed_operations "${kernel}")" \
+          --warmup "${FIDELITY_WARMUP:-1}" --output "${directory}/criterion-memory.json" ;;
       suite/criterion/timing)
         # Select independent kernels in declaration order.
         "${LAUNCH}" "${directory}/external.jsonl" -- "${BENCHMARKS}" --only-timing \

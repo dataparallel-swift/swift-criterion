@@ -103,12 +103,20 @@ Outputs are scalars, and each kernel's digest must agree across executables.
 | `fixed` | The shared fixed-work loop runs in the plain executable on the main or a secondary thread, and in the Criterion benchmark executable before measurement starts. | How does linking Criterion affect the workload? |
 | `harness` | Criterion measures one kernel per command with default settings. | How does Criterion’s timing estimate compare with the plain loop? |
 | `memory` | Criterion's memory command with the kernel's fixed operation count. | Are allocation counts and bytes exact? |
+| `rss` | Optional Linux sweep. Runs the fixed-work loop in the plain and Criterion executables, and the normal Criterion RSS worker. | How much does executable and worker startup change the RSS baseline and increase? |
 | `compare` | Criterion matched-round comparisons of each decision pair. | Does the comparison agree with separate measurements? |
 | `suite` | Criterion measures the full kernel suite. Use `-- --in-process` in the canaries to test single-process timing. | Do earlier benchmarks change later ones? |
 
 Every run directory keeps its metadata, stdout and stderr, external resource
 usage and harness result files; `environment/` records the toolchain, kernel,
 glibc, CPU, linkage, kernel code hashes, and the shuffled plan and its balance.
+
+Run the windowed RSS sweep with `-- --kinds rss` on `run-fidelity.sh`.
+All three modes use one fixed-count batch and one warmup operation. Set
+`FIDELITY_WARMUP=0` in the collection environment to exercise zero warmup.
+The analyzer writes the entry, increase and whole-process peak alongside the
+other records in `observations.csv`. Use the separate `fixed` kind to check
+kernel digests.
 
 ## Add a kernel
 
