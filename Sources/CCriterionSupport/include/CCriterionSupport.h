@@ -45,6 +45,32 @@ long criterion_process_thread_count(void);
 int criterion_process_peak_rss(uint64_t * _Nonnull bytes);
 const char * _Nonnull criterion_process_rss_source(void);
 
+typedef enum {
+    CRITERION_RSS_WINDOW_AVAILABLE,
+    CRITERION_RSS_WINDOW_UNSUPPORTED,
+    CRITERION_RSS_WINDOW_INITIAL_READ_FAILED,
+    CRITERION_RSS_WINDOW_RESET_FAILED,
+    CRITERION_RSS_WINDOW_BASELINE_READ_FAILED,
+    CRITERION_RSS_WINDOW_PEAK_BELOW_BASELINE,
+} criterion_rss_window_status;
+
+typedef struct {
+    uint64_t previous_peak_bytes;
+    uint64_t baseline_bytes;
+    criterion_rss_window_status status;
+} criterion_rss_window;
+
+// Resets the Linux process high-water mark, preserving the previous reading.
+criterion_rss_window criterion_rss_window_start(void);
+
+// Captures the peak at window exit. Returns zero if whole-process RSS could
+// not be read. The window peak is populated only when window->status is available.
+int criterion_rss_window_finish(
+    criterion_rss_window * _Nonnull window,
+    uint64_t * _Nonnull process_peak_bytes,
+    uint64_t * _Nonnull window_peak_bytes
+);
+
 typedef struct {
     uint64_t user_microseconds;
     uint64_t system_microseconds;

@@ -84,3 +84,59 @@ const char *criterion_process_rss_source(void) {
     return "unsupported";
 #endif
 }
+
+criterion_rss_window criterion_rss_window_start(void) {
+    criterion_rss_window window = { .status = CRITERION_RSS_WINDOW_UNSUPPORTED };
+#if defined(__linux__)
+    window.status = CRITERION_RSS_WINDOW_INITIAL_READ_FAILED;
+    if (!criterion_process_peak_rss(&window.previous_peak_bytes)) {
+        return window;
+    }
+
+    window.status = CRITERION_RSS_WINDOW_RESET_FAILED;
+    int fd = open("/proc/self/clear_refs", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return window;
+    }
+    ssize_t count;
+    do {
+        count = write(fd, "5", 1);
+    } while (count < 0 && errno == EINTR);
+    close(fd);
+    if (count != 1) {
+        return window;
+    }
+
+    window.status = criterion_process_peak_rss(&window.baseline_bytes) ?
+        CRITERION_RSS_WINDOW_AVAILABLE : CRITERION_RSS_WINDOW_BASELINE_READ_FAILED;
+#endif
+    return window;
+}
+
+int criterion_rss_window_finish(
+    criterion_rss_window *window, uint64_t *process_peak_bytes, uint64_t *window_peak_bytes
+) {
+    uint64_t peak;
+    if (!criterion_process_peak_rss(&peak)) {
+        return 0;
+    }
+
+    *process_peak_bytes = peak;
+    if (window->previous_peak_bytes > *process_peak_bytes) {
+        *process_peak_bytes = window->previous_peak_bytes;
+    }
+    if (window->baseline_bytes > *process_peak_bytes) {
+        *process_peak_bytes = window->baseline_bytes;
+    }
+    *window_peak_bytes = 0;
+    if (window->status == CRITERION_RSS_WINDOW_AVAILABLE) {
+        if (peak >= window->baseline_bytes) {
+            *window_peak_bytes = peak;
+        } else {
+            // Current RSS may briefly exceed the kernel's stored high-water
+            // value. If readings go backwards, retain only the observed peak.
+            window->status = CRITERION_RSS_WINDOW_PEAK_BELOW_BASELINE;
+        }
+    }
+    return 1;
+}

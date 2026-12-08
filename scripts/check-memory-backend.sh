@@ -18,6 +18,12 @@ uname -a >> "${BUILD_DIR}/environment.txt"
 flags=(-D_POSIX_C_SOURCE=200809L -std=c11 -O2 -fno-builtin -Wall -Wextra -Werror -pthread)
 if [[ "${PLATFORM}" == Darwin ]]; then flags+=(-D_DARWIN_C_SOURCE); fi
 flags+=(-I Sources/CCriterionSupport/include)
+rss_flags=()
+if [[ "${PLATFORM}" == Linux ]]; then rss_flags+=(-Wl,--wrap=open); fi
+"${CC:-clang}" "${flags[@]}" ${rss_flags[@]+"${rss_flags[@]}"} \
+  Sources/CCriterionSupport/ProcessResidentMemory.c Tests/Fixtures/Memory/ResidentWindow.c \
+  -o "${BUILD_DIR}/resident-window-probe"
+"${BUILD_DIR}/resident-window-probe"
 sources=(Sources/CCriterionMemory/CCriterionMemory.c Sources/CCriterionSupport/ProcessResidentMemory.c Tests/Fixtures/Memory/Probe.c)
 "${CC:-clang}" "${flags[@]}" -I Sources/CCriterionMemory/include "${sources[@]}" -o "${BUILD_DIR}/probe"
 "${CC:-clang}" "${flags[@]}" -I Sources/CCriterionMemory/include \
