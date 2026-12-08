@@ -66,6 +66,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     ///   - executionOrder: Every measured batch exactly once, in actual execution order.
     ///   - comparisons: Explicit member IDs and complete contiguous matched rounds.
     ///   - repeatedUnits: Membership of each repetition when using multiple passes.
+    ///   - timingEnvironment: Observations in the measured processes' launch order, if recorded.
+    ///   - storedWorkerSummaries: Saved summaries to validate against the repeated units during decoding.
     /// - Throws: ``BenchmarkDocumentError`` if evidence or provenance is inconsistent.
     ///   Validation recomputes statistical analysis, including bootstrap resampling.
     package init(
@@ -75,7 +77,8 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         executionOrder: [BenchmarkExecutionReference],
         comparisons: [BenchmarkComparisonRecord] = [],
         repeatedUnits: [BenchmarkRepeatedUnit]? = nil,
-        timingEnvironment: [TimingEnvironment]? = nil
+        timingEnvironment: [TimingEnvironment]? = nil,
+        storedWorkerSummaries: [BenchmarkWorkerSummary]? = nil
     ) throws {
         self.schemaVersion = Self.currentSchemaVersion
         self.method = .init()
@@ -113,8 +116,12 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         }
         if let repeatedUnits {
             try validateRepetitions(repeatedUnits)
-            workerSummaries = Self.summarizeWorkers(
-                repeatedUnits, benchmarks: benchmarks, comparisons: comparisons, estimates: comparisonEstimates
+            workerSummaries = try Self.summarizeWorkers(
+                repeatedUnits,
+                benchmarks: benchmarks,
+                comparisons: comparisons,
+                estimates: comparisonEstimates,
+                stored: storedWorkerSummaries
             )
         }
     }
@@ -163,6 +170,12 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
         let order = try p.decode([BenchmarkExecutionReference].self, forKey: .executionOrder)
         let comparisons = try p.decode([BenchmarkComparisonRecord].self, forKey: .comparisons)
         let estimates = try p.decode([BenchmarkComparisonEstimate].self, forKey: .comparisonEstimates)
+        let repeatedUnits = try p.decodeIfPresent([BenchmarkRepeatedUnit].self, forKey: .repeatedUnits)
+        let summaries = try p.decodeIfPresent([BenchmarkWorkerSummary].self, forKey: .workerSummaries)
+        try requireDocument(
+            (repeatedUnits == nil) == (summaries == nil),
+            "worker summaries must accompany repeated units"
+        )
 
         try self.init(
             provenance: provenance,
@@ -170,8 +183,9 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
             benchmarks: benchmarks,
             executionOrder: order,
             comparisons: comparisons,
-            repeatedUnits: p.decodeIfPresent([BenchmarkRepeatedUnit].self, forKey: .repeatedUnits),
-            timingEnvironment: p.decodeIfPresent([TimingEnvironment].self, forKey: .timingEnvironment)
+            repeatedUnits: repeatedUnits,
+            timingEnvironment: p.decodeIfPresent([TimingEnvironment].self, forKey: .timingEnvironment),
+            storedWorkerSummaries: summaries
         )
         try requireDocument(
             comparisonEstimates.count == estimates.count
@@ -185,17 +199,6 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
                 estimate: derived.estimate,
                 diagnostics: stored.diagnostics
             )
-        }
-        let summaries = try p.decodeIfPresent([BenchmarkWorkerSummary].self, forKey: .workerSummaries)
-        switch (workerSummaries, summaries) {
-        case (nil, nil): break
-        case let (derived?, stored?):
-            try requireDocument(
-                derived.count == stored.count && zip(derived, stored).allSatisfy { $0.agrees(with: $1) },
-                "worker summaries disagree with timing evidence"
-            )
-        default:
-            throw BenchmarkDocumentError.invalid("worker summaries must accompany repeated units")
         }
     }
 
@@ -212,8 +215,9 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     /// Reads and validates a current-version JSON document.
     ///
     /// - Parameter url: The file to read.
-    /// - Returns: The validated document with comparison estimates and worker
-    ///   summaries recomputed from raw evidence and stored diagnostics retained.
+    /// - Returns: The validated document with recomputed comparison estimates
+    ///   and worker statistics. Validated stored diagnostics and unusual-pass
+    ///   flags are retained.
     /// - Throws: A file-reading error, `DecodingError` for malformed JSON or fields,
     ///   or ``BenchmarkDocumentError`` for unsupported or inconsistent evidence.
     ///   Older schemas are rejected without migration.

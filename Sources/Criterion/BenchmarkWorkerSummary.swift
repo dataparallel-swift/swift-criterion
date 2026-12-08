@@ -17,6 +17,8 @@ import Foundation
 /// Analysis across fresh timing workers. Values are ns/op for a benchmark
 /// and dimensionless for a matched comparison.
 public struct BenchmarkWorkerSummary: Codable, Sendable, Equatable {
+    private static let unusualFactor = 1.25
+
     /// First-pass ID of the measured benchmark or matched contender.
     public let benchmarkID: UUID
     /// First-pass comparison ID for a matched ratio.
@@ -35,42 +37,71 @@ public struct BenchmarkWorkerSummary: Codable, Sendable, Equatable {
     /// workers. Requires at least five available estimates.
     public let unusualPasses: [Int]
 
-    init(benchmarkID: UUID, comparisonID: UUID? = nil, observations: [Double?]) {
+    fileprivate init(
+        benchmarkID: UUID,
+        comparisonID: UUID?,
+        observations: [Double?],
+        stored: Self?
+    ) throws {
         self.benchmarkID = benchmarkID
         self.comparisonID = comparisonID
         self.workerCount = observations.count
-        let ranked = observations.enumerated().compactMap { pass, value in value.map { (pass, $0) } }
-            .sorted { $0.1 < $1.1 }
-        let ordered = ranked.map(\.1)
+        let ranked = Self.rankedEstimates(observations)
+        let ordered = ranked.map(\.value)
         self.range = ordered.first.map { $0 ... ordered.last! }
         self.unavailablePasses = observations.indices.filter { observations[$0] == nil }.map { $0 + 1 }
         self.median = unavailablePasses.isEmpty ? BenchmarkStatistics.percentile(ordered, 0.5) : nil
         self.interval = unavailablePasses.isEmpty ? BenchmarkStatistics.workerMedianInterval(ordered) : nil
 
-        guard ordered.count >= 5 else {
-            self.unusualPasses = []
-            return
-        }
-        // The indices of the middle elements after omitting this worker.
-        let lower = (ordered.count - 2) / 2
-        let upper = (ordered.count - 1) / 2
-        self.unusualPasses = ranked.enumerated().compactMap { rank, observation in
-            let a = ordered[lower + (rank <= lower ? 1 : 0)]
-            let b = ordered[upper + (rank <= upper ? 1 : 0)]
-            let peerMedian = a + (b - a) * 0.5
-            let (pass, value) = observation
-            return max(value / peerMedian, peerMedian / value) >= 1.25 ? pass + 1 : nil
+        let ratios = Self.peerRatios(ranked)
+        let replayedFlags = ratios.compactMap { pass, ratio in
+            ratio >= Self.unusualFactor ? pass : nil
         }.sorted()
+        self.unusualPasses = stored?.unusualPasses ?? replayedFlags
+        guard let stored else { return }
+
+        let mismatch = "worker summaries disagree with timing evidence"
+        try requireDocument(
+            benchmarkID == stored.benchmarkID && comparisonID == stored.comparisonID && workerCount == stored.workerCount
+                && closeEstimate(median, stored.median)
+                && closeEstimate(range?.lowerBound, stored.range?.lowerBound)
+                && closeEstimate(range?.upperBound, stored.range?.upperBound)
+                && closeEstimate(interval?.lowerBound, stored.interval?.lowerBound)
+                && closeEstimate(interval?.upperBound, stored.interval?.upperBound)
+                && unavailablePasses == stored.unavailablePasses,
+            mismatch
+        )
+        guard unusualPasses != replayedFlags else { return }
+
+        let savedFlags = Set(unusualPasses)
+        let borderline = ratios.compactMap { pass, ratio in
+            closeEstimate(ratio, Self.unusualFactor) ? pass : nil
+        }
+        // Only passes with an available peer ratio can justify a changed flag.
+        try requireDocument(
+            savedFlags.sorted() == unusualPasses
+                && savedFlags.symmetricDifference(replayedFlags).isSubset(of: borderline),
+            mismatch
+        )
     }
 
-    func agrees(with other: Self) -> Bool {
-        benchmarkID == other.benchmarkID && comparisonID == other.comparisonID && workerCount == other.workerCount
-            && closeEstimate(median, other.median)
-            && closeEstimate(range?.lowerBound, other.range?.lowerBound)
-            && closeEstimate(range?.upperBound, other.range?.upperBound)
-            && closeEstimate(interval?.lowerBound, other.interval?.lowerBound)
-            && closeEstimate(interval?.upperBound, other.interval?.upperBound)
-            && unavailablePasses == other.unavailablePasses && unusualPasses == other.unusualPasses
+    private static func rankedEstimates(_ observations: [Double?]) -> [(index: Int, value: Double)] {
+        observations.enumerated().compactMap { index, value in value.map { (index, $0) } }
+            .sorted { $0.value < $1.value }
+    }
+
+    private static func peerRatios(_ ranked: [(index: Int, value: Double)]) -> [(pass: Int, ratio: Double)] {
+        guard ranked.count >= 5 else { return [] }
+        // The indices of the middle elements after omitting this worker.
+        let lower = (ranked.count - 2) / 2
+        let upper = (ranked.count - 1) / 2
+        return ranked.enumerated().map { rank, observation in
+            let a = ranked[lower + (rank <= lower ? 1 : 0)].value
+            let b = ranked[upper + (rank <= upper ? 1 : 0)].value
+            let peerMedian = a + (b - a) * 0.5
+            let (index, value) = observation
+            return (index + 1, max(value / peerMedian, peerMedian / value))
+        }
     }
 }
 
@@ -114,24 +145,25 @@ package extension BenchmarkDocument {
         _ units: [BenchmarkRepeatedUnit],
         benchmarks: [BenchmarkRecord],
         comparisons: [BenchmarkComparisonRecord],
-        estimates: [BenchmarkComparisonEstimate]
-    ) -> [BenchmarkWorkerSummary] {
+        estimates: [BenchmarkComparisonEstimate],
+        stored: [BenchmarkWorkerSummary]?
+    ) throws -> [BenchmarkWorkerSummary] {
         let records = Dictionary(uniqueKeysWithValues: benchmarks.map { ($0.id, $0) })
         let comparisonsByBaseline = Dictionary(uniqueKeysWithValues: comparisons.map { ($0.baselineID, $0) })
         let estimatesByContender = Dictionary(uniqueKeysWithValues: estimates.map { ($0.contenderID, $0.estimate) })
 
-        return units.flatMap { unit in
+        let inputs = units.flatMap { unit in
             let first = unit.repetitions[0]
-            var summaries = first.indices.compactMap { member -> BenchmarkWorkerSummary? in
+            var inputs = first.indices.compactMap { member -> WorkerSummaryInput? in
                 let id = first[member]
                 guard records[id]?.result != nil else { return nil }
-                return .init(benchmarkID: id, observations: unit.repetitions.map {
+                return .init(benchmarkID: id, comparisonID: nil, observations: unit.repetitions.map {
                     records[$0[member]]?.result?.estimate.nanosecondsPerOperation
                 })
             }
             if let comparison = comparisonsByBaseline[first[0]], !comparison.rounds.isEmpty {
                 for member in first.indices.dropFirst() {
-                    summaries.append(.init(
+                    inputs.append(.init(
                         benchmarkID: first[member],
                         comparisonID: comparison.id,
                         observations: unit.repetitions.map {
@@ -141,8 +173,26 @@ package extension BenchmarkDocument {
                     ))
                 }
             }
-            return summaries
+            return inputs
         }
+        try requireDocument(
+            stored == nil || stored?.count == inputs.count,
+            "worker summaries disagree with timing evidence"
+        )
+        return try inputs.enumerated().map { index, input in
+            try .init(
+                benchmarkID: input.benchmarkID,
+                comparisonID: input.comparisonID,
+                observations: input.observations,
+                stored: stored?[index]
+            )
+        }
+    }
+
+    private struct WorkerSummaryInput {
+        let benchmarkID: UUID
+        let comparisonID: UUID?
+        let observations: [Double?]
     }
 
     struct TimingPlacement {

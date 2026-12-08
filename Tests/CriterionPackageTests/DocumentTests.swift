@@ -443,13 +443,13 @@ func savedComparisonReportsWithinWorkerWarningsOnTheAffectedSide(_ passes: Int) 
     #expect(String(decoding: last, as: UTF8.self).contains("\"workerPass\" : 10"))
 }
 
-@Test func matchedWorkerSummaryWeightsWorkersEqually() throws {
+private func matchedWorkerDocument(baselineSlopes: [[Int]], contenderSlope: Int = 10) throws -> BenchmarkDocument {
     var records: [BenchmarkRecord] = []
     var comparisons: [BenchmarkComparisonRecord] = []
-    for slopes in [[10, 10, 10, 10], [20, 20, 20, 20], [10, 10, 30, 30]] {
+    for slopes in baselineSlopes {
         let worker = try fixtureWorkerIdentity()
         let baseline = try fixtureResult("base", identity: worker, sampleSlopes: slopes)
-        let contender = try fixtureResult("contender", identity: worker, slope: 10)
+        let contender = try fixtureResult("contender", identity: worker, slope: contenderSlope)
         let rounds = baseline.samples.indices.map { index in
             BenchmarkComparisonRound(
                 multiplier: baseline.batchMultipliers[index],
@@ -459,7 +459,7 @@ func savedComparisonReportsWithinWorkerWarningsOnTheAffectedSide(_ passes: Int) 
         try records += [BenchmarkRecord(result: baseline), BenchmarkRecord(result: contender)]
         comparisons.append(.init(name: "pair", baselineID: baseline.id, contenderIDs: [contender.id], rounds: rounds))
     }
-    let document = try BenchmarkDocument(
+    return try BenchmarkDocument(
         provenance: provenance(BenchmarkRunIdentity()),
         processPolicy: .freshWorkers,
         benchmarks: records,
@@ -467,6 +467,10 @@ func savedComparisonReportsWithinWorkerWarningsOnTheAffectedSide(_ passes: Int) 
         comparisons: comparisons,
         repeatedUnits: [.init(repetitions: comparisons.map { [$0.baselineID] + $0.contenderIDs })]
     )
+}
+
+@Test func matchedWorkerSummaryWeightsWorkersEqually() throws {
+    let document = try matchedWorkerDocument(baselineSlopes: [[10, 10, 10, 10], [20, 20, 20, 20], [10, 10, 30, 30]])
     let matched = try #require(document.workerSummaries?.first { $0.comparisonID != nil })
     // The median of all twelve round ratios would be 1.5.
     #expect(matched.median == 2)
@@ -474,6 +478,43 @@ func savedComparisonReportsWithinWorkerWarningsOnTheAffectedSide(_ passes: Int) 
     #expect(matched.workerCount == 3)
     #expect(matched.interval == nil)
     #expect(TimingCommand.render(document).contains("2.00× median matched ratio"))
+}
+
+@Test(arguments: [-126, -124, 0, 124, 126]) func savedMatchedWorkerFlagsAllowRoundingAtCutoff(offset: Int) throws {
+    let peer = 1_000_000_000_000
+    let slopes = [peer * 5 / 4 + offset, peer * 2, peer, peer, peer, peer, 0]
+    let document = try matchedWorkerDocument(
+        baselineSlopes: slopes.map { Array(repeating: $0, count: 4) },
+        contenderSlope: peer
+    )
+    let matched = try #require(document.workerSummaries?.first { $0.comparisonID != nil })
+    #expect(matched.unusualPasses == (offset < 0 ? [2] : [1, 2]))
+    #expect(matched.unavailablePasses == [7])
+
+    func decode(flags: [Int]) throws -> BenchmarkDocument {
+        let bytes = try mutate(document) { json in
+            var summaries = try #require(json["workerSummaries"] as? [[String: Any]])
+            let index = try #require(summaries.firstIndex { $0["comparisonID"] != nil })
+            summaries[index]["unusualPasses"] = flags
+            json["workerSummaries"] = summaries
+        }
+        return try JSONDecoder().decode(BenchmarkDocument.self, from: bytes)
+    }
+
+    let savedFlags = offset < 0 ? [1, 2] : [2]
+    let mismatch = BenchmarkDocumentError.invalid("worker summaries disagree with timing evidence")
+    // At this scale, the 1.25e-10 ratio tolerance allows a difference of 125 ns/op.
+    if abs(offset) > 125 {
+        #expect(throws: mismatch) { try decode(flags: savedFlags) }
+    } else {
+        let restored = try decode(flags: savedFlags)
+        #expect(restored.workerSummaries?.first { $0.comparisonID != nil }?.unusualPasses == savedFlags)
+        #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: restored.json()) == restored)
+    }
+
+    for flags in [[1], [1, 2, 3], [1, 1, 2], [2, 1], [0, 1, 2], [1, 2, 7], [1, 2, 8]] {
+        #expect(throws: mismatch) { try decode(flags: flags) }
+    }
 }
 
 @Test func freshWorkerDocumentsValidateProcessPartitionAndTimeline() throws {

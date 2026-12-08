@@ -297,7 +297,12 @@ Batch-level intervals remain with individual fits. The worker interval
 describes the estimated median, while the observed range describes the
 collected workers. It assumes workers are treated as independent draws from
 similar conditions. Small samples and drift can limit this interpretation.
-The reader checks the stored summaries against the evidence.
+The reader checks the stored summaries against the evidence. It retains
+each pass's saved classification if it agrees with replay or if the
+replayed factor from the median of the other estimates is within
+floating-point tolerance of 1.25. Pass indices must still be unique,
+sorted and refer to available estimates in a summary eligible for
+unusual-pass flags.
 
 ## Comparing saved timing runs
 
