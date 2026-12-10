@@ -198,11 +198,19 @@ private func checkTimingGate(
     directory: URL,
     original: Data
 ) throws -> (baseline: URL, candidate: URL) {
-    func fixture(name: String, slope: Int, unsupported: [String]) throws -> URL {
+    func fixture(
+        name: String,
+        slope: Int,
+        unsupported: [String],
+        toolchain: [String: String] = ["status": "known", "value": "test Swift build"],
+        toolchainSource: String? = "buildStamp"
+    ) throws -> URL {
         var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
         var provenance = document["provenance"] as! [String: Any]
         let parent = freshIdentity(provenance["identity"] as! [String: Any])
         provenance["identity"] = parent
+        provenance["toolchain"] = toolchain
+        provenance["toolchainSource"] = toolchainSource
         let prototype = (document["benchmarks"] as! [[String: Any]])[0]
         var result = (prototype["outcome"] as! [String: Any])["result"] as! [String: Any]
         result.removeValue(forKey: "description")
@@ -272,6 +280,38 @@ private func checkTimingGate(
         "timing gate misclassified the exact boundary or skipped cases"
     )
     try run(executable, args + ["14"], status: 2, contains: ["Worker interval exceeds the budget"])
+    let legacy = ["status": "known", "value": "Swift 6.3.4 or later"]
+    let oldBaseline = try fixture(
+        name: "gate-legacy-baseline.json", slope: 100, unsupported: [], toolchain: legacy, toolchainSource: nil
+    )
+    let oldCandidate = try fixture(
+        name: "gate-legacy-candidate.json", slope: 100, unsupported: [], toolchain: legacy, toolchainSource: nil
+    )
+    try run(
+        executable,
+        ["compare", oldBaseline.path, oldCandidate.path, "--max-slowdown-percent", "5", "--json"],
+        status: 3,
+        contains: ["Missing compiler build stamp (both runs)", "BenchmarkCommandMetadata(toolchain:)"]
+    )
+    for (name, toolchain, source) in [
+        ("release", ["status": "known", "value": "Swift 6.4.3"], "compilerRelease"),
+        ("compiler-build", ["status": "known", "value": "Swift 6.4.3 (compiler build 6.4.3.1.0)"], "compilerBuild"),
+        ("unavailable", ["status": "unavailable", "reason": "not stamped"], nil),
+        ("different-stamp", ["status": "known", "value": "changed Swift build"], "buildStamp"),
+    ] {
+        let candidate = try fixture(
+            name: "gate-\(name).json", slope: 100, unsupported: ["GPU"], toolchain: toolchain, toolchainSource: source
+        )
+        try run(
+            executable,
+            ["compare", before.path, candidate.path, "--max-slowdown-percent", "5"],
+            status: 3,
+            contains: [source == "buildStamp" ? "Incompatible conditions (Toolchain)"
+                : "Missing compiler build stamp (candidate)"]
+        )
+        let report = try run(executable, ["compare", before.path, candidate.path], contains: ["Warning: Toolchain:"])
+        try require(!report.contains("Toolchain build stamp"), "plain compare added a gate-only requirement")
+    }
     let decimalBaseline = try fixture(name: "gate-decimal-baseline.json", slope: 100_000, unsupported: [])
     for (percent, slope, ratio) in [("7.49", 107_490, 1.0749), ("7.6", 107_600, 1.076)] {
         let candidate = try fixture(name: "gate-\(percent)-candidate.json", slope: slope, unsupported: [])
@@ -476,16 +516,25 @@ private func checkAllocationGate(
     directory: URL,
     original: Data
 ) throws -> (baseline: URL, candidate: URL) {
-    func fixture(name: String, events: Int, bytes: Int, unsupported: [String]) throws -> URL {
+    func fixture(
+        name: String,
+        events: Int,
+        bytes: Int,
+        unsupported: [String],
+        toolchainSource: String? = "buildStamp",
+        workerToolchainSource: String? = "buildStamp"
+    ) throws -> URL {
         var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
         var parent = document["provenance"] as! [String: Any]
         parent["identity"] = freshIdentity(parent["identity"] as! [String: Any])
+        parent["toolchainSource"] = toolchainSource
         document["provenance"] = parent
         let configuration = ["operations": 10, "warmup": 0]
         document["configuration"] = configuration
         var record = (document["records"] as! [[String: Any]])[0]
         var worker = record["provenance"] as! [String: Any]
         worker["identity"] = freshIdentity(worker["identity"] as! [String: Any])
+        worker["toolchainSource"] = workerToolchainSource
         var result = record["result"] as! [String: Any]
         result["identity"] = worker["identity"]
         result["configuration"] = configuration
@@ -521,6 +570,25 @@ private func checkAllocationGate(
         "allocation gate misclassified the exact boundary or skipped cases"
     )
     try run(executable, args + ["7.49"], status: 2, contains: ["observed change 15/2 per operation"])
+    for (name, source, workerSource) in [
+        ("unstamped-parent", nil, "buildStamp"),
+        ("unstamped-worker", "buildStamp", "compilerRelease"),
+    ] {
+        let candidate = try fixture(
+            name: "allocation-\(name).json",
+            events: 0,
+            bytes: 0,
+            unsupported: ["GPU"],
+            toolchainSource: source,
+            workerToolchainSource: workerSource
+        )
+        try run(
+            executable,
+            ["compare", before.path, candidate.path, "--max-extra-bytes-per-operation", "0", "--json"],
+            status: 3,
+            contains: ["Missing compiler build stamp (candidate)", "BenchmarkCommandMetadata(toolchain:)"]
+        )
+    }
     return (before, after)
 }
 

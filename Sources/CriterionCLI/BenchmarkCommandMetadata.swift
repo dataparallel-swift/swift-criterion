@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import CCriterionSupport
 import Criterion
 import Foundation
 #if canImport(Glibc)
@@ -22,9 +23,9 @@ import Foundation
 
 /// Build evidence recorded by benchmark commands, independent of fixture setup.
 ///
-/// Compiler and build configuration default to values inferred when Criterion
-/// was compiled; source revisions are supplied by the executable. Environment
-/// values are opt-in.
+/// Compiler and build configuration default to information from Criterion's
+/// build. The executable can stamp its compiler build and source revisions.
+/// Environment values are opt-in.
 public struct BenchmarkCommandMetadata: Sendable {
     /// The compiler identification or an explicit unavailable reason.
     public let toolchain: BenchmarkEvidence
@@ -35,27 +36,39 @@ public struct BenchmarkCommandMetadata: Sendable {
     /// Environment settings intentionally recorded by the caller.
     public let environment: [String: String]
 
+    private let toolchainSource: BenchmarkToolchainSource?
+
     /// Creates metadata to stamp into command result documents.
     ///
     /// The command records host OS, architecture, processor count and model separately.
-    /// By default the toolchain is the Swift compiler version, and the build
-    /// configuration is `debug` or `release`, both inferred at compile time. SwiftPM
-    /// builds a package graph with one toolchain and configuration, so these match
-    /// the executable. Pass explicit evidence to override them. A missing
-    /// `criterion` source entry is added with an unavailable revision.
+    /// The default toolchain value comes from the compiler that built Criterion.
+    /// Supply a known build identifier to use saved regression gates. The build
+    /// configuration defaults to `debug` or `release` based on Criterion's build.
+    /// A missing `criterion` source entry is added with an unavailable revision.
     ///
     /// - Parameters:
-    ///   - toolchain: Compiler identification or an explicit unavailable reason.
+    ///   - toolchain: Explicit compiler build identifier or unavailable reason.
+    ///     Nil records the compiler's own version information.
     ///   - buildConfiguration: Build settings or an explicit unavailable reason.
     ///   - sources: Source revisions to record; identifiers must be unique.
     ///   - environment: Only settings intentionally recorded by the caller.
     public init(
-        toolchain: BenchmarkEvidence = .known(BenchmarkCommandMetadata.inferredCompiler),
+        toolchain: BenchmarkEvidence? = nil,
         buildConfiguration: BenchmarkEvidence = .known(BenchmarkCommandMetadata.inferredBuildConfiguration),
         sources: [BenchmarkSource] = [],
         environment: [String: String] = [:]
     ) {
-        self.toolchain = toolchain
+        if let toolchain {
+            self.toolchain = toolchain
+            toolchainSource = if case .known = toolchain {
+                .buildStamp
+            } else {
+                nil
+            }
+        } else {
+            self.toolchain = Self.compiledToolchain.evidence
+            toolchainSource = Self.compiledToolchain.source
+        }
         self.buildConfiguration = buildConfiguration
         self.sources = sources
         self.environment = environment
@@ -78,6 +91,7 @@ public struct BenchmarkCommandMetadata: Sendable {
             logicalProcessorCount: ProcessInfo.processInfo.processorCount,
             processorModel: Self.processorModel,
             toolchain: toolchain,
+            toolchainSource: toolchainSource,
             buildConfiguration: buildConfiguration,
             sources: sources,
             commandLine: commandLine,
@@ -85,31 +99,25 @@ public struct BenchmarkCommandMetadata: Sendable {
         )
     }
 
-    /// The compiler that built Criterion, from compile-time version checks. Versions
-    /// newer than this table are reported as a lower bound; extend it on release.
-    @usableFromInline
-    static let inferredCompiler: String = {
-        #if compiler(>=6.3.4)
-            "Swift 6.3.4 or later"
-        #elseif compiler(>=6.3.3)
-            "Swift 6.3.3"
-        #elseif compiler(>=6.3.2)
-            "Swift 6.3.2"
-        #elseif compiler(>=6.3.1)
-            "Swift 6.3.1"
-        #elseif compiler(>=6.3)
-            "Swift 6.3"
-        #elseif compiler(>=6.2.4)
-            "Swift 6.2.4 or later (before 6.3)"
-        #elseif compiler(>=6.2.3)
-            "Swift 6.2.3"
-        #elseif compiler(>=6.2.2)
-            "Swift 6.2.2"
-        #elseif compiler(>=6.2.1)
-            "Swift 6.2.1"
+    static let compiledToolchain: (evidence: BenchmarkEvidence, source: BenchmarkToolchainSource?) = {
+        let release: String?
+        // Swift 6 mode on Swift 6 uses the compiler's release as its effective language version.
+        #if compiler(>=6) && compiler(<7) && swift(>=6) && swift(<7)
+            let version = Int(CRITERION_SWIFT_LANGUAGE_VERSION)
+            release = version > 0 ? "Swift \(version / 10000).\(version / 100 % 100).\(version % 100)" : nil
         #else
-            "Swift 6.2"
+            release = nil
         #endif
+        let build = UInt64(CRITERION_SWIFT_COMPILER_BUILD)
+        if build > 0 {
+            // The importer's build macro packs five base-1000 version components.
+            let buildNumber = [1_000_000_000_000, 1_000_000_000, 1_000_000, 1000, 1].map { (place: UInt64) in
+                String(build / place % 1000)
+            }.joined(separator: ".")
+            return (.known("\(release ?? "Swift") (compiler build \(buildNumber))"), .compilerBuild)
+        }
+        if let release { return (.known(release), .compilerRelease) }
+        return (.unavailable(reason: "compiler did not provide its version"), nil)
     }()
 
     /// SwiftPM defines DEBUG for debug builds of every module in the graph.

@@ -31,7 +31,8 @@ private func workerIdentity(_ parent: BenchmarkRunIdentity) throws -> BenchmarkR
 
 private func workerProvenance(
     _ parent: BenchmarkProvenance,
-    _ identity: BenchmarkRunIdentity
+    _ identity: BenchmarkRunIdentity,
+    toolchainSource: BenchmarkToolchainSource? = nil
 ) throws -> BenchmarkProvenance {
     try BenchmarkProvenance(
         identity: identity,
@@ -40,6 +41,7 @@ private func workerProvenance(
         logicalProcessorCount: parent.logicalProcessorCount,
         processorModel: parent.processorModel,
         toolchain: parent.toolchain,
+        toolchainSource: toolchainSource ?? parent.toolchainSource,
         buildConfiguration: parent.buildConfiguration,
         sources: parent.sources,
         commandLine: parent.commandLine
@@ -60,11 +62,7 @@ private func reportMemory(
     bytes: UInt64 = .max
 ) throws -> MemoryDocument {
     let original = try reportTiming().provenance
-    let provenance = if let identity {
-        try workerProvenance(original, identity)
-    } else {
-        original
-    }
+    let provenance = try workerProvenance(original, identity ?? original.identity, toolchainSource: .buildStamp)
     let suite = try BenchmarkSuite(benchmarks: [
         Benchmark(name, comparisonKey: key, workload: workload) {},
         Benchmark(secondName ?? "same") {},

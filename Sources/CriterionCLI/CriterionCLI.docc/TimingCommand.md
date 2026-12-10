@@ -99,9 +99,10 @@ with the `DEBUG` conditional enabled. This describes Criterion's build, not the
 optimization settings of every consumer module, and does not replace
 caller-stamped build metadata. Help and listing do not warn.
 
-Results record the OS, architecture, processor count, and the Swift compiler and
-build configuration inferred when Criterion was compiled. Stamp source revisions,
-other build details and intentional environment settings with
+Results record the OS, architecture, processor count, and compiler and build
+information from Criterion's build. The compiler provides its release number
+and, on some toolchains, a build number. Stamp the compiler build identifier,
+source revisions, other build details and intentional environment settings with
 ``BenchmarkCommandMetadata``; unstamped revisions are explicitly unavailable.
 To handle results in your own code instead, call Criterion's
 `BenchmarkRunner.run`/`runAsync` on an array or a suite. Array runs return

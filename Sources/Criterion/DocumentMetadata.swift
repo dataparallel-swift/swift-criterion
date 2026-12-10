@@ -206,6 +206,16 @@ public struct BenchmarkSource: Sendable, Codable, Equatable {
     }
 }
 
+/// How the recorded Swift toolchain was identified.
+public enum BenchmarkToolchainSource: String, Sendable, Codable {
+    /// The release number reported by the compiler in Swift 6 language mode.
+    case compilerRelease
+    /// A compiler build number reported by the Clang importer.
+    case compilerBuild
+    /// A build identifier supplied by the benchmark executable.
+    case buildStamp
+}
+
 /// Caller-supplied build and environment evidence for a run.
 ///
 /// The measurement library does not run commands, inspect repositories or infer
@@ -223,6 +233,8 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
     public let processorModel: BenchmarkEvidence
     /// The compiler identification or an explicit unavailable reason.
     public let toolchain: BenchmarkEvidence
+    /// The origin of the toolchain value, if recorded.
+    public let toolchainSource: BenchmarkToolchainSource?
     /// The build settings or an explicit unavailable reason.
     public let buildConfiguration: BenchmarkEvidence
     /// Unique source entries, including an entry named `criterion`.
@@ -239,6 +251,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         let logicalProcessorCount: Int
         let processorModel: BenchmarkEvidence
         let toolchain: BenchmarkEvidence
+        let toolchainSource: BenchmarkToolchainSource?
         let buildConfiguration: BenchmarkEvidence
         let sources: [BenchmarkSource]
         let commandLine: [String]
@@ -254,6 +267,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
     ///   - logicalProcessorCount: A processor count in `1...(2^53 - 1)`.
     ///   - processorModel: Processor identification or an explicit unavailable reason.
     ///   - toolchain: Compiler identification or an explicit unavailable reason.
+    ///   - toolchainSource: Use `.buildStamp` with a known build identifier for regression gates.
     ///   - buildConfiguration: Build settings or an explicit unavailable reason.
     ///   - sources: Unique source entries, including an entry named `criterion`.
     ///   - commandLine: The command and arguments associated with this run.
@@ -266,6 +280,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         logicalProcessorCount: Int,
         processorModel: BenchmarkEvidence,
         toolchain: BenchmarkEvidence,
+        toolchainSource: BenchmarkToolchainSource? = nil,
         buildConfiguration: BenchmarkEvidence,
         sources: [BenchmarkSource],
         commandLine: [String],
@@ -279,6 +294,9 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         )
         try processorModel.validate()
         try toolchain.validate()
+        if case .unavailable = toolchain {
+            try requireDocument(toolchainSource == nil, "unavailable toolchain cannot have an identification source")
+        }
         try buildConfiguration.validate()
         try requireDocument(
             Set(sources.map(\.identifier)).count == sources.count && sources.contains { $0.identifier == "criterion" },
@@ -294,6 +312,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
         self.logicalProcessorCount = logicalProcessorCount
         self.processorModel = processorModel
         self.toolchain = toolchain
+        self.toolchainSource = toolchainSource
         self.buildConfiguration = buildConfiguration
         self.sources = sources
         self.commandLine = commandLine
@@ -310,6 +329,7 @@ public struct BenchmarkProvenance: Sendable, Codable, Equatable {
             logicalProcessorCount: p.logicalProcessorCount,
             processorModel: p.processorModel,
             toolchain: p.toolchain,
+            toolchainSource: p.toolchainSource,
             buildConfiguration: p.buildConfiguration,
             sources: p.sources,
             commandLine: p.commandLine,

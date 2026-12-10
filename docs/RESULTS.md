@@ -69,10 +69,16 @@ have an unavailable reason; an absent dirty flag means unknown, not clean.
 Provenance includes the Criterion source alongside consumer sources. The library
 types take every field from the caller. The command layer fills OS (with the
 macOS build or Linux kernel release), architecture, processor count and model, and
-defaults the toolchain and build configuration to values inferred at compile
-time; source revisions and environment entries remain caller supplied. Nothing
-spawns discovery commands or captures the entire environment. The processor
-model, like the toolchain, is either known or has an explicit unavailable reason.
+gets the default toolchain and build configuration from Criterion's build.
+Source revisions and environment entries remain caller supplied. Nothing
+spawns discovery commands or captures the entire environment.
+
+`toolchainSource` identifies where the known `toolchain` value came from.
+`compilerRelease` records the release number obtained from the compiler.
+`compilerBuild` records the compiler's build number where available.
+`buildStamp` identifies a caller-supplied compiler build. An absent
+source means the origin was unrecorded, including for older documents.
+Unavailable toolchain evidence omits the source.
 
 A collection identity comprises a generated run UUID, a logical process UUID
 for the loaded library instance, and a Unix wall-clock start time. With

@@ -22,6 +22,19 @@
 #error "Criterion optimizer controls require Clang"
 #endif
 
+// These macros come from Swift's Clang importer when it reads this header.
+#ifdef __swift__
+#define CRITERION_SWIFT_LANGUAGE_VERSION __swift__
+#else
+#define CRITERION_SWIFT_LANGUAGE_VERSION 0
+#endif
+
+#ifdef __SWIFT_COMPILER_VERSION
+#define CRITERION_SWIFT_COMPILER_BUILD __SWIFT_COMPILER_VERSION
+#else
+#define CRITERION_SWIFT_COMPILER_BUILD 0
+#endif
+
 // The asm changes the compiler's knowledge of the pointer, never its actual
 // bits or the pointee. The caller must load only within the original borrow.
 static inline __attribute__((always_inline))

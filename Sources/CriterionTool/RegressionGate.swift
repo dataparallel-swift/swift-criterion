@@ -331,11 +331,12 @@ struct GateVerdict: Encodable {
         return rows.map { row in
             let interval = row.workerLevel ? row.interval : nil
             let timing = Timing(budget: budget, speedup: row.ratio, workerSpeedupInterval: interval)
-            let notices = runNotices + row.notices
-            let blockers = notices.filter(\.blocksGate).map(\.field)
-            let status = blockers.isEmpty ? timing.verdict : .inconclusive
-            let reason = if !blockers.isEmpty {
-                "Incompatible conditions (\(blockers.joined(separator: ", ")))"
+            let missingStamp = comparison?.missingToolchainBuildStamp
+            let notices = runNotices + row.notices + [missingStamp].compactMap { $0 }
+            let incompatibility = incompatibilityReason(notices, missingBuildStamp: missingStamp)
+            let status = incompatibility == nil ? timing.verdict : .inconclusive
+            let reason = if let incompatibility {
+                incompatibility
             } else {
                 switch status {
                 case .pass: "Worker interval is within the budget"
@@ -379,17 +380,19 @@ struct GateVerdict: Encodable {
         }
         return rows.map { row in
             let evidence = row.allocation
+            let runStamp = comparison?.missingToolchainBuildStamp
+            let workerStamp = evidence?.missingWorkerBuildStamp
             let notices = runNotices + (evidence?.workerNotices ?? [])
-            let blockers = notices.filter(\.blocksGate).map(\.field)
+                + [runStamp, workerStamp == runStamp ? nil : workerStamp].compactMap { $0 }
             let baseline = evidence?.baseline?[keyPath: key]
             let candidate = evidence?.candidate?[keyPath: key]
             let operations = evidence?.comparable == true
                 ? evidence?.baseline.map { UInt64($0.configuration.operations) } : nil
             let status: Status
             let reason: String
-            if !blockers.isEmpty {
+            if let incompatibility = incompatibilityReason(notices, missingBuildStamp: runStamp ?? workerStamp) {
                 status = .inconclusive
-                reason = "Incompatible conditions (\(blockers.joined(separator: ", ")))"
+                reason = incompatibility
             } else if let baseline, let candidate, let operations {
                 let withinBudget = candidate <= baseline || allowance.contains(
                     increase: candidate - baseline, operations: operations
@@ -410,6 +413,22 @@ struct GateVerdict: Encodable {
                 allocation: Allocation(allowance: allowance, baseline: baseline, candidate: candidate, operations: operations)
             )
         }
+    }
+
+    private static func incompatibilityReason(
+        _ notices: [BenchmarkRunComparison.Notice], missingBuildStamp: BenchmarkRunComparison.Notice?
+    ) -> String? {
+        if let missingBuildStamp {
+            let sides = if missingBuildStamp.baseline == missingBuildStamp.candidate {
+                "both runs"
+            } else {
+                missingBuildStamp.baseline == "unrecorded" ? "baseline" : "candidate"
+            }
+            return "Missing compiler build stamp (\(sides)). Stamp the build compiler with BenchmarkCommandMetadata(toolchain:)."
+        }
+        let blockers = notices.filter(\.blocksGate).map(\.field)
+        guard !blockers.isEmpty else { return nil }
+        return "Incompatible conditions (\(blockers.joined(separator: ", ")))"
     }
 
     private static func warningTexts(_ notices: [BenchmarkRunComparison.Notice]) -> [String] {

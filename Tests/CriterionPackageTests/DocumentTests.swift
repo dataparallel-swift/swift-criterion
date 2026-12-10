@@ -72,7 +72,8 @@ private func provenance(_ identity: BenchmarkRunIdentity) throws -> BenchmarkPro
         architecture: "aarch64",
         logicalProcessorCount: 4,
         processorModel: .known("test CPU"),
-        toolchain: .known("Swift 6.3.3"),
+        toolchain: .known("Swift build swift-6.3.3-RELEASE"),
+        toolchainSource: .buildStamp,
         buildConfiguration: .known("release"),
         sources: [.init(identifier: "criterion", revision: .unavailable(reason: "fixture"), dirty: nil)],
         commandLine: ["bench"]

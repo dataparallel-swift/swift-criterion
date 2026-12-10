@@ -22,7 +22,7 @@ struct MemoryWorkerRequest: Codable {
     let manifest: [MemoryBenchmarkDescriptor]
     let occurrence: Int
     let debugBuild: Bool
-    let compiler: String
+    let compiler: BenchmarkEvidence
     let configuration: MemoryConfiguration
     let resultURL: URL
     let commandLine: [String]
@@ -44,7 +44,7 @@ struct MemoryWorkerRequest: Codable {
         self.manifest = manifest
         self.occurrence = occurrence
         debugBuild = BenchmarkRunner.isDebugBuild
-        compiler = BenchmarkCommandMetadata.inferredCompiler
+        compiler = BenchmarkCommandMetadata.compiledToolchain.evidence
         self.configuration = configuration
         self.resultURL = resultURL
         self.commandLine = commandLine
@@ -56,7 +56,7 @@ struct MemoryWorkerRequest: Codable {
     func select(in suite: BenchmarkSuite) throws -> (MemoryBenchmarkDescriptor, Benchmark) {
         try memoryRequire(protocolVersion == 1, "unsupported memory worker protocol")
         try memoryRequire(
-            debugBuild == BenchmarkRunner.isDebugBuild && compiler == BenchmarkCommandMetadata.inferredCompiler,
+            debugBuild == BenchmarkRunner.isDebugBuild && compiler == BenchmarkCommandMetadata.compiledToolchain.evidence,
             "worker was built with a different Swift compiler or build configuration"
         )
         let current = MemoryBenchmarkDescriptor.manifest(suite)

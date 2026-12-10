@@ -462,6 +462,37 @@ func commandDebugWarningPolicyPreservesStampedMetadata() async throws {
     }
 }
 
+@Test func commandRecordsCompilerVersionAndExplicitBuildStamp() throws {
+    let automatic = try BenchmarkCommandMetadata().provenance(.init(), commandLine: ["Benchmarks"])
+    #if compiler(>=6) && compiler(<7) && swift(>=6) && swift(<7)
+        let version = try #require(automatic.toolchainSource)
+        #expect(version == .compilerRelease || version == .compilerBuild)
+        guard case let .known(label) = automatic.toolchain else {
+            Issue.record("Swift 6 compiler version was unavailable")
+            return
+        }
+        #expect(label.hasPrefix("Swift 6.") && !label.contains("inferred"))
+    #endif
+    let build = BenchmarkEvidence.known("Custom Swift build 3e3a8b")
+    let stamped = try BenchmarkCommandMetadata(toolchain: build).provenance(.init(), commandLine: ["Benchmarks"])
+    #expect(stamped.toolchain == build)
+    #expect(stamped.toolchainSource == .buildStamp)
+    for provenance in [automatic, stamped] {
+        let data = try JSONEncoder().encode(provenance)
+        #expect(try JSONDecoder().decode(BenchmarkProvenance.self, from: data) == provenance)
+    }
+
+    let unknown = BenchmarkEvidence.unavailable(reason: "compiler identity was not stamped")
+    let unrecorded = try BenchmarkCommandMetadata(toolchain: unknown).provenance(.init(), commandLine: ["Benchmarks"])
+    #expect(unrecorded.toolchain == unknown && unrecorded.toolchainSource == nil)
+    var invalid = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(unrecorded)) as? [String: Any])
+    invalid["toolchainSource"] = "buildStamp"
+    let data = try JSONSerialization.data(withJSONObject: invalid)
+    #expect(throws: BenchmarkDocumentError.invalid("unavailable toolchain cannot have an identification source")) {
+        try JSONDecoder().decode(BenchmarkProvenance.self, from: data)
+    }
+}
+
 private func commandFixture(_ name: String) throws -> BenchmarkDocument {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
     return try BenchmarkDocument.read(from: url)

@@ -9,6 +9,18 @@ Collect them sequentially on the same runner using the same workload, timing
 settings and CPU constraints. Give a benchmark a stable comparison key if
 its name can change.
 
+Stamp the build compiler in the benchmark executable. Read `compilerVersion`
+from the build compiler's `-print-target-info` JSON output, using the same
+compiler selection as the actual build. Embed that value and pass it to
+`BenchmarkCommandMetadata(toolchain: .known(compilerBuild))` when invoking
+`BenchmarkCommand.main`. For a custom compiler whose version string is
+shared with other builds, include a revision or a build ID.
+
+Both sides must carry a matching explicit compiler build stamp. This also
+applies to allocation workers. An automatically reported Swift release or
+build number is useful in ordinary comparisons. Without an explicit stamp,
+a requested gate is inconclusive.
+
     ./baseline-benchmarks --only-timing --worker-repetitions 10 --observe-environment -o baseline.json
     ./candidate-benchmarks --only-timing --worker-repetitions 10 --observe-environment -o candidate.json
 
@@ -35,7 +47,7 @@ between-worker interval with at least ten valid workers on each side.
   evidence is unavailable or incompatible.
 
 Known differences in OS, architecture, processor model, logical processor
-count, toolchain or build configuration make the affected verdicts
+count or build configuration make the affected verdicts
 inconclusive. Timing also checks process policy, execution mode, sample
 count, warmup, calibration target and limits, and batch multipliers. If both
 inputs record them, the sampled thread CPU list, cgroup cpuset and quota,

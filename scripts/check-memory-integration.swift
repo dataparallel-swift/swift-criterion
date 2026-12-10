@@ -356,7 +356,8 @@ func checkUnifiedCommand(at root: URL) throws {
     let allocation = row["provenance"] as! [String: Any]
     let resident = (row["residentWorker"] as! [String: Any])["provenance"] as! [String: Any]
     let commands = [allocation, resident].map { $0["commandLine"] as! [String] }
-    let publicCommand = (document["provenance"] as! [String: Any])["commandLine"] as! [String]
+    let parent = document["provenance"] as! [String: Any]
+    let publicCommand = parent["commandLine"] as! [String]
     try require(
         result["allocationEvents"] as? String == "5" && result["requestedBytes"] as? String == "640",
         "unified allocation traffic was not captured exactly"
@@ -364,6 +365,17 @@ func checkUnifiedCommand(at root: URL) throws {
     try require(
         commands.allSatisfy { $0 == publicCommand } && publicCommand[1] == "--only-memory",
         "private transport arguments leaked into worker provenance"
+    )
+    let toolchain = parent["toolchain"] as? [String: String]
+    let source = parent["toolchainSource"] as? String
+    let timingProvenance = timingDocument["provenance"] as! [String: Any]
+    try require(
+        toolchain?["status"] == "known" && toolchain?["value"]?.hasPrefix("Swift ") == true
+            && (source == "compilerRelease" || source == "compilerBuild")
+            && [allocation, resident, timingProvenance].allSatisfy {
+                $0["toolchain"] as? [String: String] == toolchain && $0["toolchainSource"] as? String == source
+            },
+        "timing and memory processes did not record the same compiler information"
     )
 
     let combinedPath = root.appendingPathComponent("combined.json")

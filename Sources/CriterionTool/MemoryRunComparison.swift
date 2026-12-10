@@ -28,6 +28,7 @@ struct MemoryRunComparison {
         let candidate: MemoryAllocationResult?
         let comparable: Bool
         let workerNotices: [BenchmarkRunComparison.Notice]
+        let missingWorkerBuildStamp: BenchmarkRunComparison.Notice?
     }
 
     struct Metric {
@@ -39,6 +40,7 @@ struct MemoryRunComparison {
 
     let rows: [Row]
     let notices: [BenchmarkRunComparison.Notice]
+    let missingToolchainBuildStamp: BenchmarkRunComparison.Notice?
     let availabilityNotes: [String]
 
     init(baseline: MemoryDocument, candidate: MemoryDocument) throws {
@@ -52,6 +54,7 @@ struct MemoryRunComparison {
         }
         let notices = provenanceDifferences(baseline.provenance, candidate.provenance)
         self.notices = notices
+        missingToolchainBuildStamp = toolchainBuildStampNotice(baseline.provenance, candidate.provenance)
         let hasWindows = baseline.records.contains { $0.residentWorker?.window != nil }
             || candidate.records.contains { $0.residentWorker?.window != nil }
         let shared = (
@@ -174,6 +177,7 @@ struct MemoryRunComparison {
         var comparable = false
         var comparableRSS = false
         var workerNotices: [BenchmarkRunComparison.Notice] = []
+        var missingWorkerBuildStamp: BenchmarkRunComparison.Notice?
         if let a, let b {
             differences.difference("Operations", a.configuration.operations, b.configuration.operations)
             differences.difference("Warmup operations", a.configuration.warmup, b.configuration.warmup)
@@ -196,6 +200,7 @@ struct MemoryRunComparison {
             }
             if let x = before?.record?.provenance, let y = after?.record?.provenance {
                 workerNotices = provenanceDifferences(x, y).filter { !parentNotices.contains($0) }
+                missingWorkerBuildStamp = toolchainBuildStampNotice(x, y)
                 notes += workerNotices.map { "Allocation worker \($0.text)" }
             }
             if let x = before?.record?.residentWorker, let y = after?.record?.residentWorker {
@@ -276,7 +281,13 @@ struct MemoryRunComparison {
             notes: notes,
             metrics: metrics,
             gateExclusion: gateExclusion,
-            allocation: .init(baseline: a, candidate: b, comparable: comparable, workerNotices: workerNotices)
+            allocation: .init(
+                baseline: a,
+                candidate: b,
+                comparable: comparable,
+                workerNotices: workerNotices,
+                missingWorkerBuildStamp: missingWorkerBuildStamp
+            )
         )
     }
 

@@ -33,6 +33,9 @@ try document.write(to: URL(fileURLWithPath: "results.json"))
 
 Supply actual build/source evidence when available. Publish only intentional
 environment entries. CLI execution constructs this envelope automatically.
+For regression gates, supply a known build compiler identifier as `toolchain`
+and set `toolchainSource: .buildStamp`.
+
 ``BenchmarkDocument/write(to:overwrite:)`` refuses an existing destination by
 default. Pass `overwrite: true` to atomically replace a regular file after encoding;
 symlinks and directories are rejected. Preflight never changes the old file, and

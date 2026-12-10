@@ -27,7 +27,7 @@ struct BenchmarkRunComparison: Sendable {
         let candidate: String
         /// Whether the evidence warrants caution when interpreting the ratio.
         let isWarning: Bool
-        /// A known incompatibility for a regression gate.
+        /// A difference or missing requirement that prevents a gate verdict.
         let blocksGate: Bool
 
         init(field: String, baseline: String, candidate: String, isWarning: Bool, blocksGate: Bool = false) {
@@ -73,6 +73,7 @@ struct BenchmarkRunComparison: Sendable {
     /// Differences and unknowns in the recorded run environments.
     let notices: [Notice]
     let missingEnvironmentObservation: Notice?
+    let missingToolchainBuildStamp: Notice?
 
     /// Compares unique keys or qualified names from distinct validated timing runs.
     /// Environment differences produce notices, so intentional changes such as
@@ -123,6 +124,7 @@ struct BenchmarkRunComparison: Sendable {
         )
         process.difference("Timing passes", baseline.workerRepetitions, candidate.workerRepetitions)
         notices = process.values + provenanceDifferences(baseline.provenance, candidate.provenance) + runEnvironment
+        missingToolchainBuildStamp = toolchainBuildStampNotice(baseline.provenance, candidate.provenance)
     }
 
     private static func compare(
@@ -389,6 +391,19 @@ private extension BenchmarkDocument.TimingPlacement {
         let values = Set(records.compactMap(\.result).map { value($0) ?? "unrecorded" })
         return values.sorted().joined(separator: ", ")
     }
+}
+
+func toolchainBuildStampNotice(_ a: BenchmarkProvenance, _ b: BenchmarkProvenance) -> BenchmarkRunComparison.Notice? {
+    let baseline = a.toolchainSource == .buildStamp
+    let candidate = b.toolchainSource == .buildStamp
+    guard !baseline || !candidate else { return nil }
+    return .init(
+        field: "Toolchain build stamp",
+        baseline: baseline ? "recorded" : "unrecorded",
+        candidate: candidate ? "recorded" : "unrecorded",
+        isWarning: true,
+        blocksGate: true
+    )
 }
 
 func provenanceDifferences(_ a: BenchmarkProvenance, _ b: BenchmarkProvenance) -> [BenchmarkRunComparison.Notice] {
