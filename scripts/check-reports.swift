@@ -203,7 +203,8 @@ private func checkTimingGate(
         slope: Int,
         unsupported: [String],
         toolchain: [String: String] = ["status": "known", "value": "test Swift build"],
-        toolchainSource: String? = "buildStamp"
+        toolchainSource: String? = "buildStamp",
+        operatingSystem: String? = nil
     ) throws -> URL {
         var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
         var provenance = document["provenance"] as! [String: Any]
@@ -211,6 +212,7 @@ private func checkTimingGate(
         provenance["identity"] = parent
         provenance["toolchain"] = toolchain
         provenance["toolchainSource"] = toolchainSource
+        if let operatingSystem { provenance["operatingSystem"] = operatingSystem }
         let prototype = (document["benchmarks"] as! [[String: Any]])[0]
         var result = (prototype["outcome"] as! [String: Any])["result"] as! [String: Any]
         result.removeValue(forKey: "description")
@@ -310,8 +312,48 @@ private func checkTimingGate(
                 : "Missing compiler build stamp (candidate)"]
         )
         let report = try run(executable, ["compare", before.path, candidate.path], contains: ["Warning: Toolchain:"])
-        try require(!report.contains("Toolchain build stamp"), "plain compare added a gate-only requirement")
+        try require(!report.contains("compiler build stamp"), "plain compare added a gate-only requirement")
     }
+    let failedBaseline = try fixture(
+        name: "gate-failed-stamp-baseline.json",
+        slope: 100,
+        unsupported: [],
+        toolchain: ["status": "unavailable", "reason": "SwiftPM did not provide swiftc"],
+        toolchainSource: nil
+    )
+    let failedCandidate = try fixture(
+        name: "gate-failed-stamp-candidate.json",
+        slope: 100,
+        unsupported: [],
+        toolchain: ["status": "unavailable", "reason": "compiler stamp disagrees with CriterionCLI"],
+        toolchainSource: nil,
+        operatingSystem: "different test OS"
+    )
+    let failedOutput = try run(
+        executable,
+        ["compare", failedBaseline.path, failedCandidate.path, "--max-slowdown-percent", "5", "--json"],
+        status: 3
+    )
+    let failedVerdict = try JSONSerialization.jsonObject(with: Data(failedOutput.utf8)) as! [String: Any]
+    let failureReason = (failedVerdict["rows"] as! [[String: Any]])[0]["reason"] as! String
+    try require(
+        failureReason.contains("Missing compiler build stamp (both runs)")
+            && failureReason.contains("Baseline compiler identification unavailable (SwiftPM did not provide swiftc)")
+            && failureReason.contains("Candidate compiler identification unavailable (compiler stamp disagrees with CriterionCLI)")
+            && failureReason.contains("Incompatible conditions (Operating system)")
+            && !failureReason.contains("Use CriterionCompilerStamp"),
+        "gate hid a failed stamp or incompatible condition: \(failureReason)"
+    )
+    try run(
+        executable,
+        ["compare", oldBaseline.path, failedCandidate.path, "--max-slowdown-percent", "5"],
+        status: 3,
+        contains: [
+            "Missing compiler build stamp (both runs)",
+            "Candidate compiler identification unavailable (compiler stamp disagrees with CriterionCLI)",
+            "Use CriterionCompilerStamp or supply BenchmarkCommandMetadata(toolchain:) explicitly",
+        ]
+    )
     let decimalBaseline = try fixture(name: "gate-decimal-baseline.json", slope: 100_000, unsupported: [])
     for (percent, slope, ratio) in [("7.49", 107_490, 1.0749), ("7.6", 107_600, 1.076)] {
         let candidate = try fixture(name: "gate-\(percent)-candidate.json", slope: slope, unsupported: [])
@@ -522,7 +564,8 @@ private func checkAllocationGate(
         bytes: Int,
         unsupported: [String],
         toolchainSource: String? = "buildStamp",
-        workerToolchainSource: String? = "buildStamp"
+        workerToolchainSource: String? = "buildStamp",
+        workerToolchainFailure: String? = nil
     ) throws -> URL {
         var document = try JSONSerialization.jsonObject(with: original) as! [String: Any]
         var parent = document["provenance"] as! [String: Any]
@@ -535,6 +578,9 @@ private func checkAllocationGate(
         var worker = record["provenance"] as! [String: Any]
         worker["identity"] = freshIdentity(worker["identity"] as! [String: Any])
         worker["toolchainSource"] = workerToolchainSource
+        if let workerToolchainFailure {
+            worker["toolchain"] = ["status": "unavailable", "reason": workerToolchainFailure]
+        }
         var result = record["result"] as! [String: Any]
         result["identity"] = worker["identity"]
         result["configuration"] = configuration
@@ -586,9 +632,34 @@ private func checkAllocationGate(
             executable,
             ["compare", before.path, candidate.path, "--max-extra-bytes-per-operation", "0", "--json"],
             status: 3,
-            contains: ["Missing compiler build stamp (candidate)", "BenchmarkCommandMetadata(toolchain:)"]
+            contains: [
+                name == "unstamped-parent" ? "Missing compiler build stamp (candidate)"
+                    : "Missing allocation worker compiler build stamp (candidate)",
+                "BenchmarkCommandMetadata(toolchain:)",
+            ]
         )
     }
+    let failedWorker = try fixture(
+        name: "allocation-failed-stamp-worker.json",
+        events: 0,
+        bytes: 0,
+        unsupported: ["GPU"],
+        workerToolchainSource: nil,
+        workerToolchainFailure: "compiler stamp disagrees with CriterionCLI"
+    )
+    let failedOutput = try run(
+        executable,
+        ["compare", before.path, failedWorker.path, "--max-extra-bytes-per-operation", "0", "--json"],
+        status: 3
+    )
+    let failedVerdict = try JSONSerialization.jsonObject(with: Data(failedOutput.utf8)) as! [String: Any]
+    let failureReason = (failedVerdict["rows"] as! [[String: Any]])[0]["reason"] as! String
+    try require(
+        failureReason.contains("Missing allocation worker compiler build stamp (candidate)")
+            && failureReason.contains("Candidate compiler identification unavailable (compiler stamp disagrees with CriterionCLI)")
+            && !failureReason.contains("Use CriterionCompilerStamp"),
+        "gate hid a failed allocation worker stamp: \(failureReason)"
+    )
     return (before, after)
 }
 

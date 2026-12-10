@@ -28,6 +28,9 @@ let package = Package(
             dependencies: [
                 .product(name: "Criterion", package: "swift-criterion"),
                 .product(name: "CriterionCLI", package: "swift-criterion"),
+            ],
+            plugins: [
+                .plugin(name: "CriterionCompilerStamp", package: "swift-criterion"),
             ]
         ),
         .executableTarget(

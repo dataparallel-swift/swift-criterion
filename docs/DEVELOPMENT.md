@@ -260,6 +260,14 @@ Pass `--only-memory` or `--only-timing` for one kind of evidence. Pass
 `--advanced` first to select the comparison example. Use
 `scripts/build-docs.sh --serve --module CriterionCLI` for the unified guide.
 
+## Check compiler stamps
+
+Run `scripts/check-compiler-stamp.sh` to validate the opt-in SwiftPM plugin
+through two independently built consumer executables. It checks the saved
+parent and worker stamps against the selected compiler's target info and
+runs timing and allocation gates on the collected bundles. Pass `--native`
+on macOS to validate the selected Xcode toolchain.
+
 ## Check hardware counter coverage
 
 On an ARM Linux host with permitted process-local performance events, choose

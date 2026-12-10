@@ -211,9 +211,13 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(lines.filter { $0.hasPrefix("gpu ") && $0.contains("unsupported: ") }.count == 1)
     #expect(lines.last == "JSON: \(output.path)")
     #expect(!measured.output.contains("Running ") && !measured.output.contains("warning:"))
-    #expect(measured.diagnostics.split(separator: "\n").filter { !$0.hasPrefix("warning: within-worker timing diagnostics") }
-        == ["Running first…", "Running later…", "Running gpu…"])
     let document = try BenchmarkDocument.read(from: output)
+    var expectedDiagnostics = ["Running first…", "Running later…", "Running gpu…"]
+    if case let .unavailable(reason) = document.provenance.toolchain {
+        expectedDiagnostics.insert("warning: compiler identification unavailable (\(reason))", at: 0)
+    }
+    #expect(measured.diagnostics.split(separator: "\n").filter { !$0.hasPrefix("warning: within-worker timing diagnostics") }
+        == expectedDiagnostics.map { $0[...] })
     #expect(document.benchmarks.count == 3 && document.benchmarks[2].result == nil)
     #expect(document.processPolicy == .freshWorkers)
     let processIDs = Set(document.benchmarks.compactMap { $0.result?.identity.processID })
@@ -536,7 +540,9 @@ private func verifyUnmatchedComparison(executable: String, arguments: [String], 
             environment: environment
         )
         try #require(execution.status == 0, "\(execution.diagnostics)\n\(execution.output)")
-        #expect(execution.diagnostics.split(separator: "\n").filter { !$0.hasPrefix("warning: within-worker timing diagnostics") } == ["Running mixed…"])
+        #expect(execution.diagnostics.split(separator: "\n").filter {
+            !$0.hasPrefix("warning: within-worker timing diagnostics") && !$0.hasPrefix("warning: compiler identification unavailable")
+        } == ["Running mixed…"])
         let rows = execution.output.split(separator: "\n").filter { $0.hasPrefix("mixed/") }
         #expect(rows.map { $0.split(separator: " ")[0] } == ["mixed/first", "mixed/gpu", "mixed/later", "mixed/first"])
         #expect(rows.first?.hasPrefix("mixed/first [occurrence 1]") == true)

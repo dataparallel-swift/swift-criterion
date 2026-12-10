@@ -23,6 +23,7 @@ let package = Package(
         .library(name: "Criterion", targets: ["Criterion"]),
         .library(name: "CriterionCLI", targets: ["CriterionCLI"]),
         .library(name: "CriterionMemoryInterposer", type: .dynamic, targets: ["CCriterionMemory"]),
+        .plugin(name: "CriterionCompilerStamp", targets: ["CriterionCompilerStamp"]),
         .executable(name: "criterion", targets: ["CriterionTool"]),
     ],
     dependencies: [
@@ -55,12 +56,20 @@ let package = Package(
                 .define("_DARWIN_C_SOURCE", .when(platforms: [.macOS])),
             ]
         ),
+        .plugin(
+            name: "CriterionCompilerStamp",
+            capability: .buildTool(),
+            dependencies: ["CriterionCompilerStampGenerator"]
+        ),
         .executableTarget(
             name: "CriterionTool",
             dependencies: [
                 "Criterion",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
+        ),
+        .executableTarget(
+            name: "CriterionCompilerStampGenerator"
         ),
         .testTarget(
             name: "CriterionPackageTests",

@@ -153,14 +153,14 @@ switch ProcessInfo.processInfo.environment["CRITERION_CONTEXT"] {
 case "main": try await BenchmarkCommand.main(contextSuite(isolation: MainActor.shared))
 case "concurrent": try await runConcurrentContext()
 default:
-    await BenchmarkCommand.main {
+    await BenchmarkCommand.main({
         if ProcessInfo.processInfo.environment["CRITERION_FAIL_WORKER_FACTORY"] == "1",
            CommandLine.arguments.dropFirst().first == "--criterion-timing-worker"
         {
             throw DeliberateFailure.suiteFactory
         }
         return suite
-    }
+    }, metadata: .init(toolchain: .buildCompiler))
 }
 if ProcessInfo.processInfo.environment["CRITERION_AFTER_MAIN"] == "1" {
     print("code after main")

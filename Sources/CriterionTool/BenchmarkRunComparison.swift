@@ -73,7 +73,7 @@ struct BenchmarkRunComparison: Sendable {
     /// Differences and unknowns in the recorded run environments.
     let notices: [Notice]
     let missingEnvironmentObservation: Notice?
-    let missingToolchainBuildStamp: Notice?
+    let missingToolchainBuildStamp: MissingToolchainBuildStamp?
 
     /// Compares unique keys or qualified names from distinct validated timing runs.
     /// Environment differences produce notices, so intentional changes such as
@@ -124,7 +124,7 @@ struct BenchmarkRunComparison: Sendable {
         )
         process.difference("Timing passes", baseline.workerRepetitions, candidate.workerRepetitions)
         notices = process.values + provenanceDifferences(baseline.provenance, candidate.provenance) + runEnvironment
-        missingToolchainBuildStamp = toolchainBuildStampNotice(baseline.provenance, candidate.provenance)
+        missingToolchainBuildStamp = MissingToolchainBuildStamp(baseline.provenance, candidate.provenance)
     }
 
     private static func compare(
@@ -393,17 +393,39 @@ private extension BenchmarkDocument.TimingPlacement {
     }
 }
 
-func toolchainBuildStampNotice(_ a: BenchmarkProvenance, _ b: BenchmarkProvenance) -> BenchmarkRunComparison.Notice? {
-    let baseline = a.toolchainSource == .buildStamp
-    let candidate = b.toolchainSource == .buildStamp
-    guard !baseline || !candidate else { return nil }
-    return .init(
-        field: "Toolchain build stamp",
-        baseline: baseline ? "recorded" : "unrecorded",
-        candidate: candidate ? "recorded" : "unrecorded",
-        isWarning: true,
-        blocksGate: true
-    )
+struct MissingToolchainBuildStamp: Sendable, Equatable {
+    // A nil side already has a build stamp. Keep the saved evidence for each unstamped side.
+    private let baseline: BenchmarkEvidence?
+    private let candidate: BenchmarkEvidence?
+
+    init?(_ baseline: BenchmarkProvenance, _ candidate: BenchmarkProvenance) {
+        self.baseline = baseline.toolchainSource == .buildStamp ? nil : baseline.toolchain
+        self.candidate = candidate.toolchainSource == .buildStamp ? nil : candidate.toolchain
+        guard self.baseline != nil || self.candidate != nil else { return nil }
+    }
+
+    func reason(scope: String = "") -> String {
+        let sides = if baseline != nil, candidate != nil {
+            "both runs"
+        } else {
+            baseline != nil ? "baseline" : "candidate"
+        }
+        let evidenceBySide = [("Baseline", baseline), ("Candidate", candidate)]
+        var reasons = ["Missing \(scope)compiler build stamp (\(sides))"]
+        reasons += evidenceBySide.compactMap { side, evidence in
+            if case let .unavailable(reason) = evidence {
+                return "\(side) compiler identification unavailable (\(reason))"
+            }
+            return nil
+        }
+        if evidenceBySide.contains(where: { _, evidence in
+            if case .known = evidence { return true }
+            return false
+        }) {
+            reasons.append("Use CriterionCompilerStamp or supply BenchmarkCommandMetadata(toolchain:) explicitly")
+        }
+        return reasons.joined(separator: ". ")
+    }
 }
 
 func provenanceDifferences(_ a: BenchmarkProvenance, _ b: BenchmarkProvenance) -> [BenchmarkRunComparison.Notice] {

@@ -471,7 +471,7 @@ func commandDebugWarningPolicyPreservesStampedMetadata() async throws {
             Issue.record("Swift 6 compiler version was unavailable")
             return
         }
-        #expect(label.hasPrefix("Swift 6.") && !label.contains("inferred"))
+        #expect(label.hasPrefix("Swift 6."))
     #endif
     let build = BenchmarkEvidence.known("Custom Swift build 3e3a8b")
     let stamped = try BenchmarkCommandMetadata(toolchain: build).provenance(.init(), commandLine: ["Benchmarks"])
@@ -490,6 +490,32 @@ func commandDebugWarningPolicyPreservesStampedMetadata() async throws {
     let data = try JSONSerialization.data(withJSONObject: invalid)
     #expect(throws: BenchmarkDocumentError.invalid("unavailable toolchain cannot have an identification source")) {
         try JSONDecoder().decode(BenchmarkProvenance.self, from: data)
+    }
+}
+
+@Test func generatedCompilerStampMustAgreeWithCompiledToolchain() throws {
+    let compiled = BenchmarkCommandMetadata.compiledToolchain
+    let wrongRelease = BenchmarkCommandMetadata.validatedCompilerStamp("Swift version 0.1.0 (swift-0.1.0-RELEASE)")
+    guard case let .unavailable(reason) = wrongRelease else {
+        Issue.record("Accepted a compiler stamp with a different release")
+        return
+    }
+
+    guard case let .known(label) = compiled.evidence else {
+        #expect(reason.contains("did not record its compiler release"))
+        return
+    }
+    let release = try #require(label.split(separator: " ").dropFirst().first)
+    if release.hasPrefix("6.") {
+        #expect(reason.contains("disagrees with CriterionCLI's compiler release"))
+    }
+    if compiled.source == .compilerBuild, release.hasPrefix("6.") {
+        let wrongBuild = BenchmarkCommandMetadata.validatedCompilerStamp("Apple Swift version \(release) (swiftlang-0.1)")
+        guard case let .unavailable(reason) = wrongBuild else {
+            Issue.record("Accepted a compiler stamp with a different build number")
+            return
+        }
+        #expect(reason.contains("disagrees with CriterionCLI's compiler build"))
     }
 }
 

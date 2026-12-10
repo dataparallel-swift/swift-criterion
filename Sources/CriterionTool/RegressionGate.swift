@@ -332,7 +332,7 @@ struct GateVerdict: Encodable {
             let interval = row.workerLevel ? row.interval : nil
             let timing = Timing(budget: budget, speedup: row.ratio, workerSpeedupInterval: interval)
             let missingStamp = comparison?.missingToolchainBuildStamp
-            let notices = runNotices + row.notices + [missingStamp].compactMap { $0 }
+            let notices = runNotices + row.notices
             let incompatibility = incompatibilityReason(notices, missingBuildStamp: missingStamp)
             let status = incompatibility == nil ? timing.verdict : .inconclusive
             let reason = if let incompatibility {
@@ -383,14 +383,17 @@ struct GateVerdict: Encodable {
             let runStamp = comparison?.missingToolchainBuildStamp
             let workerStamp = evidence?.missingWorkerBuildStamp
             let notices = runNotices + (evidence?.workerNotices ?? [])
-                + [runStamp, workerStamp == runStamp ? nil : workerStamp].compactMap { $0 }
             let baseline = evidence?.baseline?[keyPath: key]
             let candidate = evidence?.candidate?[keyPath: key]
             let operations = evidence?.comparable == true
                 ? evidence?.baseline.map { UInt64($0.configuration.operations) } : nil
             let status: Status
             let reason: String
-            if let incompatibility = incompatibilityReason(notices, missingBuildStamp: runStamp ?? workerStamp) {
+            if let incompatibility = incompatibilityReason(
+                notices,
+                missingBuildStamp: runStamp,
+                missingWorkerBuildStamp: workerStamp
+            ) {
                 status = .inconclusive
                 reason = incompatibility
             } else if let baseline, let candidate, let operations {
@@ -416,19 +419,22 @@ struct GateVerdict: Encodable {
     }
 
     private static func incompatibilityReason(
-        _ notices: [BenchmarkRunComparison.Notice], missingBuildStamp: BenchmarkRunComparison.Notice?
+        _ notices: [BenchmarkRunComparison.Notice],
+        missingBuildStamp: MissingToolchainBuildStamp?,
+        missingWorkerBuildStamp: MissingToolchainBuildStamp? = nil
     ) -> String? {
+        var reasons: [String] = []
         if let missingBuildStamp {
-            let sides = if missingBuildStamp.baseline == missingBuildStamp.candidate {
-                "both runs"
-            } else {
-                missingBuildStamp.baseline == "unrecorded" ? "baseline" : "candidate"
-            }
-            return "Missing compiler build stamp (\(sides)). Stamp the build compiler with BenchmarkCommandMetadata(toolchain:)."
+            reasons.append(missingBuildStamp.reason())
+        }
+        if let missingWorkerBuildStamp, missingWorkerBuildStamp != missingBuildStamp {
+            reasons.append(missingWorkerBuildStamp.reason(scope: "allocation worker "))
         }
         let blockers = notices.filter(\.blocksGate).map(\.field)
-        guard !blockers.isEmpty else { return nil }
-        return "Incompatible conditions (\(blockers.joined(separator: ", ")))"
+        if !blockers.isEmpty {
+            reasons.append("Incompatible conditions (\(blockers.joined(separator: ", ")))")
+        }
+        return reasons.isEmpty ? nil : reasons.joined(separator: ". ")
     }
 
     private static func warningTexts(_ notices: [BenchmarkRunComparison.Notice]) -> [String] {

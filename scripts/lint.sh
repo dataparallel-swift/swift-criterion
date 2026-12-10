@@ -19,7 +19,7 @@ if ! command -v "${linter}" >/dev/null 2>&1 || [[ "$("${linter}" version)" != "$
 fi
 
 paths=()
-for path in Package.swift Sources Tests Examples scripts; do
+for path in Package.swift Plugins Sources Tests Examples scripts; do
   if [[ -e "${ROOT_DIR}/${path}" ]]; then
     paths+=("${ROOT_DIR}/${path}")
   fi

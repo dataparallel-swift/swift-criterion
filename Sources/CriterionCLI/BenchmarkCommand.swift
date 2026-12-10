@@ -117,6 +117,9 @@ public enum BenchmarkCommand {
         metadata: BenchmarkCommandMetadata,
         isolation: isolated (any Actor)?
     ) async throws {
+        if !options.list, !options.smoke, case let .unavailable(reason) = metadata.toolchain {
+            CommandOutput.standardError("warning: compiler identification unavailable (\(reason))")
+        }
         if options.list, options.mode == .memory || options.mode == .diagnostics {
             try CommandOutput.standardOutput(MemoryCommand.list(suite, options: options))
             return

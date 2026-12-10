@@ -9,17 +9,46 @@ Collect them sequentially on the same runner using the same workload, timing
 settings and CPU constraints. Give a benchmark a stable comparison key if
 its name can change.
 
-Stamp the build compiler in the benchmark executable. Read `compilerVersion`
-from the build compiler's `-print-target-info` JSON output, using the same
-compiler selection as the actual build. Embed that value and pass it to
-`BenchmarkCommandMetadata(toolchain: .known(compilerBuild))` when invoking
-`BenchmarkCommand.main`. For a custom compiler whose version string is
-shared with other builds, include a revision or a build ID.
+## Stamp the compiler at build time
+
+For SwiftPM, add the opt-in plugin to your benchmark executable target in
+`Package.swift`.
+
+```swift
+plugins: [
+    .plugin(name: "CriterionCompilerStamp", package: "swift-criterion"),
+]
+```
+
+The plugin generates an internal `BenchmarkEvidence.buildCompiler` in that
+target. Pass it with any other command metadata when invoking the command.
+
+```swift
+await BenchmarkCommand.main(makeBenchmarks, metadata: .init(toolchain: .buildCompiler))
+```
+
+The plugin embeds the SwiftPM toolchain's `compilerVersion`. CriterionCLI checks
+the release and any recorded compiler build number against its own compiler
+macros before using the stamp. The stamp is unavailable if the plugin cannot
+identify the compiler, sees a `SWIFT_EXEC` override, or the compiled values
+disagree. The collector reports the unavailable reason, and the gate lists it
+alongside other conditions that block the verdict. Xcode may ask you to trust
+the plugin before the first build.
+
+For other build systems or compiler overrides, generate a stamp with the
+compiler selected for the build. Read `compilerVersion` from its
+`swiftc -print-target-info` JSON and pass the embedded value to
+`BenchmarkCommandMetadata(toolchain: .known(compilerBuild))`. The plugin
+cannot distinguish different compiler builds that share the same reported
+version. For those builds, include a unique revision or build ID in a
+manual stamp.
 
 Both sides must carry a matching explicit compiler build stamp. This also
 applies to allocation workers. An automatically reported Swift release or
 build number is useful in ordinary comparisons. Without an explicit stamp,
 a requested gate is inconclusive.
+
+## Collect results
 
     ./baseline-benchmarks --only-timing --worker-repetitions 10 --observe-environment -o baseline.json
     ./candidate-benchmarks --only-timing --worker-repetitions 10 --observe-environment -o candidate.json
