@@ -94,6 +94,7 @@ enum TimingCommand {
         errorOutput: ((String) -> Void)?,
         executable: WorkerProcess.Executable?,
         recoveryOutputURL: URL? = nil,
+        handleSignals: Bool = true,
         isolation: isolated (any Actor)?
     ) async throws -> Result {
         let units = suite.collectionUnits
@@ -191,7 +192,7 @@ enum TimingCommand {
                     isolation: isolation
                 )
             }
-            document = try await WorkerProcess.waitForCommand(command) { error in
+            document = try await WorkerProcess.waitForCommand(command, handleSignals: handleSignals) { error in
                 guard let failure = error as? TimingCollectionFailed else { return }
                 let diagnostics = errorOutput ?? CommandOutput.standardError
                 let recovery = failure.recovery

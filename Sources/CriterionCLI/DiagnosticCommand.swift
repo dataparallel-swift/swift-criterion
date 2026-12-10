@@ -91,7 +91,7 @@ enum DiagnosticCommand {
             guard let failure = error as? CollectionFailed else { return }
             // Publish while the parent still handles repeated interruption signals.
             guard failure.documents.last?.failure != nil else {
-                recoverProfiles(failure.documents)
+                recoverProfiles(failure.documents, adjacentTo: destination)
                 return
             }
             do {
@@ -129,18 +129,18 @@ enum DiagnosticCommand {
             guard destination != nil || incomplete else { return }
             data = try bundle?.json() ?? first.json()
         } catch {
-            recoverProfiles(documents)
+            recoverProfiles(documents, adjacentTo: destination)
             throw error
         }
         guard let destination else {
-            recover(data)
+            ResultRecovery.write(data, label: "Diagnostics JSON", adjacentTo: nil)
             return
         }
         do {
-            try BenchmarkFilePublication.write(data, to: destination, overwrite: overwrite)
+            try BenchmarkFilePublication.write(data, to: destination, overwrite: overwrite && !incomplete)
             CommandOutput.standardOutput("\(incomplete ? "Incomplete JSON" : "JSON"): \(destination.path)")
         } catch {
-            recover(data)
+            ResultRecovery.write(data, label: "Diagnostics JSON", adjacentTo: destination)
             throw BenchmarkPublicationError(destination: destination, underlying: error)
         }
     }
@@ -337,31 +337,12 @@ enum DiagnosticCommand {
         return text
     }
 
-    private static func recoverProfiles(_ documents: [BenchmarkDiagnosticDocument]) {
+    private static func recoverProfiles(_ documents: [BenchmarkDiagnosticDocument], adjacentTo destination: URL?) {
         for document in documents {
-            do {
-                try recover(document.json())
-            } catch {
-                CommandOutput.standardError(
-                    "error: could not encode \(document.profile.rawValue) diagnostic evidence: \(error)"
-                )
-            }
-        }
-    }
-
-    private static func recover(_ data: Data) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "criterion-diagnostics-recovery-\(UUID().uuidString).json"
-        )
-        do {
-            try BenchmarkFilePublication.write(data, to: url)
-            CommandOutput.standardError("Diagnostics JSON recovered to: \(url.path)")
-        } catch {
-            CommandOutput.standardError("error: recovery file could not be saved: \(error)")
-            CommandOutput.standardError(
-                "----- BEGIN CRITERION DIAGNOSTICS JSON -----\n"
-                    + String(decoding: data, as: UTF8.self)
-                    + "\n----- END CRITERION DIAGNOSTICS JSON -----"
+            try ResultRecovery.write(
+                document.json(),
+                label: "Diagnostics (\(document.profile.rawValue)) JSON",
+                adjacentTo: destination
             )
         }
     }

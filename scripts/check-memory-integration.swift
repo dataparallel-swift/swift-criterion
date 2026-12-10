@@ -199,10 +199,11 @@ func checkDiagnostics(at root: URL) throws {
     _ = try invoke(mode + ["-o", destination.path], executable: executable, environment: environment, status: 1)
 
     let failedURL = root.appendingPathComponent("failed-diagnostics.json")
+    let failingEnvironment = environment.merging(["DIAGNOSTIC_FAIL_REQUEST": "2-resources.request.json"]) { _, new in new }
     let failed = try invoke(
-        mode + ["--operations", "2", "-o", failedURL.path],
+        mode + ["--operations", "2", "--force", "-o", failedURL.path],
         executable: executable,
-        environment: environment.merging(["DIAGNOSTIC_FAIL_REQUEST": "2-resources.request.json"]) { _, new in new },
+        environment: failingEnvironment,
         status: 1
     )
     try require(
@@ -211,6 +212,22 @@ func checkDiagnostics(at root: URL) throws {
     )
     let partial = try object(failedURL)
     try require(records(partial).count == 1 && partial["failure"] != nil, "failed diagnostics lost completed record")
+
+    let previous = try Data(contentsOf: destination)
+    let forcedFailure = try invoke(
+        mode + ["--operations", "2", "--force", "-o", destination.path],
+        executable: executable,
+        environment: failingEnvironment,
+        status: 1
+    )
+    let sidecar = root.appendingPathComponent("diagnostics.partial.json")
+    let recoveredFailure = try object(sidecar)
+    try require(
+        Data(contentsOf: destination) == previous
+            && forcedFailure.errors.contains("Diagnostics JSON recovered to: \(sidecar.path)")
+            && records(recoveredFailure).count == 1 && recoveredFailure["failure"] != nil,
+        "forced diagnostic failure replaced the output or lost its completed record"
+    )
 
     let timeoutURL = root.appendingPathComponent("timed-out-diagnostic-bundle.json")
     let timedOut = try invoke(
@@ -496,31 +513,78 @@ func checkUnifiedCommand(at root: URL) throws {
     )
 
     let original = try Data(contentsOf: combinedPath)
+    let sidecar = combinedPath.deletingPathExtension().appendingPathExtension("partial.json")
+    let earlierRecovery = Data("previous recovery".utf8)
+    try earlierRecovery.write(to: sidecar)
+    let numbered = combinedPath.deletingPathExtension().appendingPathExtension("partial-2.json")
+    let combinedArguments = quickTiming + ["--filter", "allocate", "--filter", "async", "--force", "-o", combinedPath.path]
     let failed = try invoke(
-        quickTiming + ["--filter", "allocate", "--filter", "async", "--force", "-o", combinedPath.path],
+        combinedArguments,
         executable: executable,
         environment: ["MEMORY_FAIL_RSS": "1"],
         status: 1
     )
-    let recoveryPrefix = "Benchmark bundle JSON recovered to: "
-    guard let recoveryLine = failed.errors.split(separator: "\n").first(where: { $0.hasPrefix(recoveryPrefix) }) else {
-        throw CheckFailure(description: "combined run lost recoverable evidence: \(failed.errors)")
-    }
-    let recovered = URL(fileURLWithPath: String(recoveryLine.dropFirst(recoveryPrefix.count)))
-    defer { try? FileManager.default.removeItem(at: recovered) }
-    let recoveredBundle = try object(recovered)
+    try require(failed.errors.contains("Benchmark bundle JSON recovered to: \(numbered.path)"), failed.errors)
+    let recoveredBundle = try object(numbered)
     let recoveredMemory = recoveredBundle["memory"] as! [String: Any]
     let recoveredTiming = recoveredBundle["timing"] as! [String: Any]
     try require(
         Data(contentsOf: combinedPath) == original
+            && Data(contentsOf: sidecar) == earlierRecovery
             && (recoveredTiming["benchmarks"] as? [[String: Any]])?.count == 4
             && recoveredMemory["status"] as? String == "incomplete" && records(recoveredMemory).count == 1,
         "failed combined run replaced a bundle or lost completed evidence"
     )
 
+    let ready = root.appendingPathComponent("combined-rss-ready.pid")
+    _ = try invoke(
+        combinedArguments,
+        executable: executable,
+        environment: ["MEMORY_WAIT_READY": ready.path, "MEMORY_WAIT_RSS": "1"],
+        status: 1,
+        interruptWhenReady: ready,
+        interruptSignal: SIGHUP,
+        diagnostics: .disconnectedPipe
+    )
+    let interrupted = try object(combinedPath.deletingPathExtension().appendingPathExtension("partial-3.json"))
+    let interruptedMemory = interrupted["memory"] as! [String: Any]
+    let interruptedTiming = interrupted["timing"] as! [String: Any]
+    let interruption = interruptedMemory["failure"] as? [String: Any]
+    try require(
+        Data(contentsOf: combinedPath) == original && Data(contentsOf: sidecar) == earlierRecovery
+            && equal(object(numbered), recoveredBundle)
+            && (interruptedTiming["benchmarks"] as? [[String: Any]])?.count == 4
+            && interruptedMemory["status"] as? String == "incomplete" && records(interruptedMemory).count == 1
+            && interruption?["occurrence"] as? Int == 2 && interruption?["message"] as? String == "interrupted",
+        "interrupted memory phase replaced prior evidence or lost the completed prefix"
+    )
+    let interruptedWorker = try readWorkerMarker(at: ready)
+    try require(kill(interruptedWorker.pid, 0) == -1 && errno == ESRCH, "interrupted combined RSS worker still exists")
+    try require(!FileManager.default.fileExists(atPath: interruptedWorker.transport.path), "combined RSS transport survived")
+
+    let race = root.appendingPathComponent("combined-occupied.json")
+    let raceSidecar = root.appendingPathComponent("combined-occupied.partial.json")
+    let occupied = try invoke(
+        quickTiming + ["--filter", "allocate", "-o", race.path],
+        executable: executable,
+        environment: ["MEMORY_OCCUPY_OUTPUT": race.path],
+        status: 1
+    )
+    let complete = try object(raceSidecar)
+    let completeTiming = complete["timing"] as! [String: Any]
+    let completeMemory = complete["memory"] as! [String: Any]
+    try require(
+        occupied.errors.contains("cannot publish benchmark results to \(race.path)")
+            && occupied.errors.contains("Benchmark bundle JSON recovered to: \(raceSidecar.path)")
+            && Data(contentsOf: race) == Data("occupied".utf8)
+            && (completeTiming["benchmarks"] as? [[String: Any]])?.count == 3
+            && completeMemory["status"] as? String == "complete" && records(completeMemory).count == 3,
+        "failed combined publication replaced the destination or lost complete evidence"
+    )
+
     let partial = root.appendingPathComponent("unified-partial.json")
     _ = try invoke(
-        ["--only-memory", "--filter", "allocate", "--filter", "async", "--output", partial.path],
+        ["--only-memory", "--filter", "allocate", "--filter", "async", "--force", "--output", partial.path],
         executable: executable,
         environment: ["MEMORY_FAIL_RSS": "1"],
         status: 1
@@ -1087,15 +1151,13 @@ func runChecks() throws {
         environment: environment,
         status: 1
     )
-    try require(Data(contentsOf: output) == preserved, "failed forced run replaced old evidence")
-    let recoveryPrefix = "Memory JSON recovered to: "
-    if let line = forceFailure.errors.split(separator: "\n").first(where: { $0.hasPrefix(recoveryPrefix) }) {
-        let recovered = URL(fileURLWithPath: String(line.dropFirst(recoveryPrefix.count)))
-        defer { try? FileManager.default.removeItem(at: recovered) }
-        try require(object(recovered)["status"] as? String == "incomplete", "forced failure recovery")
-    } else {
-        throw CheckFailure(description: "forced failure did not recover JSON: \(forceFailure.errors)")
-    }
+    let sidecar = root.appendingPathComponent("success.partial.json")
+    try require(
+        Data(contentsOf: output) == preserved
+            && forceFailure.errors.contains("Memory JSON recovered to: \(sidecar.path)")
+            && object(sidecar)["status"] as? String == "incomplete",
+        "forced memory failure replaced the output or lost its incomplete evidence"
+    )
 
     _ = try invoke(["--filter", "allocate", "-f", "-o", output.path], environment: environment)
     try require(
@@ -1237,7 +1299,11 @@ func runChecks() throws {
     )
     try require(String(contentsOf: race, encoding: .utf8) == "occupied", "publication replaced existing destination")
     let recovered = try recoveryURL(recovery.errors)
-    try require(object(recovered)["status"] as? String == "complete", "complete recovery")
+    try require(
+        recovered.path == root.appendingPathComponent("occupied.partial.json").path
+            && object(recovered)["status"] as? String == "complete",
+        "memory publication failure did not recover complete evidence beside the output"
+    )
     try FileManager.default.removeItem(at: recovered)
 
     let failedRecovery = try invoke(["--filter", "failure"], environment: environment, status: 1)
@@ -1343,7 +1409,7 @@ func runChecks() throws {
         try require(rows.count == 1 && rows[0].hasPrefix("allocate ["), "displayed evidence from a changed executable")
         try require(
             !FileManager.default.fileExists(atPath: replacementOutput.path)
-                && !rebuilt.errors.contains("Memory JSON") && !rebuilt.errors.contains("CRITERION MEMORY JSON"),
+                && !rebuilt.errors.contains("Memory JSON") && !rebuilt.errors.contains("BEGIN CRITERION"),
             "rebuild published or recovered memory JSON"
         )
         try FileManager.default.removeItem(at: replacedBinary)
@@ -1367,6 +1433,30 @@ func runChecks() throws {
             && !replacedTiming.errors.contains("recovered to:") && !replacedTiming.errors.contains("BEGIN CRITERION")
             && !FileManager.default.fileExists(atPath: replacementOutput.path),
         "timing recovery accepted a changed executable"
+    )
+
+    let replacedCombinedOutput = root.appendingPathComponent("replaced-combined.json")
+    let replacedCombinedRecovery = root.appendingPathComponent("replaced-combined.partial.json")
+    try FileManager.default.removeItem(at: replacedBinary)
+    try FileManager.default.copyItem(at: benchmarkBinary, to: replacedBinary)
+    try FileManager.default.copyItem(at: benchmarkBinary, to: replacement)
+    let replacedCombined = try invoke(
+        [
+            "--filter", "allocate", "--filter", "async", "--operations", "1", "--warmup", "0",
+            "--samples", "5", "--target-ms", "0.001", "--resamples", "10", "-o", replacedCombinedOutput.path,
+        ],
+        executable: replacedBinary.path,
+        environment: ["MEMORY_REPLACEMENT_EXECUTABLE": replacement.path, "MEMORY_REPLACE_RSS": "1"],
+        status: 1
+    )
+    let recoveredTiming = try object(replacedCombinedRecovery)
+    try require(
+        replacedCombined.errors.contains("async [occurrence 2]: worker executable changed during collection")
+            && replacedCombined.errors.contains("Complete benchmark JSON recovered to: \(replacedCombinedRecovery.path)")
+            && !FileManager.default.fileExists(atPath: replacedCombinedOutput.path)
+            && recoveredTiming["memory"] == nil
+            && (recoveredTiming["benchmarks"] as? [[String: Any]])?.count == 4,
+        "replacement during memory collection lost completed timing or published memory evidence"
     )
 
     let rssReady = root.appendingPathComponent("rss-ready.pid")

@@ -447,32 +447,18 @@ This is atomic publication, not a power-loss durability guarantee.
 
 `BenchmarkDocument.preflightWrite(to:overwrite:)` tests destination policy and
 creates/removes a probe in the parent directory using the selected publication
-operation. Both collector CLIs perform this check before setup. The check does
+operation. The collector performs this check before setup. The check does
 not reserve the destination: space, permissions and directory contents may
 change during collection.
 Preflight and publication failures carry the requested URL in
 `BenchmarkPublicationError`.
 
-Both collector CLIs accept `--force` with `--output` for replacement; their
-command results retain this policy for `publish()`. Existing files stay intact
-during preflight, collection and encoding. Timing publication at the requested
-destination requires a complete run. Incomplete memory evidence refuses the
-replacement policy and uses the CLI recovery path instead. Callers can save
-incomplete evidence separately with the default new-only policy. Plot and
-report exports keep their own new-only publication behavior.
-
-Programmatic `BenchmarkCommand.run` separates collection from publication: it
-returns the document and requested output URL without writing them. The caller
-can call `BenchmarkCommandResult.publish()` and retain the result if writing
-fails. The executable streams completed results before publication. On
-publication failure it attempts a uniquely named recovery JSON file in the
-system temporary directory and prints the recovery path to stderr. If that
-fails too, it prints the complete JSON between BEGIN/END markers on stderr.
-Publication failure exits nonzero even when recovery succeeds. Recovery files
-persist for the user to move; they remain subject to the system's
-temporary-file cleanup policy. In-process execution and teardown failures
-abort timing collection. After a worker failure, the CLI can save completed
-units in a [timing recovery envelope](#document-boundary).
+The collector accepts `--force` with `--output` for replacement of complete
+results. Existing files stay intact during preflight, collection and encoding.
+Timing and combined publication at the requested destination require a
+complete run. Plot and report exports use new-only publication. See
+[Recover benchmark results](../Sources/CriterionCLI/CriterionCLI.docc/RecoveringResults.md)
+for the collector's recovery paths.
 
 ## Maintaining the format
 

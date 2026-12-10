@@ -38,7 +38,7 @@ enum MemoryCommand {
         /// Publishes JSON using the selected replacement policy. Failure retains evidence.
         func publish() throws -> URL? {
             guard let outputURL else { return nil }
-            try document.write(to: outputURL, overwrite: overwrite)
+            try document.write(to: outputURL, overwrite: overwrite && succeeded)
             return outputURL
         }
     }
@@ -275,25 +275,7 @@ enum MemoryCommand {
             CommandOutput.standardError("error: \(error)")
         }
 
-        let document = result.document
-        let recovery = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "criterion-memory-recovery-\(UUID().uuidString).json"
-        )
-        do {
-            try document.write(to: recovery)
-            CommandOutput.standardError("Memory JSON recovered to: \(recovery.path)")
-        } catch {
-            CommandOutput.standardError("error: recovery file could not be saved: \(error)")
-            do {
-                try CommandOutput.standardError(
-                    "----- BEGIN CRITERION MEMORY JSON -----\n"
-                        + "\(String(decoding: document.json(), as: UTF8.self))\n"
-                        + "----- END CRITERION MEMORY JSON -----"
-                )
-            } catch {
-                CommandOutput.standardError("error: memory JSON could not be encoded: \(error)")
-            }
-        }
+        try ResultRecovery.write(result.document.json(), label: "Memory JSON", adjacentTo: result.outputURL)
         return false
     }
 }

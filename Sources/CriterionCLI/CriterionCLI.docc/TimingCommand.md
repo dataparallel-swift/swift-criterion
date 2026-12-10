@@ -159,23 +159,12 @@ selection and pass count, the completed units in launch order, and the failed
 unit and pass. A comparison contributes evidence only after the whole group
 finishes. On Ctrl-C, `SIGTERM` or `SIGHUP`, the command stops the active worker
 and recovers the completed units. In a combined run, either outcome stops
-collection before memory. Caller-process failures and executable changes
-abort without a timing recovery file.
+collection before memory. A caller-process failure or executable change
+during timing aborts that phase without a recovery file.
 
-With `-o results.json`, look for incomplete timing evidence in
-`results.partial.json` beside the requested output. If that path exists, the
-command tries `results.partial-2.json` and successive numbers. Existing files
-are preserved, even with `--force`.
-
-If publishing a complete timing result fails, or if incomplete evidence
-cannot be saved beside the output, the command tries a uniquely named file
-in the system temporary directory and prints its path to stderr. Incomplete
-evidence from runs without an output path follows the same fallback. Move or
-copy the file before the system cleans temporary storage. If the recovery
-write fails, copy the JSON between the BEGIN/END markers on stderr.
-
-Use `criterion report` or `criterion plot` to inspect recovered timing
-evidence. Saved-run timing comparisons require a complete collection.
+See <doc:RecoveringResults> for where to find recovered timing evidence.
+Use `criterion plot` for timing diagnostics. Saved-run timing comparisons
+require a complete collection.
 
 ## Replace saved results
 

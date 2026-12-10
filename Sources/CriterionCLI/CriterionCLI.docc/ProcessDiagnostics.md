@@ -48,11 +48,10 @@ bundle. With one profile, the command writes a standalone diagnostics
 document. `--list` lists the shared selection once.
 
 A worker failure, timeout, interruption or invalid worker response stops
-collection. The command prints completed records and exits nonzero. It
-writes the incomplete evidence to `-o` if given, or recovers it to a
-temporary file. The report identifies where the collection stopped. If the
-bundle cannot be assembled, the command recovers validated profiles as
-individual temporary files.
+collection. The command prints completed records and exits nonzero. The
+report identifies where the collection stopped. If the bundle cannot be
+assembled, the command recovers validated profiles as individual files.
+See <doc:RecoveringResults> for where to find the evidence.
 
 ## Collect CPU hardware counters on ARM Linux
 

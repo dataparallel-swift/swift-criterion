@@ -51,11 +51,11 @@ peak RSS in separate workers. Filtering a comparison selects the whole
 group for both passes. `--warmup` sets the unmeasured operation count for
 each pass. The JSON bundle keeps both documents and their
 provenance. If timing fails or is interrupted, the command stops before
-memory and can recover earlier completed timing units on their own. If
-memory fails after timing finishes, the command exits nonzero and recovers
-the completed timing with any incomplete memory document. If publishing fails,
-recovery includes both completed documents. The command prints the recovery
-file path, or prints the JSON on stderr if writing the recovery file also fails.
+memory and can recover earlier completed timing units. If memory fails or is
+interrupted, recovery keeps the completed timing with any valid incomplete
+memory document. If memory cannot produce a document, recovery saves timing
+on its own. If publishing the combined result fails, recovery keeps both
+completed documents. See <doc:RecoveringResults> for where to find them.
 
 ## Collect one kind of evidence
 
@@ -79,11 +79,8 @@ provenance independently.
 
 Pass `--occurrence` with the number from `--only-memory --list` to select one
 declaration. `--timeout` limits each worker independently. If a worker fails,
-the command exits nonzero and their earlier completed pairs remain available
-in an incomplete document. Use `-o` to save JSON and `--force` to replace a
-regular file after a complete run. For an incomplete run that cannot be saved
-to the requested path, the command attempts recovery to a temporary file
-before printing the JSON on stderr.
+earlier completed pairs remain available in an incomplete document. Use `-o`
+to save JSON and `--force` to replace a regular file after a complete run.
 
 ## Share definitions with tests
 

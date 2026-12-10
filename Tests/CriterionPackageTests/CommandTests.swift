@@ -283,7 +283,7 @@ func teardownFailureCannotPublishSuccessfulCommandDocument() async throws {
 }
 
 @Test @MainActor
-func commandPublicationRaceRecoversCompleteJSONOrDumpsIt() async throws {
+func commandPublicationRaceRecoversCompleteJSONBesideOutput() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -303,33 +303,48 @@ func commandPublicationRaceRecoversCompleteJSONOrDumpsIt() async throws {
     var errors: [String] = []
     let succeeded = TimingCommand.publish(
         result,
-        temporaryDirectory: directory,
         output: { output.append($0) },
         errorOutput: { errors.append($0) }
     )
     #expect(!succeeded && output.isEmpty)
-    #expect(errors[0].contains(destination.path))
-    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-    let recovery = try #require(files.first { $0.lastPathComponent.hasPrefix("criterion-recovery-") })
+    #expect(errors.first?.contains(destination.path) == true)
+    let recovery = directory.appendingPathComponent("requested.partial.json")
     #expect(try BenchmarkDocument.read(from: recovery) == document)
-    // Listings resolve macOS's /var -> /private/var symlink; compare the path as published.
-    #expect(errors.last?.contains(directory.appendingPathComponent(recovery.lastPathComponent).path) == true)
-    #expect(files.count == 2) // Destination and complete recovery; no probe/temp siblings.
-
-    errors.removeAll()
-    let dumped = TimingCommand.publish(
-        result,
-        temporaryDirectory: directory.appendingPathComponent("missing"),
-        output: { output.append($0) },
-        errorOutput: { errors.append($0) }
-    )
-    #expect(!dumped && output.isEmpty)
-    #expect(errors.contains("----- BEGIN CRITERION RESULT JSON -----"))
-    #expect(errors.last == "----- END CRITERION RESULT JSON -----")
-    let json = try #require(errors.first { $0.hasPrefix("{") })
-    #expect(try JSONDecoder().decode(BenchmarkDocument.self, from: Data(json.utf8)) == document)
+    #expect(errors.last == "Complete benchmark JSON recovered to: \(recovery.path)")
     #expect(try Data(contentsOf: destination) == original)
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 2)
+}
+
+@Test func recoveryFallsBackWhenSidecarDirectoryDisappears() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let missing = directory.appendingPathComponent("missing", isDirectory: true)
+    let destination = missing.appendingPathComponent("run.json")
+    let json = Data(#"{"evidence":"complete"}"#.utf8)
+
+    for (temporaryDirectory, savesFile) in [(directory, true), (missing, false)] {
+        var errors: [String] = []
+        ResultRecovery.write(json, label: "Benchmark bundle JSON", adjacentTo: destination, temporaryDirectory: temporaryDirectory) {
+            errors.append($0)
+        }
+        #expect(errors.first?.contains("recovery file could not be saved beside \(destination.path)") == true)
+        if savesFile {
+            let prefix = "Benchmark bundle JSON recovered to: "
+            let message = try #require(errors.last)
+            try #require(message.hasPrefix(prefix))
+            let path = String(message.dropFirst(prefix.count))
+            let recovery = URL(fileURLWithPath: path)
+            #expect(recovery.deletingLastPathComponent().path == directory.path)
+            #expect(try Data(contentsOf: recovery) == json)
+        } else {
+            #expect(Array(errors.suffix(3)) == [
+                "----- BEGIN CRITERION RESULT JSON -----",
+                String(decoding: json, as: UTF8.self),
+                "----- END CRITERION RESULT JSON -----",
+            ])
+        }
+    }
 }
 
 @Test @MainActor

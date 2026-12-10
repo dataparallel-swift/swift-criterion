@@ -16,11 +16,10 @@ import Criterion
 import Foundation
 
 extension TimingCommand {
-    /// Separate from measurement and process exit so both recovery paths can be
-    /// exercised with real filesystem failures and captured output in tests.
+    /// Separate from measurement and process exit so publication failures can
+    /// be exercised with real filesystem writes and captured output.
     static func publish(
         _ result: Result,
-        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         output: (String) -> Void,
         errorOutput: (String) -> Void
     ) -> Bool {
@@ -34,16 +33,21 @@ extension TimingCommand {
         }
 
         guard let document = result.document else { return false }
-        recover(document, temporaryDirectory: temporaryDirectory, errorOutput: errorOutput)
+        recover(document, outputURL: result.outputURL, errorOutput: errorOutput)
         return false
     }
 
     static func recover(
         _ document: BenchmarkDocument,
-        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        outputURL: URL?,
         errorOutput: (String) -> Void
     ) {
-        recover(document, status: "Complete", temporaryDirectory: temporaryDirectory, errorOutput: errorOutput)
+        try ResultRecovery.write(
+            document.json(),
+            label: "Complete benchmark JSON",
+            adjacentTo: outputURL,
+            errorOutput: errorOutput
+        )
     }
 
     static func recover(
@@ -52,64 +56,14 @@ extension TimingCommand {
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         errorOutput: (String) -> Void
     ) {
-        recover(
-            document, status: "Incomplete", adjacentTo: outputURL,
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try ResultRecovery.write(
+            encoder.encode(document),
+            label: "Incomplete benchmark JSON",
+            adjacentTo: outputURL,
             temporaryDirectory: temporaryDirectory,
             errorOutput: errorOutput
         )
-    }
-
-    private static func recover(
-        _ document: some Encodable,
-        status: String,
-        adjacentTo destination: URL? = nil,
-        temporaryDirectory: URL,
-        errorOutput: (String) -> Void
-    ) {
-        let json: Data
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            json = try encoder.encode(document)
-        } catch {
-            errorOutput("error: benchmark JSON could not be encoded: \(error)")
-            return
-        }
-        if let destination {
-            do {
-                let recovery = try writeSidecar(json, adjacentTo: destination)
-                errorOutput("\(status) benchmark JSON recovered to: \(recovery.path)")
-                return
-            } catch {
-                errorOutput("error: recovery file could not be saved beside \(destination.path): \(error)")
-            }
-        }
-        let recovery = temporaryDirectory.appendingPathComponent("criterion-recovery-\(UUID().uuidString).json")
-        do {
-            try BenchmarkFilePublication.write(json, to: recovery)
-            errorOutput("\(status) benchmark JSON recovered to: \(recovery.path)")
-        } catch {
-            errorOutput("error: recovery file could not be saved: \(error)")
-            errorOutput("----- BEGIN CRITERION RESULT JSON -----")
-            errorOutput(String(decoding: json, as: UTF8.self))
-            errorOutput("----- END CRITERION RESULT JSON -----")
-        }
-    }
-
-    private static func writeSidecar(_ json: Data, adjacentTo destination: URL) throws -> URL {
-        let directory = destination.deletingLastPathComponent()
-        let stem = destination.deletingPathExtension().lastPathComponent
-        var index = 1
-        while true {
-            let suffix = index == 1 ? "" : "-\(index)"
-            let path = directory.appendingPathComponent("\(stem).partial\(suffix).json")
-            do {
-                try BenchmarkFilePublication.write(json, to: path)
-                return path
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                // Retry the atomic new-only write with the next name.
-                index += 1
-            }
-        }
     }
 }
