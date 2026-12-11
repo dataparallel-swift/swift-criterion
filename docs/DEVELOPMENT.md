@@ -8,21 +8,26 @@ matched-round suite collection and standalone command-line execution.
 
 ## Compiler compatibility
 
-The minimum supported compiler is Swift 6.2, in Swift 6 language mode. Validate
-changes on Linux with Swift 6.2.0 and 6.3.3, and use the compiler and SDK pairs
-in [Native macOS](#native-macos) for native compatibility checks. The default
-Linux image is pinned to 6.3.3. Give each compiler its own scratch directory
-for `swift test` and its own output directory for the code-generation check.
+The minimum supported compiler is Swift 6.2, in Swift 6 language mode. The
+commands below reproduce the Linux tests in [hosted validation](#hosted-validation).
+The default Linux image is pinned to 6.3.3. Use the compiler and SDK pairs in
+[Native macOS](#native-macos) for native compatibility checks. Give each
+compiler its own scratch directory for `swift test` and its own output
+directory for the code-generation check.
 
 ```sh
-scripts/run-linux.sh --swift 6.2.0 --scratch-path .build/linux/swift-6.2.0 -- scripts/test-linux.sh
+scripts/run-linux.sh --swift 6.2.4 --scratch-path .build/linux/swift-6.2.4 -- scripts/test-linux.sh
 scripts/run-linux.sh --swift 6.3.3 --scratch-path .build/linux/swift-6.3.3 -- scripts/test-linux.sh
-scripts/run-linux.sh --swift 6.2.0 -- scripts/check-core-codegen.sh .build/core-codegen-6.2.0
+scripts/run-linux.sh --swift 6.4.3 --scratch-path .build/linux/swift-6.4.3 -- scripts/test-linux.sh
+scripts/run-linux.sh --swift 6.2.4 -- scripts/check-core-codegen.sh .build/core-codegen-6.2.4
 scripts/run-linux.sh --swift 6.3.3 -- scripts/check-core-codegen.sh .build/core-codegen-6.3.3
 ```
 
 On native Linux, select the corresponding installed compiler before running
 each command. The runner's `--swift` option selects a container only on macOS.
+To check the minimum supported compiler, select Swift 6.2.0 with a separate
+scratch directory.
+
 Code-generation checks matter alongside functional tests because benchmark
 fidelity depends on specialization and optimizer barriers.
 
@@ -33,8 +38,9 @@ pull requests to `main` and can also be started manually.
 
 | Runner | Toolchain | Checks |
 | --- | --- | --- |
-| Ubuntu 24.04 x86-64 | Swift 6.2.0 on Noble | Release build and tests, compiler stamps |
+| Ubuntu 24.04 x86-64 | Swift 6.2.4 on Noble | Release build and tests, compiler stamps |
 | Ubuntu 24.04 x86-64 | Swift 6.3.3 on Noble | Release build and tests, compiler stamps, preflight, DocC, memory backend and integration, plots and reports with the pinned renderer |
+| Ubuntu 24.04 x86-64 | Swift 6.4.3 on Noble | Release build and tests, compiler stamps |
 | macOS 26 x86-64 | Xcode 26.6, Apple Swift 6.3.3 and macOS 26.5 SDK | Native release build and tests, memory backend and integration, compiler stamps |
 
 Each compiler uses a fresh checkout and its own build directory. The workflow

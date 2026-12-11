@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        swift: ["6.2.0", "6.3.3"]
+        swift: ["6.2.4", "6.3.3", "6.4.3"]
     defaults:
       run:
         shell: bash
