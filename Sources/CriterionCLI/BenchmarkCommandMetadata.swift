@@ -207,7 +207,7 @@ public struct BenchmarkCommandMetadata: Sendable {
                 }
             }
         #elseif os(Linux)
-            if let info = try? String(contentsOfFile: "/proc/cpuinfo", encoding: .utf8) {
+            if let info = LinuxEnvironmentProbe.readKernelText("/proc/cpuinfo") {
                 let processors = info.components(separatedBy: "\n\n").map { stanza in
                     stanza.split(separator: "\n").reduce(into: [String: String]()) { fields, line in
                         let pair = line.split(separator: ":", maxSplits: 1).map {

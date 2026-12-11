@@ -46,7 +46,7 @@ enum TimingEnvironmentProbe {
         static func snapshot() -> TimingEnvironment.Snapshot {
             // The kernel reports the calling thread's effective affinity here, even
             // when this task runs on an executor thread distinct from the main thread.
-            let affinity = read("/proc/thread-self/status")?.split(separator: "\n")
+            let affinity = readKernelText("/proc/thread-self/status")?.split(separator: "\n")
                 .first { $0.hasPrefix("Cpus_allowed_list:") }?
                 .split(whereSeparator: \.isWhitespace).dropFirst().first.map(String.init)
             return .init(linux: .init(
@@ -57,9 +57,9 @@ enum TimingEnvironmentProbe {
         }
 
         private static func cgroup() -> EnvironmentReading<Cgroup> {
-            guard let membershipFile = read("/proc/thread-self/cgroup"),
+            guard let membershipFile = readKernelText("/proc/thread-self/cgroup"),
                   let membership = membershipFile.split(separator: "\n").first(where: { $0.hasPrefix("0::") }),
-                  let mountInfo = read("/proc/self/mountinfo")
+                  let mountInfo = readKernelText("/proc/self/mountinfo")
             else { return .unavailable(reason: "could not read cgroup v2 membership and mounts") }
             let path = String(membership.dropFirst(3))
             for mount in CgroupMount.locations(of: path, in: mountInfo) {
@@ -72,7 +72,7 @@ enum TimingEnvironmentProbe {
             var groups: [Cgroup.Group] = []
             // A namespace can expose a non-root cgroup as `/`. The kernel only
             // exposes cgroup.type on non-root cgroups.
-            var ancestorsMayBeHidden = mount.root != "/" || read(child("cgroup.type", of: mount.point)) != nil
+            var ancestorsMayBeHidden = mount.root != "/" || readKernelText(child("cgroup.type", of: mount.point)) != nil
             var path = mount.leaf
             while true {
                 var info = stat()
@@ -82,16 +82,18 @@ enum TimingEnvironmentProbe {
                 }
                 groups.append(.init(
                     id: .init(device: UInt64(info.st_dev), inode: UInt64(info.st_ino)),
-                    cpuQuota: read(child("cpu.max", of: path)).flatMap(quota).map(EnvironmentReading.known)
+                    cpuQuota: readKernelText(child("cpu.max", of: path))
+                        .flatMap(quota).map(EnvironmentReading.known)
                         ?? .unavailable(reason: "cpu.max is unreadable or unavailable for this cgroup"),
-                    throttling: read(child("cpu.stat", of: path)).flatMap(throttling).map(EnvironmentReading.known)
+                    throttling: readKernelText(child("cpu.stat", of: path))
+                        .flatMap(throttling).map(EnvironmentReading.known)
                         ?? .unavailable(reason: "cpu.stat does not expose readable throttling counters")
                 ))
                 if path == mount.point { break }
                 path = (path as NSString).deletingLastPathComponent
             }
             guard !groups.isEmpty else { return nil }
-            let cpuList = read(child("cpuset.cpus.effective", of: mount.leaf))?
+            let cpuList = readKernelText(child("cpuset.cpus.effective", of: mount.leaf))?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return .init(
                 effectiveCPUList: cpuList.flatMap { $0.isEmpty ? nil : .known($0) }
@@ -125,8 +127,16 @@ enum TimingEnvironmentProbe {
             return .init(periods: periods, microseconds: microseconds)
         }
 
-        private static func read(_ path: String) -> String? {
-            try? String(contentsOfFile: path, encoding: .utf8)
+        static func readKernelText(_ path: String) -> String? {
+            // Procfs and cgroupfs may report a size unrelated to the bytes returned.
+            do {
+                let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+                defer { try? file.close() }
+                let bytes = try file.readToEnd() ?? Data()
+                return String(validating: bytes, as: UTF8.self)
+            } catch {
+                return nil
+            }
         }
     }
 
