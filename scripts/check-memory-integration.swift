@@ -612,13 +612,26 @@ func checkUnifiedCommand(at root: URL) throws {
         try FileManager.default.copyItem(at: benchmarkBinary, to: standalone)
         let library = deployed.appendingPathComponent(name)
         let missingAllocator = root.appendingPathComponent("missing-allocator.json")
+        let timingOnly = root.appendingPathComponent("timing-without-allocator.json")
         _ = try invoke(["--only-timing", "--smoke", "--filter", "async"], executable: standalone.path)
         _ = try invoke(["--only-memory", "--list"], executable: standalone.path)
+        _ = try invoke(
+            quickTiming + ["--only-timing", "--filter", "async", "-o", timingOnly.path], executable: standalone.path
+        )
+        let timingWithoutAllocator = try object(timingOnly)["benchmarks"] as! [[String: Any]]
+        try require(
+            timingWithoutAllocator.count == 1 && timingWithoutAllocator[0]["name"] as? String == "async"
+                && (timingWithoutAllocator[0]["outcome"] as? [String: Any])?["result"] != nil,
+            "missing timing result"
+        )
         let missing = try invoke(
             ["--only-memory", "--occurrence", "1", "-o", missingAllocator.path], executable: standalone.path, status: 1
         )
         try require(
             missing.errors.contains("missing allocator library")
+                && missing.errors.contains(library.path)
+                && missing.errors.contains("swift build -c release --product CriterionMemoryInterposer")
+                && !missing.errors.contains("--only-timing")
                 && !FileManager.default.fileExists(atPath: missingAllocator.path),
             "missing allocator reached collection"
         )
@@ -626,7 +639,9 @@ func checkUnifiedCommand(at root: URL) throws {
             quickTiming + ["--filter", "allocate", "-o", missingAllocator.path], executable: standalone.path, status: 1
         )
         try require(
-            missingCombined.errors.contains("missing allocator library") && !missingCombined.errors.contains("Running")
+            missingCombined.errors.contains("missing allocator library")
+                && missingCombined.errors.contains("--only-timing to skip memory")
+                && !missingCombined.errors.contains("Running")
                 && !FileManager.default.fileExists(atPath: missingAllocator.path),
             "combined run measured timing before checking the memory prerequisite"
         )

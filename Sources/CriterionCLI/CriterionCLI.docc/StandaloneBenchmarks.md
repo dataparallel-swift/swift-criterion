@@ -22,25 +22,33 @@ await BenchmarkCommand.main {
 The worker reconstructs the suite from the factory. Array creation happens in
 the selected benchmark's setup. Return the computed result from the operation.
 
-## Collect timing and memory
+## Measure timing
 
 ```sh
 swift build -c release --product Benchmarks
 .build/release/Benchmarks --list
 .build/release/Benchmarks --smoke
+.build/release/Benchmarks --only-timing --filter sum -o timing.json
 ```
 
-Listing and smoke need only the benchmark executable. On Linux, also
-build the allocator library for memory collection.
+Timing calibrates each measurement in a fresh worker. <doc:TimingCommand>
+describes worker policy, output views and publication recovery.
+
+## Collect timing and memory
+
+On Linux with glibc, build the allocator library from the same package and
+into the same release build directory as the executable.
 
 ```sh
 swift build -c release --product CriterionMemoryInterposer
 ```
 
-Keep `libCriterionMemoryInterposer.so` beside the executable and rebuild both
-after updating Criterion. On macOS the allocation worker enables the built-in
-system allocator logger. Allocation collection is experimental. It relies on
-private interfaces in glibc and macOS libmalloc.
+Subsequent runs reuse `libCriterionMemoryInterposer.so`. Build it again for a
+new toolchain or build directory, or after updating Criterion. If you deploy
+the executable separately, copy the library beside it. In CI, run both build
+commands with the same configuration and scratch path. On macOS the allocation
+worker enables the built-in system allocator logger. Allocation collection is
+experimental and relies on private interfaces in glibc and macOS libmalloc.
 
 ```sh
 .build/release/Benchmarks --filter sum -o run.json
@@ -57,15 +65,11 @@ memory document. If memory cannot produce a document, recovery saves timing
 on its own. If publishing the combined result fails, recovery keeps both
 completed documents. See <doc:RecoveringResults> for where to find them.
 
-## Collect one kind of evidence
+## Collect memory alone
 
 ```sh
-.build/release/Benchmarks --only-timing --filter sum -o timing.json
 .build/release/Benchmarks --only-memory --filter sum --operations 100 -o memory.json
 ```
-
-Timing calibrates each measurement in a fresh worker. <doc:TimingCommand>
-describes worker policy, output views and publication recovery.
 
 Memory uses the same fixed operation count and warmup in an allocation worker
 and a separate RSS worker. Warmup defaults to one. `--warmup 0` skips it in both.

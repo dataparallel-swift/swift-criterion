@@ -86,9 +86,10 @@ enum MemoryCommand {
                     .appendingPathComponent(interposerName)
                 let file = try? library.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey])
                 guard file?.isRegularFile == true else {
+                    let timingHint = options.mode == .both ? ", or rerun with --only-timing to skip memory" : ""
                     throw BenchmarkCommandError(
                         "missing allocator library at \(library.path). "
-                            + "Build it with swift build -c release --product CriterionMemoryInterposer"
+                            + "Build it with swift build -c release --product CriterionMemoryInterposer\(timingHint)."
                     )
                 }
                 allocator = try WorkerProcess.Executable(url: library, label: "allocator library")

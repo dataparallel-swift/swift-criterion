@@ -48,7 +48,7 @@ or try the minimal example:
 ```sh
 scripts/run-example.sh --list
 scripts/run-example.sh --smoke
-scripts/run-example.sh --samples=10 --target-ms=10 --resamples 200 -o results.json
+scripts/run-example.sh --only-timing --samples=10 --target-ms=10 --resamples 200 -o timing.json
 ```
 
 For shared definitions, concrete operations and matched comparisons, see
@@ -57,13 +57,15 @@ For shared definitions, concrete operations and matched comparisons, see
 Memory runs the same fixed workload in two workers. One measures allocation
 traffic, and the other measures peak RSS without allocator hooks. Allocation
 collection is experimental and uses allocator-private interfaces. On Linux,
-build the separate `CriterionMemoryInterposer` library for memory runs. See the
-[memory backend guide](docs/MEMORY.md#backend-coverage) for coverage.
+build the separate `CriterionMemoryInterposer` library for memory runs. The
+example script builds it for you. See the
+[executable tutorial](Sources/CriterionCLI/CriterionCLI.docc/StandaloneBenchmarks.md#collect-timing-and-memory)
+for building your own package and the [memory backend guide](docs/MEMORY.md#backend-coverage)
+for platform coverage.
 
 ```sh
-scripts/run-example.sh --only-timing --filter sum -o timing.json
+scripts/run-example.sh --filter sum --operations 10 -o combined.json
 scripts/run-example.sh --only-memory --operations 10 -o memory.json
-scripts/run-example.sh --advanced --filter sum --operations 10 -o combined.json
 ```
 
 Build the saved-results tool with `swift build -c release --product criterion`.
