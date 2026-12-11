@@ -18,8 +18,21 @@ import PackagePlugin
 @main
 struct CriterionCompilerStamp: BuildToolPlugin {
     func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
-        let generator = try context.tool(named: "CriterionCompilerStampGenerator").url
-        let output = context.pluginWorkDirectoryURL.appendingPathComponent("CriterionBuildCompiler.swift")
+        try stampCommands(
+            targetName: target.name,
+            workDirectory: context.pluginWorkDirectoryURL,
+            generator: context.tool(named: "CriterionCompilerStampGenerator").url,
+            compiler: try? context.tool(named: "swiftc").url
+        )
+    }
+
+    private func stampCommands(
+        targetName: String,
+        workDirectory: URL,
+        generator: URL,
+        compiler: URL?
+    ) -> [Command] {
+        let output = workDirectory.appendingPathComponent("CriterionBuildCompiler.swift")
         func unavailable(_ reason: String) -> [String] {
             Diagnostics.warning(reason)
             return [output.path, "--unavailable", reason]
@@ -29,15 +42,15 @@ struct CriterionCompilerStamp: BuildToolPlugin {
         if let override = ProcessInfo.processInfo.environment["SWIFT_EXEC"], !override.isEmpty {
             arguments = unavailable("SWIFT_EXEC overrides the build compiler. Supply a manual compiler build stamp")
             inputs = []
-        } else if let compiler = try? context.tool(named: "swiftc").url {
+        } else if let compiler {
             arguments = [output.path, "--compiler", compiler.path]
             inputs = [compiler]
         } else {
-            arguments = unavailable("SwiftPM did not provide swiftc to CriterionCompilerStamp")
+            arguments = unavailable("The build system did not provide swiftc to CriterionCompilerStamp")
             inputs = []
         }
         return [.buildCommand(
-            displayName: "Generate Criterion compiler stamp for \(target.name)",
+            displayName: "Generate Criterion compiler stamp for \(targetName)",
             executable: generator,
             arguments: arguments,
             inputFiles: inputs,
@@ -45,3 +58,18 @@ struct CriterionCompilerStamp: BuildToolPlugin {
         )]
     }
 }
+
+#if canImport(XcodeProjectPlugin)
+    import XcodeProjectPlugin
+
+    extension CriterionCompilerStamp: XcodeBuildToolPlugin {
+        func createBuildCommands(context: XcodePluginContext, target: XcodeTarget) throws -> [Command] {
+            try stampCommands(
+                targetName: target.displayName,
+                workDirectory: context.pluginWorkDirectoryURL,
+                generator: context.tool(named: "CriterionCompilerStampGenerator").url,
+                compiler: try? context.tool(named: "swiftc").url
+            )
+        }
+    }
+#endif

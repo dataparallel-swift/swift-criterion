@@ -20,20 +20,28 @@ plugins: [
 ]
 ```
 
-The plugin generates an internal `BenchmarkEvidence.buildCompiler` in that
-target. Pass it with any other command metadata when invoking the command.
+For an Xcode project, add the package dependency and select
+`CriterionCompilerStamp` under **Run Build Tool Plug-ins** in the benchmark
+target's **Build Phases**. Xcode may ask you to trust the plugin before the
+first build.
+
+The plugin generates an internal `BenchmarkEvidence.buildCompiler` in the
+benchmark target. Pass it with any other command metadata when invoking the
+command.
 
 ```swift
 await BenchmarkCommand.main(makeBenchmarks, metadata: .init(toolchain: .buildCompiler))
 ```
 
-The plugin embeds the SwiftPM toolchain's `compilerVersion`. CriterionCLI checks
-the release and any recorded compiler build number against its own compiler
-macros before using the stamp. The stamp is unavailable if the plugin cannot
-identify the compiler, sees a `SWIFT_EXEC` override, or the compiled values
-disagree. The collector reports the unavailable reason, and the gate lists it
-alongside other conditions that block the verdict. Xcode may ask you to trust
-the plugin before the first build.
+The plugin embeds the `compilerVersion` from the compiler provided by SwiftPM
+or Xcode. CriterionCLI checks the release and any recorded compiler build
+number against its own compiler macros before using the stamp. The stamp is
+unavailable if the plugin cannot identify the compiler, finds a nonempty
+`SWIFT_EXEC` in its environment, or the compiled values disagree. The
+collector reports the unavailable reason, and the gate lists it alongside
+other conditions that block the verdict. An Xcode build setting can override
+the compiler without passing `SWIFT_EXEC` into that environment. Use a manual
+stamp when an Xcode build setting selects a different compiler.
 
 For other build systems or compiler overrides, generate a stamp with the
 compiler selected for the build. Read `compilerVersion` from its
