@@ -1,0 +1,97 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (Swift ${{ matrix.swift }})
+    runs-on: ubuntu-24.04
+    container: docker.io/library/swift:${{ matrix.swift }}-noble
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.2.0", "6.3.3"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      SWIFT_SCRATCH_PATH: .build/ci/linux-${{ matrix.swift }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Show toolchain
+        run: swift --version
+      - name: Preflight
+        if: matrix.swift == '6.3.3'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ripgrep unzip
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          scripts/install-swiftformat.sh
+          scripts/install-swiftlint.sh
+          scripts/preflight.sh
+      - name: Build and test in release
+        run: |
+          scripts/build-linux.sh
+          scripts/test-linux.sh
+      - name: Check compiler stamps
+        env:
+          SWIFT_SCRATCH_PATH: .build/ci/compiler-stamp-${{ matrix.swift }}
+        run: scripts/check-compiler-stamp.sh
+      - name: Build DocC archives
+        if: matrix.swift == '6.3.3'
+        run: scripts/build-docs.sh
+      - name: Check memory collection
+        if: matrix.swift == '6.3.3'
+        run: |
+          scripts/check-memory-backend.sh
+          scripts/check-memory-integration.sh
+      - name: Check plots and reports
+        if: matrix.swift == '6.3.3'
+        run: |
+          scripts/install-vl-convert.sh
+          scripts/check-plots.sh
+          scripts/check-reports.sh
+
+  macos:
+    name: macOS (Xcode 26.6)
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      SWIFT_SCRATCH_PATH: .build/ci/macos-xcode-26.6
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Select compiler and SDK
+        run: |
+          xcodebuild -version
+          xcrun swift --version
+          xcrun --sdk macosx --show-sdk-version
+          swift_path="$(xcrun --find swift)"
+          sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
+          dirname "$swift_path" >> "$GITHUB_PATH"
+          echo "SDKROOT=$sdk_path" >> "$GITHUB_ENV"
+      - name: Build and test in release
+        run: |
+          swift build --configuration release --scratch-path "$SWIFT_SCRATCH_PATH"
+          swift test --configuration release --scratch-path "$SWIFT_SCRATCH_PATH"
+      - name: Check memory collection
+        run: |
+          scripts/check-memory-backend.sh
+          scripts/check-memory-integration.sh --native
+      - name: Check compiler stamps
+        env:
+          SWIFT_SCRATCH_PATH: .build/ci/compiler-stamp-xcode-26.6
+        run: scripts/check-compiler-stamp.sh --native
