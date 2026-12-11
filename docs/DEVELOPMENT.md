@@ -35,7 +35,7 @@ pull requests to `main` and can also be started manually.
 | --- | --- | --- |
 | Ubuntu 24.04 x86-64 | Swift 6.2.0 on Noble | Release build and tests, compiler stamps |
 | Ubuntu 24.04 x86-64 | Swift 6.3.3 on Noble | Release build and tests, compiler stamps, preflight, DocC, memory backend and integration, plots and reports with the pinned renderer |
-| macOS 26 arm64 | Xcode 26.6, Apple Swift 6.3.3 and macOS 26.5 SDK | Native release build and tests, memory backend and integration, compiler stamps |
+| macOS 26 x86-64 | Xcode 26.6, Apple Swift 6.3.3 and macOS 26.5 SDK | Native release build and tests, memory backend and integration, compiler stamps |
 
 Each compiler uses a fresh checkout and its own build directory. The workflow
 uses the local validation scripts listed below. Its result checks use small
