@@ -35,7 +35,7 @@ jobs:
         if: matrix.swift == '6.3.3'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ripgrep unzip
+          apt-get install -y --no-install-recommends curl ripgrep unzip
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           scripts/install-swiftformat.sh
           scripts/install-swiftlint.sh
