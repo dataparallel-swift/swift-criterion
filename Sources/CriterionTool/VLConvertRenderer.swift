@@ -25,7 +25,7 @@ struct BenchmarkPlotError: Error, CustomStringConvertible, Sendable {
     }
 }
 
-/// A pinned external converter; no renderer is linked into benchmark executables.
+/// A version-checked external converter; no renderer is linked into benchmark executables.
 struct VLConvertRenderer: Sendable {
     /// Formats supported by the initial plotting adapter.
     enum Format: String, Sendable {
@@ -35,16 +35,20 @@ struct VLConvertRenderer: Sendable {
         case html
     }
 
-    /// The tested renderer release required by this adapter.
-    static let version = "1.9.0"
     /// The selected embedded Vega-Lite compiler version.
     static let vegaLiteVersion = "6.1"
+    private static let installationHint = "Install vl-convert 1.9.0 (scripts/install-vl-convert.sh in a Criterion checkout) "
+        + "and put it first on PATH or pass --renderer PATH."
+
     /// Absolute location of the renderer executable.
     let executable: URL
+    /// The validated renderer version recorded in the generated artifacts.
+    let version: String
 
-    static func locate(_ explicit: String?) -> URL? {
+    /// Checks the explicit path or the first executable on PATH.
+    static func load(_ explicit: String?) throws -> Self {
         if let explicit {
-            return URL(fileURLWithPath: explicit)
+            return try Self(executable: URL(fileURLWithPath: explicit))
         }
         for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(
             separator: ":",
@@ -52,16 +56,16 @@ struct VLConvertRenderer: Sendable {
         ) {
             let path = URL(fileURLWithPath: String(directory)).appendingPathComponent("vl-convert")
             if FileManager.default.isExecutableFile(atPath: path.path) {
-                return path
+                return try Self(executable: path)
             }
         }
-        return nil
+        throw BenchmarkPlotError("vl-convert 1.9.x not found on PATH.\n\(installationHint)")
     }
 
     /// Verifies the executable's version before any conversions.
     ///
     /// - Parameter executable: The downloaded vl-convert executable; no download occurs.
-    /// - Throws: A process-launch error or ``BenchmarkPlotError`` for a different version.
+    /// - Throws: A temporary-file error or ``BenchmarkPlotError`` for a failed version check.
     init(executable: URL) throws {
         self.executable = executable.standardizedFileURL
         let process = Process()
@@ -69,22 +73,53 @@ struct VLConvertRenderer: Sendable {
         process.arguments = ["--version"]
         let pipe = Pipe()
         process.standardOutput = pipe
+        // A separate file lets the child write stderr while we drain stdout.
+        let errorLog = FileManager.default.temporaryDirectory.appendingPathComponent("criterion-version-\(UUID())")
+        try Data().write(to: errorLog, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: errorLog) }
+        let errors = try FileHandle(forUpdating: errorLog)
+        defer { try? errors.close() }
+        process.standardError = errors
 
-        try process.run()
+        let expected = "expected stable vl-convert 1.9.x at \(self.executable.path)"
+        do {
+            try process.run()
+        } catch {
+            throw BenchmarkPlotError(
+                "\(expected), but could not run --version. \(error.localizedDescription)\n" + Self.installationHint
+            )
+        }
         let output = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
 
-        guard process.terminationStatus == 0,
-              String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "vl-convert \(Self.version)"
-        else {
-            throw BenchmarkPlotError("expected vl-convert \(Self.version) at \(executable.path)")
+        let reported = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let exitedNormally = process.terminationReason == .exit
+        if exitedNormally, process.terminationStatus == 0,
+           let match = reported.wholeMatch(of: #/vl-convert (1\.9\.(?:0|[1-9][0-9]*))/#)
+        {
+            version = String(match.1)
+            return
         }
+
+        let detail = reported.isEmpty ? "no output" : String(reflecting: String(reported.prefix(200)))
+        let failure = if !exitedNormally {
+            "was terminated by signal \(process.terminationStatus) (\(detail))"
+        } else if process.terminationStatus != 0 {
+            "exited with status \(process.terminationStatus) (\(detail))"
+        } else {
+            "returned \(detail)"
+        }
+        try? errors.seek(toOffset: 0)
+        let stderr = String(decoding: (try? errors.read(upToCount: 800)) ?? Data(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let errorDetail = stderr.isEmpty ? "" : "\nRenderer stderr: \(String(reflecting: String(stderr.prefix(200))))"
+        throw BenchmarkPlotError("\(expected), but --version \(failure).\(errorDetail)\n\(Self.installationHint)")
     }
 
-    /// Returns the pinned Vega, Vega-Lite and embedding runtime for offline HTML.
+    /// Returns the bundled Vega, Vega-Lite and embedding runtime for offline HTML.
     ///
     /// Invokes the converter once with a fixed, inline specification. The adapter
-    /// checks the pinned HTML wrapper before extracting its bundled script; it
+    /// checks the HTML wrapper before extracting its bundled script; it
     /// never extracts executable code from caller-provided evidence.
     /// - Throws: A conversion error or an unsupported HTML-wrapper diagnostic.
     func browserRuntime() throws -> String {

@@ -37,8 +37,9 @@ choose views. Repeat `--filter` for literal name substrings, combined with OR.
 including unsupported records, before filtering. Repeated names remain separate
 occurrences; CLI plot filenames use export UUID, position and plot kind.
 
-`--format spec` needs no renderer. `--format html` exports one bundled HTML chart
-per plot, using the same specifications as SVG; it does not assemble a report.
+`--format spec` needs no renderer. For SVG and `--format html`, follow the
+renderer setup in <doc:ComposingReports>. `--format html` exports one bundled
+HTML chart per plot using the same specifications as SVG.
 Transparent point targets and wide transparent line strokes make tooltips easier
 to reach without enlarging the visible marks.
 

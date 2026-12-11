@@ -71,9 +71,9 @@ scripts/run-example.sh --only-memory --operations 10 -o memory.json
 Build the saved-results tool with `swift build -c release --product criterion`.
 Use `criterion plot` to generate KDE/ECDF, fitted-time, residual and sample-order
 diagnostics from saved timing JSON. Export editable Vega-Lite specifications,
-SVG, or bundled per-chart HTML.
+SVG, or bundled per-chart HTML. Rendering charts requires `vl-convert` 1.9.x.
 See the [plotting guide](Sources/CriterionTool/CriterionTool.docc/PlottingResults.md)
-and [renderer setup](docs/PLOTTING.md).
+and [renderer setup](Sources/CriterionTool/CriterionTool.docc/ComposingReports.md#generate-a-report).
 
 Generate an offline interactive report from saved timing and memory evidence:
 
@@ -82,8 +82,8 @@ scripts/run-report.sh timing.json memory.json --output report.html
 ```
 
 See [HTML report composition](Sources/CriterionTool/CriterionTool.docc/ComposingReports.md)
-for named groups, downloadable evidence and interpretation. Report generation uses
-the [pinned plotting renderer](docs/PLOTTING.md); recipients only need a browser.
+for named groups, downloadable evidence and interpretation. Recipients only need
+a browser.
 
 Use `criterion compare baseline.json candidate.json` to compare saved timing and
 memory runs across branches, compiler versions or releases. Inputs may be
@@ -98,7 +98,8 @@ or `--help` for its options. Value options accept `--option=value`, the last
 value wins for a repeated single-value option, and repeatable options such as
 `--filter` accumulate. For commands with positional paths, put `--` before
 paths that begin with a dash. Usage errors exit with status 64. Execution and
-publication failures exit with status 1.
+publication failures exit with status 1. Compare with budgets uses the
+[gate exit statuses](Sources/CriterionTool/CriterionTool.docc/GatingRegressions.md#handle-verdicts-and-publish-evidence).
 
 ## Shell completion
 

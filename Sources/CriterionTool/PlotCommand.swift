@@ -68,7 +68,7 @@ struct PlotCommand: ParsableCommand {
     @Option(help: "Artifact format. HTML bundles each plot. Spec exports use no renderer.")
     var format: Format = .svg
 
-    @Option(help: "Path to vl-convert 1.9.0. By default, search PATH.")
+    @Option(help: "Path to vl-convert 1.9.x. By default, use the first vl-convert on PATH.")
     var renderer: String?
 
     func validate() throws {
@@ -142,12 +142,11 @@ private func generatePlots(_ options: PlotCommand) throws {
     let needsRenderer = options.format != .spec && plots.contains { $0.specification != nil }
     let renderer: VLConvertRenderer?
     if needsRenderer {
-        guard let executable = VLConvertRenderer.locate(options.renderer) else {
-            throw BenchmarkPlotError(
-                "vl-convert not found; run scripts/install-vl-convert.sh and supply --renderer PATH, or use --format spec"
-            )
+        do {
+            renderer = try VLConvertRenderer.load(options.renderer)
+        } catch {
+            throw BenchmarkPlotError("\(error) Use --format spec to export without rendering.")
         }
-        renderer = try VLConvertRenderer(executable: executable)
     } else {
         renderer = nil
     }
@@ -195,7 +194,7 @@ private func generatePlots(_ options: PlotCommand) throws {
             "exportID": exportID,
             "source": sourceName,
             "format": options.format.rawValue,
-            "renderer": renderer == nil ? "not invoked" : "vl-convert " + VLConvertRenderer.version,
+            "renderer": renderer.map { "vl-convert \($0.version)" } ?? "not invoked",
             "vegaLiteVersion": VLConvertRenderer.vegaLiteVersion,
             "plots": entries,
         ]

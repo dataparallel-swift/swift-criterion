@@ -26,12 +26,14 @@ private func run(
     _ arguments: [String],
     status: Int32 = 0,
     directory: URL? = nil,
+    environment: [String: String] = [:],
     contains expected: [String] = []
 ) throws -> String {
     let process = Process()
     process.executableURL = executable
     process.arguments = arguments
     process.currentDirectoryURL = directory
+    process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, override in override }
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = pipe
@@ -176,6 +178,50 @@ private func checkComparison(
     )
     let charts = try chartPayload(html)
     try require(charts.count == 1 && charts[0]["kind"] as? String == "cross-run-comparison", "ratio chart missing")
+
+    let incompatibleDirectory = directory.appendingPathComponent("incompatible-renderer")
+    try FileManager.default.createDirectory(at: incompatibleDirectory, withIntermediateDirectories: false)
+    let incompatible = incompatibleDirectory.appendingPathComponent("vl-convert")
+    try Data("""
+    #!/bin/sh
+    echo 'vl-convert 1.9.1-rc.1'
+    echo 'renderer startup warning' >&2
+    """.utf8).write(to: incompatible)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: incompatible.path)
+    let rendererDirectory = URL(fileURLWithPath: renderer).deletingLastPathComponent().path
+    let shadowed = ["PATH": incompatibleDirectory.path + ":" + rendererDirectory]
+    let tables = directory.appendingPathComponent("comparison-tables.html")
+    let tableArgs = ["report", "--compare", baseline.path, candidate.path, "-o", tables.path]
+    let hint = "scripts/install-vl-convert.sh"
+    try run(
+        executable, tableArgs, environment: shadowed,
+        contains: ["warning: timing chart omitted", incompatible.path, "vl-convert 1.9.1-rc.1", hint, "--renderer"]
+    )
+    let tableHTML = try String(contentsOf: tables, encoding: .utf8)
+    try require(
+        tableHTML.contains("Timing chart omitted") && tableHTML.contains("--renderer /path/to/vl-convert")
+            && tableHTML.contains("Baseline time/op") && !tableHTML.contains("window.vegaEmbed=")
+            && tableHTML.contains(original.base64EncodedString())
+            && tableHTML.contains(candidateData.base64EncodedString()),
+        "renderer fallback lost its tables, inputs, or instructions"
+    )
+    try run(
+        executable, tableArgs + ["--force"], environment: ["PATH": directory.path],
+        contains: ["warning: timing chart omitted", "vl-convert 1.9.x not found on PATH", hint]
+    )
+    try run(
+        executable, tableArgs + ["--force", "--renderer=\(incompatible.path)"], status: 1,
+        contains: ["criterion report:", incompatible.path, "vl-convert 1.9.1-rc.1", "renderer startup warning", hint]
+    )
+    try require(String(contentsOf: tables, encoding: .utf8) == tableHTML, "invalid explicit renderer replaced report")
+    try run(executable, tableArgs + ["--force", "--renderer=\(renderer)"], environment: shadowed)
+    let charted = try String(contentsOf: tables, encoding: .utf8)
+    let version = try run(URL(fileURLWithPath: renderer), ["--version"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    try require(
+        !charted.contains("Timing chart omitted") && charted.contains("Charts: \(version)"),
+        "renderer override failed or did not record the selected version"
+    )
+
     let specification = directory.appendingPathComponent("comparison.vl.json")
     let svg = directory.appendingPathComponent("comparison.svg")
     try JSONSerialization.data(withJSONObject: charts[0]["spec"] as! [String: Any]).write(to: specification)

@@ -16,8 +16,8 @@ executable under `.build/tools/`. It requires curl, unzip and a SHA-256 utility;
 no Rust, Node or Python installation is required. An already downloaded matching
 archive can be supplied with `VL_CONVERT_ARCHIVE=/path/to/release.zip`.
 
-The package adapter checks the renderer version and explicitly selects bundled
-Vega-Lite 6.1. The schema URL alone does not select the compiler version.
+The package adapter accepts stable 1.9.x releases and explicitly selects
+bundled Vega-Lite 6.1. The schema URL alone does not select the compiler version.
 It also supplies an empty renderer configuration instead of reading the user's
 global config. The charts use Liberation Sans, bundled in the renderer under the
 SIL Open Font License. SVG/browser font selection can still differ across viewers;
@@ -47,11 +47,11 @@ scripts/run-plot.sh timing.json editable-plots --format spec
 scripts/check-plots.sh
 ```
 
-The wrapper builds the release plotting executable and selects the locally
-installed renderer, unless `--renderer` is supplied. No renderer is needed for
-specification-only exports. The integration check requires the installed Linux
-renderer and exercises actual rendering, selection, invalid input, output
-preservation and renderer failure. Release unit tests cover numerical plot data.
+The wrapper builds the release plotting executable and puts the locally
+installed renderer first on `PATH`. Use `--renderer` to override that choice.
+Specification-only exports need no renderer. The integration check requires the
+installed Linux renderer and exercises rendering, selection, invalid input,
+output preservation and renderer failure. Release unit tests cover numerical plot data.
 Rendering uses inline data and works without network access after installation.
 
 ## Internal boundary
@@ -76,7 +76,7 @@ scripts/check-reports.sh
 The [public composition guide](../Sources/CriterionTool/CriterionTool.docc/ComposingReports.md)
 owns CLI usage and grouping semantics. `report` handles input selection,
 manifest-relative paths and atomic no-overwrite publication. `BenchmarkReport`
-owns HTML composition. It calls the pinned converter once with a fixed inline
+owns HTML composition. It calls the selected converter once with a fixed inline
 specification, verifies the known HTML wrapper and extracts its bundled runtime.
 All charts share this runtime and render when they scroll into view or their
 section expands; no per-chart iframe or independent runtime copy is needed.

@@ -22,18 +22,29 @@ func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
 }
 
 @discardableResult
-func run(_ executable: URL, _ arguments: [String], status: Int32 = 0, directory: URL? = nil) throws -> String {
+func run(
+    _ executable: URL,
+    _ arguments: [String],
+    status: Int32 = 0,
+    directory: URL? = nil,
+    environment: [String: String] = [:]
+) throws -> String {
     let process = Process()
     process.executableURL = executable
     process.arguments = arguments
     process.currentDirectoryURL = directory
+    process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, override in override }
     let pipe = Pipe()
     process.standardOutput = pipe
+    process.standardError = pipe
     try process.run()
-    let output = pipe.fileHandleForReading.readDataToEndOfFile()
+    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
-    try require(process.terminationStatus == status, "unexpected exit \(process.terminationStatus) for \(arguments)")
-    return String(decoding: output, as: UTF8.self)
+    try require(
+        process.terminationStatus == status,
+        "unexpected exit \(process.terminationStatus) for \(arguments)\n\(output)"
+    )
+    return output
 }
 
 func json(_ url: URL) throws -> [String: Any] {
@@ -110,12 +121,26 @@ func main() throws {
     }
 
     let input = fixtureRoot.appendingPathComponent("available.json").path
+    let patchRenderer = scratch.appendingPathComponent("vl-convert")
+    try Data("""
+    #!/bin/sh
+    if [ "$1" = --version ]; then
+        echo 'renderer startup warning' >&2
+        echo 'vl-convert 1.9.7'
+        exit 0
+    fi
+    exec "$CRITERION_TEST_RENDERER" "$@"
+    """.utf8).write(to: patchRenderer)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: patchRenderer.path)
     let html = scratch.appendingPathComponent("html")
-    try run(
+    let htmlOutput = try run(
         executable,
-        ["plot", input, html.path, "--kind", "order", "--occurrence", "1", "--format", "html", "--renderer", renderer.path]
+        ["plot", input, html.path, "--kind", "order", "--occurrence", "1", "--format", "html"],
+        environment: ["PATH": scratch.path, "CRITERION_TEST_RENDERER": renderer.path]
     )
+    try require(!htmlOutput.contains("renderer startup warning"), "successful version probe printed stderr")
     let htmlManifest = try json(manifest(html))
+    try require(htmlManifest["renderer"] as? String == "vl-convert 1.9.7", "patch version missing from manifest")
     let htmlPlots = htmlManifest["plots"] as! [[String: Any]]
     try require(htmlPlots.count == 1, "occurrence selection failed")
     let htmlText = try String(
@@ -135,6 +160,7 @@ func main() throws {
             "--format",
             "svg",
             "--format=spec",
+            "--renderer=/no-such-renderer",
             "--filter",
             "baseline",
             "--filter=contender",
@@ -145,6 +171,7 @@ func main() throws {
     )
     let specManifest = try json(manifest(specs))
     try require((specManifest["plots"] as! [[String: Any]]).count == 2, "OR filtering failed")
+    try require(specManifest["renderer"] as? String == "not invoked", "spec export invoked the renderer")
 
     let unsupported = scratch.appendingPathComponent("unsupported")
     try run(executable, ["plot", input, unsupported.path, "--occurrence", "3", "--renderer", "/no-such-renderer"])
@@ -178,6 +205,16 @@ func main() throws {
     try run(executable, ["plot", input, "/proc", "--format", "spec"], status: 1)
 
     let missing = scratch.appendingPathComponent("missing")
+    let unavailableRenderer = scratch.appendingPathComponent("missing-renderer")
+    let unavailable = try run(
+        executable, ["plot", input, missing.path, "--renderer=\(unavailableRenderer.path)"], status: 1
+    )
+    try require(
+        [unavailableRenderer.path, "could not run --version", "scripts/install-vl-convert.sh", "--format spec"]
+            .allSatisfy(unavailable.contains),
+        "renderer launch failure omitted recovery instructions"
+    )
+    try require(!FileManager.default.fileExists(atPath: missing.path), "unavailable renderer created output")
     let invalidInvocations: [([String], Int32)] = [
         (["--kind", "bad"], 64),
         (["--format", "bad"], 64),

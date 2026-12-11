@@ -33,10 +33,13 @@ swift run -c release criterion report --compare baseline.json candidate.json \
 
 The terminal command needs only the two files. Run `criterion compare --help`
 to see its usage. Put `--` before the two paths if either starts with a dash.
-The HTML report includes download links to both and renders a ratio chart if
-the pinned `vl-convert` is available on `PATH` or supplied with `--renderer`.
-Timing comparison requires two complete collections. To inspect recovered
-timing evidence, use `criterion report` without `--compare`.
+The HTML report includes download links to both files. When a ratio chart is
+possible, it uses the renderer configured as described in <doc:ComposingReports>.
+If the renderer discovered on `PATH` is missing or incompatible, the command
+saves the tables and warns on stderr and in the report. Download both inputs
+from the report to regenerate it with charts. An unusable explicit `--renderer`
+path is an error. Timing comparison requires two complete collections. To
+inspect recovered timing evidence, use `criterion report` without `--compare`.
 
 A speedup of `1.25×` means the baseline took 1.25 times as long per operation
 as the candidate. For each repeated run, the point estimate uses the median

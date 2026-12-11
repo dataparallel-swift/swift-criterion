@@ -45,7 +45,7 @@ enum BenchmarkReport {
     /// - Parameters:
     ///   - groups: Nonempty presentation groups, in caller order.
     ///   - title: Nonblank report title.
-    ///   - renderer: Pinned converter, required only when any chart is available.
+    ///   - renderer: Compatible converter, required only when any chart is available.
     /// - Returns: Offline HTML with one bundled runtime and no external resources.
     /// - Throws: Invalid composition, plot preparation or renderer failures.
     static func html(
@@ -92,7 +92,7 @@ enum BenchmarkReport {
 
     /// Compares each measurement kind shared by the two sources and embeds both
     /// original inputs. When a kind exists on only one side, the report names it.
-    /// Provide a renderer to add an offline interactive chart for timing ratios.
+    /// Load a renderer to add an offline interactive chart when timing ratios exist.
     ///
     /// With a budget, the report also presents the regression gate verdict.
     /// An absent measurement kind without a budget, invalid evidence, or renderer failures throw.
@@ -100,8 +100,8 @@ enum BenchmarkReport {
         baseline: BenchmarkReportSource,
         candidate: BenchmarkReportSource,
         title: String? = nil,
-        renderer: VLConvertRenderer? = nil,
-        budgets: ComparisonBudgets? = nil
+        budgets: ComparisonBudgets? = nil,
+        loadRenderer: () throws -> VLConvertRenderer? = { nil }
     ) throws -> Data {
         var builder = ReportBuilder()
         let budgets = budgets.flatMap { $0.isEnabled ? $0 : nil }
@@ -110,6 +110,11 @@ enum BenchmarkReport {
             baseline: baseline, candidate: candidate, allowMissingEvidence: budgets != nil,
             timingGate: budgets?.maxSlowdownPercent != nil
         )
+        let canChart = comparison.sections.contains { section in
+            guard case let .timing(_, _, timing) = section else { return false }
+            return timing.rows.contains { $0.ratio != nil }
+        }
+        let renderer = canChart ? try loadRenderer() : nil
         let combined = comparison.sections.count == 2
         if let budgets {
             builder.gate(GateVerdict(
@@ -134,6 +139,15 @@ enum BenchmarkReport {
                     notices: timing.notices,
                     includeDownloads: index == 0
                 )
+                if canChart, renderer == nil {
+                    builder.body += """
+                    <aside class="comparison-warning"><strong>Timing chart omitted.</strong>
+                    Install vl-convert 1.9.x and download the baseline and candidate JSON above.
+                    Regenerate the report with <code>criterion report --compare baseline-source.json
+                    candidate-source.json -o comparison.html --renderer /path/to/vl-convert</code>.
+                    Include any original budget flags to reproduce the gate verdict.</aside>
+                    """
+                }
                 builder.crossRun(timing, plot: renderer != nil)
                 try builder.endComparison(a.provenance, b.provenance)
             case let .memory(a, b, memory):
@@ -174,15 +188,14 @@ enum BenchmarkReport {
         footer: String? = nil
     ) throws -> Data {
         var runtime = ""
+        var chartCredit = ""
         if !builder.charts.isEmpty {
             guard let renderer else {
                 throw BenchmarkPlotError("a vl-convert renderer is required for interactive timing charts")
             }
             runtime = try "<script>\(renderer.browserRuntime())</script>"
+            chartCredit = " Charts: vl-convert \(renderer.version), Vega-Lite \(VLConvertRenderer.vegaLiteVersion)."
         }
-        let chartCredit = builder.charts.isEmpty
-            ? ""
-            : " Charts: vl-convert \(VLConvertRenderer.version), Vega-Lite \(VLConvertRenderer.vegaLiteVersion)."
         let payload = try scriptJSON(builder.charts)
         let html = """
         <!doctype html><html lang="en"><head><meta charset="utf-8">

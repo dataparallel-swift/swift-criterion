@@ -92,7 +92,7 @@ new implementation, with no additional code copied from sibling projects.
 The prototype's Gaussian bandwidth policy and ECDF interpretation informed the
 `CriterionTool` preparation code. No SVG renderer, phase/topology model,
 campaign grouping or sibling executable is imported. Criterion delegates drawing
-to separately installed vl-convert 1.9.0 / Vega-Lite 6.1; generated specifications
+to separately installed vl-convert 1.9.x / Vega-Lite 6.1; generated specifications
 retain the source document's occurrence identity and statistical availability.
 Constant distributions now have an explicitly unavailable KDE rather than an
 invented positive scale. Residual/order preparation and external conversion are

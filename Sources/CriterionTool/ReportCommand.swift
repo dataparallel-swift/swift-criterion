@@ -71,7 +71,8 @@ struct ReportCommand: ParsableCommand {
     var manifest: String?
 
     @Option(help: """
-    Path to vl-convert 1.9.0 for charts. By default, search PATH. Comparison tables can render without it.
+    Path to vl-convert 1.9.x for charts. By default, use the first vl-convert on PATH.
+    Comparison tables can render without it.
     """)
     var renderer: String?
 
@@ -141,22 +142,23 @@ private func generateReport(_ options: ReportCommand) throws {
     let html: Data
     if options.compare {
         let sources = try options.positionalSources()
-        let renderer = sources.allSatisfy(\.needsRenderer)
-            ? try VLConvertRenderer.locate(options.renderer).map { try VLConvertRenderer(executable: $0) }
-            : nil
         html = try BenchmarkReport.html(
             baseline: sources[0],
             candidate: sources[1],
             title: options.title,
-            renderer: renderer,
             budgets: options.budgets
-        )
+        ) {
+            do {
+                return try VLConvertRenderer.load(options.renderer)
+            } catch where options.renderer == nil {
+                FileHandle.standardError.write(Data("warning: timing chart omitted. \(error)\n".utf8))
+                return nil
+            }
+        }
     } else {
         let groups = try options.groups()
         let needsRenderer = groups.contains { $0.sources.contains { $0.needsRenderer } }
-        let renderer = needsRenderer
-            ? try VLConvertRenderer.locate(options.renderer).map { try VLConvertRenderer(executable: $0) }
-            : nil
+        let renderer = needsRenderer ? try VLConvertRenderer.load(options.renderer) : nil
         html = try BenchmarkReport.html(groups: groups, title: options.title ?? "Criterion report", renderer: renderer)
     }
     try BenchmarkFilePublication.write(html, to: output, overwrite: options.overwrite)

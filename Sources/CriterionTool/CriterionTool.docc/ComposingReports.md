@@ -10,9 +10,11 @@ a change in the ratio across rounds independently of the member timings.
 ## Generate a report
 
 Build the `criterion` executable with `swift build -c release --product criterion`.
-Download [vl-convert 1.9.0](https://github.com/vega/vl-convert/releases/tag/v1.9.0)
-for your platform. You can also run `scripts/install-vl-convert.sh` from the
-Criterion checkout. Pass the renderer's path when generating the report.
+Charts require a stable `vl-convert` 1.9.x release. Download the tested
+[vl-convert 1.9.0](https://github.com/vega/vl-convert/releases/tag/v1.9.0) for your
+platform or run `scripts/install-vl-convert.sh` from a Criterion checkout.
+The command uses the first `vl-convert` on `PATH`. Pass `--renderer` to select
+a particular executable.
 
 ```sh
 criterion report timing.json memory.json -o report.html \
@@ -41,9 +43,9 @@ comparison. Expand the within-process section to inspect a worker's samples,
 fit, interval and plots. `criterion plot` exports these diagnostics separately
 for every worker pass.
 
-The converter is needed during generation when timing charts are available.
-Reports with only memory, process diagnostics or unsupported timing need no converter. Rendering
-uses the same enlarged hover targets and specifications as <doc:PlottingResults>.
+Reports with only memory, process diagnostics or unsupported timing skip the
+converter. Rendering uses the same enlarged hover targets and specifications as
+<doc:PlottingResults>.
 
 ## Save timing and memory in one JSON file
 
