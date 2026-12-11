@@ -107,10 +107,13 @@ let comparisons: [BenchmarkComparison] = if ProcessInfo.processInfo.environment[
 
 let suite = try BenchmarkSuite(benchmarks: [first, later, gpu], comparisons: comparisons)
 
-func contextSuite(isolation: isolated (any Actor)?) throws -> BenchmarkSuite {
+/// Swift 6.2 can emit two isolated parameters for the async benchmark's setup
+/// closure when it captures an isolated actor. The fixture uses a plain actor
+/// reference to verify placement.
+func contextSuite(expectedActor: (any Actor)?) throws -> BenchmarkSuite {
     func checkContext() {
-        if let isolation {
-            isolation.preconditionIsolated()
+        if let expectedActor {
+            expectedActor.preconditionIsolated()
         } else {
             precondition(!Thread.isMainThread)
         }
@@ -146,11 +149,11 @@ func contextSuite(isolation: isolated (any Actor)?) throws -> BenchmarkSuite {
 }
 
 @concurrent func runConcurrentContext() async throws {
-    try await BenchmarkCommand.main(contextSuite(isolation: nil), isolation: nil)
+    try await BenchmarkCommand.main(contextSuite(expectedActor: nil), isolation: nil)
 }
 
 switch ProcessInfo.processInfo.environment["CRITERION_CONTEXT"] {
-case "main": try await BenchmarkCommand.main(contextSuite(isolation: MainActor.shared))
+case "main": try await BenchmarkCommand.main(contextSuite(expectedActor: MainActor.shared))
 case "concurrent": try await runConcurrentContext()
 default:
     await BenchmarkCommand.main({

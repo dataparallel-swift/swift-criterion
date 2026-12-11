@@ -9,9 +9,10 @@ matched-round suite collection and standalone command-line execution.
 ## Compiler compatibility
 
 The minimum supported compiler is Swift 6.2, in Swift 6 language mode. Validate
-changes with Linux Swift 6.2.0 and 6.3.3, and native Apple Swift 6.2.1 on macOS.
-The default Linux image remains pinned to 6.3.3. Use explicit patch versions and
-separate build/artifact directories when checking compiler compatibility:
+changes on Linux with Swift 6.2.0 and 6.3.3, and use the compiler and SDK pairs
+in [Native macOS](#native-macos) for native compatibility checks. The default
+Linux image is pinned to 6.3.3. Give each compiler its own scratch directory
+for `swift test` and its own output directory for the code-generation check.
 
 ```sh
 scripts/run-linux.sh --swift 6.2.0 --scratch-path .build/linux/swift-6.2.0 -- scripts/test-linux.sh
@@ -86,8 +87,28 @@ swift build --configuration release --scratch-path .build/macos/release
 swift test --configuration release --scratch-path .build/macos/release
 ```
 
-Use a separate scratch directory from Linux. The `build-linux.sh` and
-`test-linux.sh` entry points always select Linux, even on a macOS host.
+Swiftly selects the Swift toolchain. SwiftPM usually finds the SDK with
+`xcrun --sdk macosx --show-sdk-path`, using the active Xcode or Command Line
+Tools installation. If that SDK is newer than the compiler can read, select
+an installed compatible SDK with `SDKROOT`, or set `DEVELOPER_DIR` to the
+developer directory of an older Xcode installation. Use Swift 6.2.4 with the
+macOS 26.0 SDK and Swift 6.3.3 with the macOS 26.5 SDK for the older native
+checks. An `unknown argument: '-target-arch-variant'` error with either compiler
+and SDK 27.2 indicates this mismatch.
+
+For example, point `SDKROOT` at the installed 26.0 SDK when testing Swift
+6.2.4. The environment also applies to the fixtures' subprocess builds.
+
+```sh
+sdk=/path/to/MacOSX26.0.sdk
+SDKROOT="$sdk" swiftly run +6.2.4 swift test --configuration release \
+  --scratch-path .build/macos/swift-6.2.4-sdk26.0
+SDKROOT="$sdk" swiftly run +6.2.4 scripts/check-memory-integration.sh --native
+```
+
+Give each native compiler and SDK pair its own `--scratch-path` for
+`swift build` and `swift test`. The `build-linux.sh` and `test-linux.sh` entry
+points always select Linux, even on a macOS host.
 
 ## Optimizer probes
 
