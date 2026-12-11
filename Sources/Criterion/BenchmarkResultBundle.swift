@@ -14,55 +14,93 @@
 
 import Foundation
 
-/// The schema-1 wrapper shared by collection and the saved evidence tools.
-package struct BenchmarkResultBundle: Codable {
+/// Timing and memory evidence saved together in one result bundle.
+public struct BenchmarkResultBundle: Equatable, Sendable {
     package static let documentKind = "criterion-bundle"
 
-    private let kind = BenchmarkResultBundle.documentKind
-    private let schemaVersion = 1
-    package let timing: BenchmarkDocument
-    package let memory: MemoryDocument
+    private let payload: Payload
+
+    /// The standalone timing document, including its own provenance.
+    public var timing: BenchmarkDocument {
+        payload.timing
+    }
+
+    /// The memory document, which may contain a validated incomplete collection.
+    public var memory: MemoryDocument {
+        payload.memory
+    }
+
+    /// Reads and validates a timing and memory bundle from a file URL.
+    ///
+    /// - Throws: A file-reading error, `DecodingError` for malformed JSON or envelope fields,
+    ///   or ``BenchmarkDocumentError`` for an unsupported bundle or invalid embedded evidence.
+    public static func read(from url: URL) throws -> Self {
+        try decode(Data(contentsOf: url))
+    }
+
+    /// Checks the bundle kind and schema version and validates both embedded documents.
+    ///
+    /// - Throws: `DecodingError` for malformed JSON or envelope fields, or
+    ///   ``BenchmarkDocumentError`` for an unsupported bundle or invalid embedded evidence.
+    public static func decode(_ data: Data) throws -> Self {
+        try Self(payload: JSONDecoder().decode(Payload.self, from: data))
+    }
 
     package init(timing: BenchmarkDocument, memory: MemoryDocument) {
-        self.timing = timing
-        self.memory = memory
+        payload = Payload(timing: timing, memory: memory)
     }
 
-    private struct Header: Decodable { let kind: String? }
-
-    private struct InvalidBundle: Error, CustomStringConvertible {
-        let description: String
-    }
-
-    private enum CodingKeys: CodingKey { case kind, schemaVersion, timing, memory }
-
-    package init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        guard try container.decode(String.self, forKey: .kind) == kind else {
-            throw InvalidBundle(description: "expected a result bundle")
-        }
-        let version = try container.decode(Int.self, forKey: .schemaVersion)
-        guard version == schemaVersion else {
-            throw InvalidBundle(description: "unsupported result bundle schema version: \(version)")
-        }
-        do {
-            guard try container.decode(Header.self, forKey: .timing).kind == nil else {
-                throw InvalidBundle(description: "expected a standalone timing document")
-            }
-            timing = try container.decode(BenchmarkDocument.self, forKey: .timing)
-        } catch {
-            throw InvalidBundle(description: "invalid timing document in result bundle: \(error)")
-        }
-        do {
-            memory = try container.decode(MemoryDocument.self, forKey: .memory)
-        } catch {
-            throw InvalidBundle(description: "invalid memory document in result bundle: \(error)")
-        }
+    private init(payload: Payload) {
+        self.payload = payload
     }
 
     package func json() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(self)
+        return try encoder.encode(payload)
+    }
+
+    private struct Payload: Codable, Equatable, Sendable {
+        let kind = BenchmarkResultBundle.documentKind
+        let schemaVersion = 1
+        let timing: BenchmarkDocument
+        let memory: MemoryDocument
+
+        init(timing: BenchmarkDocument, memory: MemoryDocument) {
+            self.timing = timing
+            self.memory = memory
+        }
+
+        private enum CodingKeys: CodingKey { case kind, schemaVersion, timing, memory }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let detectedKind = try container.decodeIfPresent(String.self, forKey: .kind)
+            try requireDocument(detectedKind == kind, "expected a result bundle")
+            let version = try container.decode(Int.self, forKey: .schemaVersion)
+            try requireDocument(version == schemaVersion, "unsupported result bundle schema version: \(version)")
+            let standaloneTiming: BenchmarkDocument?
+            do {
+                let header = try container.decode(BenchmarkResultFile.Header.self, forKey: .timing)
+                standaloneTiming = if header.kind == nil {
+                    try container.decode(BenchmarkDocument.self, forKey: .timing)
+                } else {
+                    nil
+                }
+            } catch {
+                throw BenchmarkDocumentError.invalid("invalid timing document in result bundle: \(error)")
+            }
+            guard let standaloneTiming else {
+                throw BenchmarkDocumentError.invalid(
+                    "invalid timing document in result bundle: expected a standalone timing document"
+                )
+            }
+            timing = standaloneTiming
+            do {
+                memory = try container.decode(MemoryDocument.self, forKey: .memory)
+            } catch {
+                throw BenchmarkDocumentError.invalid("invalid memory document in result bundle: \(error)")
+            }
+        }
     }
 }

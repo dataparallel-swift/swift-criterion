@@ -682,7 +682,7 @@ func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
     try #require(combined.status == 0, "Combined comparison failed: \(combined.output)")
     let data = try Data(contentsOf: combinedOutput)
     _ = try BenchmarkReportSource(name: "combined.json", data: data)
-    let bundle = try JSONDecoder().decode(BenchmarkResultBundle.self, from: data)
+    let bundle = try BenchmarkResultBundle.decode(data)
     #expect(bundle.timing.benchmarks.map(\.name) == members.map(\.name))
     #expect(bundle.timing.comparisons.first?.rounds.count == 5)
     #expect(bundle.memory.records.map(\.descriptor.name) == members.map(\.name))

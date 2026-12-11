@@ -222,7 +222,15 @@ public struct BenchmarkDocument: Codable, Sendable, Equatable {
     ///   or ``BenchmarkDocumentError`` for unsupported or inconsistent evidence.
     ///   Older schemas are rejected without migration.
     public static func read(from url: URL) throws -> Self {
-        try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        try decode(Data(contentsOf: url))
+    }
+
+    /// Decodes standalone timing JSON with the same validation as ``read(from:)``.
+    ///
+    /// - Throws: `DecodingError` for malformed JSON or fields, or
+    ///   ``BenchmarkDocumentError`` for unsupported or inconsistent evidence.
+    public static func decode(_ data: Data) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: data)
     }
 
     /// Publishes the document, optionally replacing an existing regular file.

@@ -238,6 +238,8 @@ public struct MemoryRunFailure: Sendable, Equatable, Codable {
 /// completed or were declared unsupported. Incomplete documents retain a completed
 /// prefix and the failed occurrence, never a partial worker measurement.
 public struct MemoryDocument: Sendable, Equatable, Codable {
+    package static let documentKind = "criterion-memory"
+
     /// Whether all selected occurrences completed or a worker aborted the run.
     public enum Status: String, Sendable, Codable { case complete, incomplete }
     /// Memory schema version, currently 1; separate from timing schema versions.
@@ -269,7 +271,7 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
         provenance: BenchmarkProvenance
     ) throws {
         schemaVersion = 1
-        kind = "criterion-memory"
+        kind = Self.documentKind
         method = "fixedCount-allProcessThreads-observeRelease-splitRSS-v1"
         status = failure == nil ? .complete : .incomplete
         self.configuration = configuration
@@ -297,7 +299,7 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
         let p = try Payload(from: decoder)
         try memoryRequire(
             p.schemaVersion == 1
-                && p.kind == "criterion-memory"
+                && p.kind == Self.documentKind
                 && p.method == "fixedCount-allProcessThreads-observeRelease-splitRSS-v1",
             "unsupported memory schema or collection method"
         )
@@ -322,8 +324,19 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
     }
 
     /// Decodes and validates supported schema/method, metric encoding and evidence.
+    ///
+    /// - Throws: `DecodingError` for malformed JSON or fields,
+    ///   ``MemoryBenchmarkError`` for unsupported or inconsistent memory evidence,
+    ///   or ``BenchmarkDocumentError`` for invalid provenance.
     public static func decode(_ data: Data) throws -> Self {
         try JSONDecoder().decode(Self.self, from: data)
+    }
+
+    /// Reads and validates a standalone memory document from a file URL.
+    ///
+    /// - Throws: A file-reading error, or one of the errors from ``decode(_:)``.
+    public static func read(from url: URL) throws -> Self {
+        try decode(Data(contentsOf: url))
     }
 
     /// Checks a destination before running workers; it is not reserved.

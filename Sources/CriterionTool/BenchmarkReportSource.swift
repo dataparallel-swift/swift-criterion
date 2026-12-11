@@ -30,44 +30,42 @@ struct BenchmarkReportSource: Sendable {
     init(name: String, data: Data) throws {
         try reportLabel(name)
         let decoder = JSONDecoder()
-        let header = try decoder.decode(Header.self, from: data)
-        diagnostics = switch header.kind {
-        case BenchmarkDiagnosticDocument.documentKind:
-            try [decoder.decode(BenchmarkDiagnosticDocument.self, from: data)]
-        case BenchmarkDiagnosticBundle.documentKind:
-            try decoder.decode(BenchmarkDiagnosticBundle.self, from: data).profiles
-        default:
-            []
-        }
+        let header = try decoder.decode(BenchmarkResultFile.Header.self, from: data)
         switch header.kind {
-        case BenchmarkDiagnosticDocument.documentKind, BenchmarkDiagnosticBundle.documentKind:
+        case BenchmarkDiagnosticDocument.documentKind:
+            diagnostics = try [decoder.decode(BenchmarkDiagnosticDocument.self, from: data)]
+            timingRecovery = nil
             timing = nil
             memory = nil
+        case BenchmarkDiagnosticBundle.documentKind:
+            diagnostics = try decoder.decode(BenchmarkDiagnosticBundle.self, from: data).profiles
             timingRecovery = nil
-        case nil:
-            timing = try decoder.decode(BenchmarkDocument.self, from: data)
+            timing = nil
             memory = nil
-            timingRecovery = nil
         case BenchmarkTimingRecovery.documentKind:
+            diagnostics = []
             let recovery = try decoder.decode(BenchmarkTimingRecovery.self, from: data)
+            timingRecovery = recovery
             timing = recovery.evidence
             memory = nil
-            timingRecovery = recovery
-        case "criterion-memory":
-            timing = nil
-            memory = try MemoryDocument.decode(data)
+        default:
+            diagnostics = []
             timingRecovery = nil
-        case BenchmarkResultBundle.documentKind:
             do {
-                let bundle = try decoder.decode(BenchmarkResultBundle.self, from: data)
-                timing = bundle.timing
-                memory = bundle.memory
-                timingRecovery = nil
+                switch try BenchmarkResultFile.decode(data, header: header) {
+                case let .timing(document):
+                    timing = document
+                    memory = nil
+                case let .memory(document):
+                    timing = nil
+                    memory = document
+                case let .bundle(bundle):
+                    timing = bundle.timing
+                    memory = bundle.memory
+                }
             } catch {
                 throw BenchmarkPlotError(String(describing: error))
             }
-        case let kind?:
-            throw BenchmarkPlotError("unknown report document kind: \(kind)")
         }
         self.name = name
         self.data = data
@@ -88,8 +86,6 @@ struct BenchmarkReportSource: Sendable {
     var needsRenderer: Bool {
         timing?.benchmarks.contains { $0.result != nil } ?? false
     }
-
-    private struct Header: Decodable { let kind: String? }
 }
 
 /// Selects shared measurement kinds and evaluates each using its own comparison rules.
