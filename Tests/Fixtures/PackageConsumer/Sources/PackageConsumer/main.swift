@@ -16,6 +16,44 @@ import Criterion
 import CriterionCLI
 import Foundation
 
+func checkResultFiles(_ paths: [String]) throws {
+    precondition(paths.count == 3)
+    let timingURL = URL(fileURLWithPath: paths[0])
+    let memoryURL = URL(fileURLWithPath: paths[1])
+    let bundleURL = URL(fileURLWithPath: paths[2])
+    let timingData = try Data(contentsOf: timingURL)
+    let memoryData = try Data(contentsOf: memoryURL)
+    let bundleData = try Data(contentsOf: bundleURL)
+
+    let timing = try BenchmarkDocument.read(from: timingURL)
+    let memory = try MemoryDocument.read(from: memoryURL)
+    let bundle = try BenchmarkResultBundle.read(from: bundleURL)
+    precondition(timing.benchmarks.map(\.name) == ["first", "later", "gpu"])
+    precondition(memory.status == .complete && memory.records.map(\.descriptor.name) == ["first"])
+    precondition(bundle.timing.benchmarks.map(\.name) == ["first"])
+    precondition(bundle.memory.status == .complete && bundle.memory.records.map(\.descriptor.name) == ["first"])
+
+    let decodedTiming = try BenchmarkDocument.decode(timingData)
+    let decodedMemory = try MemoryDocument.decode(memoryData)
+    let decodedBundle = try BenchmarkResultBundle.decode(bundleData)
+    precondition(timing == decodedTiming && memory == decodedMemory && bundle == decodedBundle)
+    for (url, data, expected) in [
+        (timingURL, timingData, BenchmarkResultFile.timing(timing)),
+        (memoryURL, memoryData, BenchmarkResultFile.memory(memory)),
+        (bundleURL, bundleData, BenchmarkResultFile.bundle(bundle)),
+    ] {
+        let fromFile = try BenchmarkResultFile.read(from: url)
+        let fromData = try BenchmarkResultFile.decode(data)
+        precondition(fromFile == expected && fromData == expected)
+    }
+}
+
+if CommandLine.arguments.count > 1 {
+    try checkResultFiles(Array(CommandLine.arguments.dropFirst()))
+    print("Validated timing, memory and bundled results")
+    exit(0)
+}
+
 let configuration = try BenchmarkConfiguration(
     samples: 4,
     targetSampleNanoseconds: 1,

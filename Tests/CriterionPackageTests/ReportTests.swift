@@ -685,11 +685,60 @@ func savedMemoryComparisonSummarizesSharedLimitations(_ count: Int) throws {
         var object = valid
         object[invalid.key] = invalid.value
         let data = try JSONSerialization.data(withJSONObject: object)
+        let bundleError = #expect(throws: BenchmarkDocumentError.self) {
+            try BenchmarkResultBundle.decode(data)
+        }
+        let resultError = #expect(throws: BenchmarkDocumentError.self) {
+            try BenchmarkResultFile.decode(data)
+        }
         let error = #expect(throws: BenchmarkPlotError.self) {
             try BenchmarkReportSource(name: "run.json", data: data)
         }
+        #expect(bundleError == resultError)
         for text in invalid.expected {
+            #expect(bundleError?.description.contains(text) == true, "\(invalid.key): \(text)")
             #expect(error?.description.contains(text) == true, "\(invalid.key): \(text)")
+        }
+    }
+}
+
+@Test func bundleReaderRetainsIncompleteMemoryEvidence() throws {
+    let timing = try unsupportedTiming()
+    let memory = try reportMemory(incomplete: true)
+    let data = try BenchmarkResultBundle(timing: timing, memory: memory).json()
+    guard case let .bundle(bundle) = try BenchmarkResultFile.decode(data) else {
+        Issue.record("expected a timing and memory bundle")
+        return
+    }
+
+    #expect(bundle.timing == timing)
+    #expect(bundle.memory == memory)
+    #expect(bundle.memory.status == .incomplete)
+}
+
+@Test func resultReadersRejectWrongDocumentKinds() throws {
+    let timing = try unsupportedTiming().json()
+    let memory = try reportMemory().json()
+    let expectedBundle = BenchmarkDocumentError.invalid("expected a result bundle")
+    for data in [timing, memory] {
+        #expect(throws: expectedBundle) { try BenchmarkResultBundle.decode(data) }
+    }
+    #expect(throws: DecodingError.self) { try BenchmarkResultFile.decode(Data("{".utf8)) }
+    let valid = try bundle(timing: timing, memory: memory)
+    for (kind, message) in [
+        ("unexpected", #"unknown result document kind: "unexpected""#),
+        ("criterion-diagnostics", #"unsupported document kind "criterion-diagnostics""#),
+        ("criterion-diagnostic-bundle", #"unsupported document kind "criterion-diagnostic-bundle""#),
+        ("criterion-timing-recovery", #"unsupported document kind "criterion-timing-recovery""#),
+    ] {
+        var object = valid
+        object["kind"] = kind
+        let data = try JSONSerialization.data(withJSONObject: object)
+        #expect(throws: expectedBundle) { try BenchmarkResultBundle.decode(data) }
+        let error = #expect(throws: BenchmarkDocumentError.self) { try BenchmarkResultFile.decode(data) }
+        #expect(error?.description.contains(message) == true)
+        if kind != "unexpected" {
+            #expect(error?.description.contains("criterion report") == true)
         }
     }
 }

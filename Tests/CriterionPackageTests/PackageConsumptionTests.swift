@@ -151,7 +151,8 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     let compiled = try invoke(build + ["--product", "CommandConsumer"])
     try #require(compiled.status == 0, "Command consumer build failed: \(compiled.output)")
     let bin = try invoke(build + ["--show-bin-path"])
-    let executable = bin.output.trimmingCharacters(in: .whitespacesAndNewlines) + "/CommandConsumer"
+    let binPath = bin.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    let executable = binPath + "/CommandConsumer"
     let timing = [executable, "--only-timing"]
 
     let listed = try invoke(timing + ["--list"], environment: ["CRITERION_FORBID_SETUP": "1"])
@@ -222,6 +223,21 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     #expect(document.processPolicy == .freshWorkers)
     let processIDs = Set(document.benchmarks.compactMap { $0.result?.identity.processID })
     #expect(processIDs.count == 2 && !processIDs.contains(document.provenance.identity.processID))
+
+    #if os(Linux)
+        let interposer = try invoke(build + ["--product", "CriterionMemoryInterposer"])
+        try #require(interposer.status == 0, "Command consumer interposer build failed: \(interposer.output)")
+    #endif
+    let memoryOutput = scratch.appendingPathComponent("memory.json")
+    let bundleOutput = scratch.appendingPathComponent("bundle.json")
+    let measurement = [executable, "--filter", "first", "--operations", "2"]
+    let memory = try invoke(measurement + ["--only-memory", "-o", memoryOutput.path])
+    try #require(memory.status == 0, "Memory collection failed: \(memory.output)")
+    let combined = try invoke(measurement + arguments.dropFirst() + ["-o", bundleOutput.path])
+    try #require(combined.status == 0, "Combined collection failed: \(combined.output)")
+    let reader = try invoke([binPath + "/PackageConsumer", output.path, memoryOutput.path, bundleOutput.path])
+    try #require(reader.status == 0, "External result reader failed: \(reader.output)")
+    #expect(reader.output.contains("Validated timing, memory and bundled results"))
 
     try verifyUnmatchedComparison(executable: executable, arguments: arguments, scratch: scratch)
 

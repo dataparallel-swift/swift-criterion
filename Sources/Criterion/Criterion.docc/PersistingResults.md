@@ -1,8 +1,42 @@
 # Persist benchmark results
 
-Add provenance to completed suite evidence and save a versioned document.
+Read saved timing and memory evidence, or attach provenance and publish a
+versioned timing document from a library run.
 
-## Run a suite
+## Read a saved result
+
+Use ``BenchmarkResultFile`` when you have a file from `--output` and the
+collection mode can vary. The default CLI run saves a bundle. Runs with
+`--only-timing` or `--only-memory` save a standalone document.
+
+```swift
+import Criterion
+import Foundation
+
+let url = URL(fileURLWithPath: "run.json")
+switch try BenchmarkResultFile.read(from: url) {
+case .timing(let timing):
+    print(timing.benchmarks.map(\.name))
+case .memory(let memory):
+    print(memory.records.map(\.descriptor.name))
+case .bundle(let bundle):
+    print(bundle.timing.benchmarks.map(\.name))
+    print(bundle.memory.records.map(\.descriptor.name))
+}
+```
+
+Use ``BenchmarkResultFile/decode(_:)`` if you already have the JSON as
+`Data`. When the format is known, ``BenchmarkDocument``,
+``MemoryDocument``, and ``BenchmarkResultBundle`` each provide the same
+`read(from:)` and `decode(_:)` entry points.
+
+Recovered memory evidence, whether standalone or bundled with complete timing,
+can have ``MemoryDocument/status`` set to `.incomplete`. Its records retain
+the completed prefix of the selection. Use `criterion report` to inspect
+incomplete timing envelopes or process diagnostics. For diagnostic automation,
+consume the JSON emitted by `--diagnostics`.
+
+## Run and save a suite
 
 Ordinary measurement accepts arrays. Use a suite when you want its complete
 unsupported/comparison records and timeline:
@@ -39,9 +73,8 @@ and set `toolchainSource: .buildStamp`.
 ``BenchmarkDocument/write(to:overwrite:)`` refuses an existing destination by
 default. Pass `overwrite: true` to atomically replace a regular file after encoding;
 symlinks and directories are rejected. Preflight never changes the old file, and
-failed publication preserves it. Both collector executables accept `--force`
-alongside `--output` for this policy. Read it with
-``BenchmarkDocument/read(from:)``. The reader replays the analysis to
+failed publication preserves it. For CLI collection, use `--force` alongside
+`--output`. The timing reader replays the analysis to
 validate the evidence and retains the stored diagnostics.
 Readers reject other schema versions explicitly; no implicit migration or name-based
 pairing occurs. Seeds and raw nanosecond values are decimal JSON strings, preserving

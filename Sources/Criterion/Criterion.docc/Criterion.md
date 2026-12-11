@@ -61,6 +61,8 @@ CriterionCLI supplies the standalone executable interface.
 ### Persist and compare evidence
 
 - <doc:PersistingResults>
+- ``BenchmarkResultFile``
+- ``BenchmarkResultBundle``
 - ``BenchmarkDocument``
 - ``BenchmarkDocumentError``
 - ``BenchmarkPublicationError``
