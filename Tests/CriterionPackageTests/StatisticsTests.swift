@@ -87,8 +87,13 @@ func unavailableFitsRetainRawDiagnostics() throws {
 
 @Test
 func regressionCentersLargeIntegerCoordinatesBeforeConversion() throws {
-    let elapsed = UInt64.max - 100
-    let samples = try observations((1 ... 5).map { ((1 << 53) - 10 + $0, elapsed + UInt64(5 * $0)) })
+    let iterationBase = (1 << 53) - 10
+    let elapsedBase = UInt64.max - 100
+    let samples = try observations((1 ... 5).map { offset in
+        let iterations = iterationBase + offset
+        let elapsed = elapsedBase + UInt64(offset) * 5
+        return (iterations, elapsed)
+    })
     let fit = try #require(BenchmarkStatistics.analyze(samples).regression.fit)
     #expect(fit.slopeNanoseconds == 5)
     #expect(fit.rSquared == 1)
