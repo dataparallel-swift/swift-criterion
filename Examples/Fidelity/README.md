@@ -55,6 +55,24 @@ registered concrete batch functions can also carry `ScalarOperation` or
 repetition loop to check indirect calls, and check the array path for uniqueness
 checks and release.
 
+### Check matched rounds
+
+After building the canaries, collect the matched dot products and their
+independently measured references from the same executable.
+
+```sh
+"$bin/CanaryTiming" --only-timing --filter matched/ --worker-repetitions 10 \
+  --target-ms 20 --samples 20 --resamples 300 --observe-environment -o matched.json
+```
+
+`matched/equal` pairs two 4,096-element dot products. `matched/double` measures
+a 4,096-element baseline against an 8,192-element contender. Each pair should
+share a worker and record a complete round per sample. Compare the equal-work
+ratio with 1 and the doubled-work ratio with the ratio of the two independent
+reference medians. Ratios divide baseline by contender, so doubled work
+should produce a value near 0.5. Use the worker ranges and the recorded first
+batch thread roles when interpreting differences.
+
 ## Run the full experiment
 
 ```sh

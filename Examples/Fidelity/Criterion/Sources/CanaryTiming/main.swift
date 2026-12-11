@@ -50,12 +50,33 @@ func canarySuite() throws -> BenchmarkSuite {
     case "after": [predecessor, churn]
     case let value?: fatalError("unrecognized FIDELITY_CHURN_ORDER: \(value)")
     }
-    return try BenchmarkSuite(benchmarks: ordered + [
+    let benchmarks = ordered + [
         Benchmark("inline/scalar/closure", setup: { scalarInput }) { canaryScalar($0) },
         Benchmark("inline/scalar/concrete", setup: { scalarInput }, operation: ScalarOperation()),
         Benchmark("inline/array/closure", setup: { arrayInput }) { canaryArray($0) },
         Benchmark("inline/array/concrete", setup: { arrayInput }, operation: ArrayOperation()),
-    ])
+        matchedControl("matched/reference/4096", count: 4096),
+        matchedControl("matched/reference/8192", count: 8192),
+    ]
+    return try BenchmarkSuite(
+        benchmarks: benchmarks,
+        comparisons: [
+            BenchmarkComparison(
+                "matched/equal",
+                baseline: matchedControl("baseline", count: 4096),
+                contenders: [matchedControl("contender", count: 4096)]
+            ),
+            BenchmarkComparison(
+                "matched/double",
+                baseline: matchedControl("baseline", count: 4096),
+                contenders: [matchedControl("contender", count: 8192)]
+            ),
+        ]
+    )
+}
+
+func matchedControl(_ name: String, count: Int) -> Benchmark {
+    definition(name, kernel: DotProduct(count: count))
 }
 
 final class OutputToken {
@@ -101,6 +122,11 @@ struct CheckedScalarOperation: BenchmarkOperation {
 }
 
 func verifyOperationResults() throws {
+    for (count, expected) in [(4096, 8190.125), (8192, 16384.5)] {
+        let dot = DotProduct(count: count)
+        precondition(dot.run(dot.makeInput()) == expected, "wrong dot product for \(count) elements")
+    }
+
     let closure = OutputCheck()
     let concrete = OutputCheck()
     let benchmarks = [
@@ -135,7 +161,7 @@ func verifyOperationResults() throws {
             + result.samples.reduce(0) { $0 + $1.iterations }
         precondition(check.calls == expected, "unexpected operation count for \(name)")
     }
-    print("verified scalar results, array results, and output release through both APIs")
+    print("verified scalar, array, and dot product results, and output release through both APIs")
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
