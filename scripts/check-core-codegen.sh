@@ -24,8 +24,9 @@ git status --short >> "${OUTPUT}/environment.txt"
 find Sources "${FIXTURE}" -type f -exec sha256sum {} + > "${OUTPUT}/sources.sha256"
 swift build --configuration release --scratch-path "${OUTPUT}/package"
 bin_path="$(swift build --configuration release --scratch-path "${OUTPUT}/package" --show-bin-path)"
+support_headers="${ROOT_DIR}/Sources/CCriterionSupport/include"
 flags=(-O -whole-module-optimization -swift-version 6 -parse-as-library
-  -I "${bin_path}/Modules" -I "${bin_path}/CCriterionSupport.build")
+  -I "${bin_path}/Modules" -I "${support_headers}")
 swiftc "${flags[@]}" -module-name CoreCodegen -emit-sil "${FIXTURE}/CoreKernels.swift" > "${OUTPUT}/core.sil"
 swiftc "${flags[@]}" -module-name CoreCodegen -emit-ir "${FIXTURE}/CoreKernels.swift" > "${OUTPUT}/core.ll"
 swiftc "${flags[@]}" -module-name CoreCodegen -emit-assembly "${FIXTURE}/CoreKernels.swift" -o "${OUTPUT}/core.s"
@@ -35,7 +36,7 @@ swiftc "${flags[@]}" -module-name AsyncCodegen -emit-assembly "${FIXTURE}/AsyncK
 # A same-module probe uses the actual internal helper, without a host throws
 # conversion, to audit typed error transport separately from batch reporting.
 loop_flags=(-O -whole-module-optimization -swift-version 6 -parse-as-library
-  -module-name Criterion -package-name swift_criterion -I "${bin_path}/CCriterionSupport.build")
+  -module-name Criterion -package-name swift_criterion -I "${support_headers}")
 swiftc "${loop_flags[@]}" -emit-ir Sources/Criterion/*.swift "${FIXTURE}/TypedLoop.swift" > "${OUTPUT}/typed-loop.ll"
 swiftc "${loop_flags[@]}" -emit-sil Sources/Criterion/*.swift "${FIXTURE}/TypedLoop.swift" > "${OUTPUT}/typed-loop.sil"
 swiftc -O -parse-as-library "${FIXTURE}/Inspect.swift" -o "${OUTPUT}/inspect"

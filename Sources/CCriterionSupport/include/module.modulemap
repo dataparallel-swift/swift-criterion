@@ -1,0 +1,4 @@
+module CCriterionSupport {
+    umbrella header "CCriterionSupport.h"
+    export *
+}

@@ -1,0 +1,4 @@
+module CCriterionMemory {
+    umbrella header "CCriterionMemory.h"
+    export *
+}
