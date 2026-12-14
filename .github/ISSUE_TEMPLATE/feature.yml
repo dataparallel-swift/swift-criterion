@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement to Criterion.
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do?
+      description: Describe the workload or use case and what makes it difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would make it easier?
+      description: An example of how you would use the improvement is more useful than a complete API design.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives (optional)
+      description: Share any workarounds or designs you have considered.

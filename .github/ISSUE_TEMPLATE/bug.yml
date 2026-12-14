@@ -1,0 +1,33 @@
+name: Bug report
+description: Report incorrect behavior, a build failure, or a measurement problem.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, use the [security policy](https://github.com/dataparallel-swift/swift-criterion/security/policy).
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe what you expected and what you observed.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: Include a small example and the command you ran. For measurement issues, include the workload and build configuration.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the Criterion version or revision, the output of `swift --version`, and the operating system and architecture.
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Results or diagnostics (optional)
+      description: Share relevant output or saved JSON. Remove credentials, private paths and other sensitive data.
