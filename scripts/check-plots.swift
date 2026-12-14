@@ -148,6 +148,13 @@ func main() throws {
         encoding: .utf8
     )
     try require(
+        htmlText.contains("Chart runtime license notices")
+            && htmlText.contains("vega-lite@6.1.0")
+            && htmlText.contains("University of Washington Interactive Data Lab")
+            && htmlText.contains("Redistribution and use"),
+        "bundled chart runtime license notices are missing"
+    )
+    try require(
         !htmlText.contains("<script src=") && htmlText.contains("tooltip"),
         "HTML not bundled or missing tooltips"
     )

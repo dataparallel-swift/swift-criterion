@@ -1015,6 +1015,13 @@ private func check() throws {
         ["report", timing.path, memoryPath.path, "--output", output.path, "--renderer", renderer, "--title", hostile]
     )
     let html = try String(contentsOf: output, encoding: .utf8)
+    try require(
+        html.contains("Chart runtime license notices")
+            && html.contains("vega-lite@6.1.0")
+            && html.contains("University of Washington Interactive Data Lab")
+            && html.contains("Redistribution and use"),
+        "bundled chart runtime license notices are missing"
+    )
     try require(html.components(separatedBy: "window.vegaEmbed=").count == 2, "browser runtime must occur once")
     try require(!html.contains("<script src=") && !html.contains("<iframe"), "report must be offline with one runtime")
     try require(

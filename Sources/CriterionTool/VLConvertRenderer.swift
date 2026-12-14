@@ -37,6 +37,7 @@ struct VLConvertRenderer: Sendable {
 
     /// The selected embedded Vega-Lite compiler version.
     static let vegaLiteVersion = "6.1"
+    private static let scriptOpening = #"<script type="text/javascript">"#
     private static let installationHint = "Install vl-convert 1.9.0 (scripts/install-vl-convert.sh in a Criterion checkout) "
         + "and put it first on PATH or pass --renderer PATH."
 
@@ -128,8 +129,7 @@ struct VLConvertRenderer: Sendable {
         )
         let html = try String(decoding: render(specification: specification, format: .html), as: UTF8.self)
 
-        let opening = "<script type=\"text/javascript\">"
-        guard let start = html.range(of: opening),
+        guard let start = html.range(of: Self.scriptOpening),
               let end = html.range(of: "</script>", range: start.upperBound ..< html.endIndex)
         else { throw BenchmarkPlotError("unsupported vl-convert bundled HTML wrapper") }
         let runtime = String(html[start.upperBound ..< end.lowerBound])
@@ -190,6 +190,15 @@ struct VLConvertRenderer: Sendable {
                 "vl-convert failed (status \(process.terminationStatus)); editable specification is retained by the caller"
             )
         }
-        return try Data(contentsOf: output)
+        let data = try Data(contentsOf: output)
+        guard format == .html else { return data }
+
+        // Keep the license notices with the script when a report extracts it.
+        var html = String(decoding: data, as: UTF8.self)
+        guard let script = html.range(of: Self.scriptOpening) else {
+            throw BenchmarkPlotError("unsupported vl-convert bundled HTML wrapper")
+        }
+        html.insert(contentsOf: "\n/*!\n\(chartRuntimeNotices)\n*/\n", at: script.upperBound)
+        return Data(html.utf8)
     }
 }
