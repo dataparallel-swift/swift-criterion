@@ -36,33 +36,28 @@ describes worker policy, output views and publication recovery.
 
 ## Collect timing and memory
 
-On glibc Linux (ARM64 or x86-64), SwiftPM builds and embeds the allocator library
-when it builds the executable. You can copy the executable to a host with a
-compatible architecture and system libraries. Use
-`swift build -c release --static-swift-stdlib` to link the Swift runtime into
-the executable for deployment to a host without Swift. Check for any other
-shared libraries your benchmarks require. On Linux, the allocation worker
-needs a writable staging directory that permits executable mappings. Criterion
-tries the system temporary directory first, then the directory containing the
-executable. Set `TMPDIR` to choose a temporary directory. Temporary paths
-containing spaces, colons, or dollar signs fall back to `/tmp`.
-On macOS, the allocation worker enables the system allocator logger. Both
-backends use experimental private interfaces.
+Run without `--only-timing` to collect timing and memory in one command.
 
 ```sh
 .build/release/Benchmarks --filter sum -o run.json
 ```
 
-The command runs timing first and then measures allocation traffic and
-peak RSS in separate workers. Filtering a comparison selects the whole
-group for both passes. `--warmup` sets the unmeasured operation count for
-each pass. The JSON bundle keeps both documents and their
-provenance. If timing fails or is interrupted, the command stops before
-memory and can recover earlier completed timing units. If memory fails or is
-interrupted, recovery keeps the completed timing with any valid incomplete
-memory document. If memory cannot produce a document, recovery saves timing
-on its own. If publishing the combined result fails, recovery keeps both
-completed documents. See <doc:RecoveringResults> for where to find them.
+The timing pass runs first. The memory pass measures allocation traffic and
+peak resident memory (RSS) in separate workers. Filtering a comparison selects
+the whole group. The JSON bundle keeps both documents and their collection
+settings. See <doc:RecoveringResults> if the command fails or is interrupted.
+
+Allocation profiling uses experimental allocator interfaces. On macOS, the
+allocation worker enables the system allocator logger. On a native SwiftPM
+build for glibc Linux (ARM64 or x86-64), the executable includes its allocator
+library. The allocation worker needs a writable directory that permits
+executable mappings. Set `TMPDIR` to choose a temporary directory. A temporary
+path containing spaces, colons or dollar signs falls back to `/tmp`. If staging
+there fails, Criterion tries the directory containing the executable.
+
+On Linux, build with `swift build -c release --static-swift-stdlib` to copy the
+executable to a compatible host without Swift. The destination still needs
+compatible system libraries and any shared libraries your benchmarks use.
 
 ## Collect memory alone
 
@@ -101,7 +96,7 @@ public func makeBenchmarks() throws -> BenchmarkSuite {
 
 The executable then imports that target and calls
 `await BenchmarkCommand.main(makeBenchmarks)`. Definitions can capture state
-that is not `Sendable`; the factory lets each caller create them in its own
+that is not `Sendable`. The factory creates definitions in each caller’s
 execution context. Criterion's **Share definitions between executable and test
 targets** guide explains this ownership model. The `Examples/Comparisons`
 package demonstrates shared definitions, independent answer tests, concrete

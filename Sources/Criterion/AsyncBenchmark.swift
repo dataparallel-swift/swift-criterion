@@ -16,7 +16,7 @@
 ///
 /// Invocation inherits the caller's isolation. Input, output and the operation
 /// need not be `Sendable`. Executor changes chosen by the operation are measured.
-/// Conformance is optional; async closures also work.
+/// You can also define an asynchronous benchmark with a closure.
 public protocol AsyncBenchmarkOperation {
     /// The prepared input reused for each awaited operation.
     associatedtype Input
@@ -32,7 +32,7 @@ public protocol AsyncBenchmarkOperation {
     ///
     /// - Parameter input: The input prepared for this run.
     /// - Returns: The completed operation's output, observed and released inside timing.
-    /// - Throws: An operation-specific `Failure`; throwing aborts the benchmark run.
+    /// - Throws: The operation’s `Failure`. The runner stops collection.
     nonisolated(nonsending) func run(_ input: Input) async throws(Failure) -> Output
 }
 

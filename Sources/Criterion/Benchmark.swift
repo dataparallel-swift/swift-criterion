@@ -17,7 +17,7 @@ import Foundation
 /// An operation with explicit input, output and error types.
 ///
 /// Implement `run` to perform one complete unit of work. The harness chooses
-/// how many times to repeat it. Conformance is optional; closures also work.
+/// how many times to repeat it. You can also define a benchmark with a closure.
 /// See <doc:GettingStarted> for when to use a concrete operation.
 public protocol BenchmarkOperation {
     /// The prepared input reused for each operation.
@@ -33,15 +33,16 @@ public protocol BenchmarkOperation {
     ///
     /// - Parameter input: The input prepared for this run.
     /// - Returns: The operation's result, observed and released inside timing.
-    /// - Throws: An operation-specific `Failure`; throwing aborts the benchmark run.
+    /// - Throws: The operation’s `Failure`. The runner stops collection.
     func run(_ input: Input) throws(Failure) -> Output
 }
 
 /// A benchmark definition with deferred setup and an operation to measure.
 ///
-/// Setup runs once when the benchmark is selected. The resulting input is reused
-/// during warmup, calibration and measurement. Including the same definition
-/// more than once requests separate runs, each with its own setup and teardown.
+/// The runner prepares input once per measured occurrence in each worker. The
+/// operation receives the same input during warmup, calibration and measurement.
+/// Including a definition more than once gives each occurrence its own setup and
+/// teardown. Listing definitions leaves setup deferred.
 ///
 /// Definitions can capture state that is not `Sendable`. Create shared definitions
 /// through a factory function in the context that will run them.
@@ -56,7 +57,7 @@ public struct Benchmark {
     /// Declared work per operation and settings for saved-run compatibility.
     public let workload: BenchmarkWorkload?
 
-    /// The declared reason an implementation is unavailable; nil for executable definitions.
+    /// The reason this benchmark cannot run, or nil if it has an operation.
     public var unsupportedReason: String? {
         switch body {
         case let .unsupported(reason): reason
@@ -67,7 +68,7 @@ public struct Benchmark {
     @usableFromInline
     let body: BenchmarkBody
 
-    /// Nil for unsupported definitions; otherwise derived from the operation.
+    /// Whether the operation is synchronous or asynchronous. Nil for an unsupported benchmark.
     public var execution: BenchmarkExecution? {
         switch body {
         case .synchronous: .synchronous
@@ -81,11 +82,11 @@ public struct Benchmark {
     /// Setup and teardown are excluded from timing. After successful setup,
     /// teardown runs exactly once on success, failure or cancellation. It is not
     /// called if setup throws. Comparison inputs remain alive until their rounds
-    /// finish; independent inputs are cleaned up before the next benchmark starts.
+    /// finish. Independent inputs are cleaned up before the next benchmark starts.
     ///
     /// A teardown failure aborts the suite. ``BenchmarkCleanupError`` retains
-    /// simultaneous execution and cleanup failures. The caller owns any mutation
-    /// of referenced state; the harness does not reset input between operations.
+    /// simultaneous execution and cleanup failures. Mutations of referenced input
+    /// state persist between operations.
     ///
     /// - Parameters:
     ///   - name: A display name containing non-whitespace text.

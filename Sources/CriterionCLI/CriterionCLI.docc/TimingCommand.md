@@ -25,8 +25,8 @@ worker and the comparison reports no matched ratio. Unsupported cases need
 no worker. During worker collection, SIGINT, SIGTERM or SIGHUP sent to the
 command terminates the active worker and removes its temporary files. A signal
 ignored when the command starts, such as SIGHUP under `nohup`, stays ignored.
-Interruption and detected executable rebuilds stop collection without
-publishing a document.
+An interruption can save completed units in a recovery file. If the executable
+changes during timing, that phase stops without saving its measurements.
 
 `--target-ms` sets the calibration threshold for the largest batch.
 Calibration may overshoot it or stop below it at a configured limit.
@@ -36,8 +36,8 @@ The command writes “Running …” status to stderr. On a single pass it strea
 each completed benchmark's result to stdout once. A comparison delivers its
 member timings and ratios together after teardown. Writes are immediate even
 when stdout is redirected. If a later benchmark fails, earlier rows
-remain visible. Optional JSON publication starts only after the whole run
-succeeds.
+remain visible. The requested result file is published after successful collection. See
+[Recover saved evidence](#Recover-saved-evidence) for incomplete runs.
 
 Use `--compact` (the default) for one aligned timing row per benchmark, with
 names aligned across the selected cases and ns/op estimates right-aligned in a
@@ -45,13 +45,13 @@ minimum-width column. Very large estimates expand that column without truncation
 Use `--detailed` for the slope and its 95% confidence interval, diagnostic R² and
 intercept, batch-average median/p10/p90/mean/standard deviation, and sample and
 iteration-level counts. Choose only one view flag. Both views retain comparison
-ratios and explicit unavailable results; neither changes collection or JSON evidence.
+ratios and indicate unavailable results. The view affects only terminal output.
 The view flags do not change help, listing or smoke output.
 
 Detailed distribution statistics describe **batch-average ns/op**, not individual
 invocation latencies. Batch sizes vary, so these summaries also depend on the
 collection schedule. Only the slope and comparison estimates have confidence
-intervals; descriptive summaries and R² do not.
+intervals. R² and distribution summaries describe the observed data.
 
 ## Repeat timing in fresh workers
 
@@ -101,13 +101,13 @@ caller-stamped build metadata. Help and listing do not warn.
 
 Results record the OS, architecture, processor count, and compiler and build
 information from Criterion's build. The compiler provides its release number
-and, on some toolchains, a build number. Stamp the compiler build identifier,
-source revisions, other build details and intentional environment settings with
-``BenchmarkCommandMetadata``; unstamped revisions are explicitly unavailable.
-To handle results in your own code instead, call Criterion's
-`BenchmarkRunner.run`/`runAsync` on an array or a suite. Array runs return
-measured results; suite runs additionally retain unsupported and comparison
-evidence.
+and, on some toolchains, a build number. Use ``BenchmarkCommandMetadata``
+to record source revisions, an explicit compiler build identifier or build
+settings you need for comparisons.
+
+To handle the results in your own code, call Criterion's `BenchmarkRunner.run`
+or `runAsync`. Run a suite to include unsupported cases and comparison records
+alongside the measurements.
 
 ## Record timing conditions
 
@@ -172,5 +172,5 @@ Add `-f` (`--force`) alongside `-o results.json` (`--output results.json`) to
 replace an existing regular file atomically after collection and encoding.
 Without `--force`, an existing destination is rejected before setup. Symlinks
 and directories are rejected in both modes. Preflight and collection leave
-existing evidence untouched; a publication failure retains the document for
+existing evidence untouched. A publication failure retains the document for
 recovery.

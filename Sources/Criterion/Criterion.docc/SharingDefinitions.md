@@ -18,8 +18,8 @@ public func makeBenchmarks() throws -> BenchmarkSuite {
 }
 ```
 
-The factory creates definitions; each `setup` closure still waits until its
-benchmark is selected. Keep expensive fixture generation inside `setup` so
+The factory creates definitions. Each `setup` closure runs when the runner
+prepares the selected benchmark. Keep expensive fixture generation inside `setup` so
 listing or filtering does not generate unused inputs.
 
 ## Run a smoke test with Swift Testing
@@ -56,12 +56,12 @@ can control what else is running and inspect the timing interval.
 ``Benchmark`` is intentionally not `Sendable`: its closures can capture state
 that cannot safely be shared between concurrency contexts. Swift 6 therefore
 rejects an unisolated global `let benchmarks: [Benchmark]` in a library target.
-A factory lets each caller create and use definitions in its own context rather
-than sharing one global array. Call it in the context that will run the benchmarks;
-the factory does not make captured mutable state safe to share.
+Call the factory in the context that will run the benchmarks so each caller
+can create its own definitions. If definitions capture shared mutable state,
+the caller is responsible for coordinating access.
 
 If the definitions require a particular actor, isolate the factory to that actor
-and run them there. Async runners inherit caller isolation by default; see
+and run them there. Async runners inherit caller isolation by default. See
 <doc:AsyncBenchmarks> for examples.
 
 For the executable interface, see CriterionCLI's benchmark executable guide.

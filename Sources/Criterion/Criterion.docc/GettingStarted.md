@@ -1,6 +1,6 @@
 # Measure a synchronous operation
 
-Define a workload, run it from your executable and inspect its timing evidence.
+Define an operation, measure it from a Swift executable, and read its estimated time per call.
 
 ## Run a complete example
 
@@ -28,8 +28,9 @@ for result in results {
 ```
 
 Build and run the executable in release mode. Setup creates the data for a
-selected case; pass that data through the operation's parameter so the harness
-can make the input opaque to the optimizer. Return the operation's result.
+selected case. Read that data through the operation’s parameter and return the
+computed result. Criterion uses these values to limit what the optimizer can
+eliminate across the measurement boundary.
 The harness chooses its repetition counts. An operation's own fixed-length
 loop, such as ten updates, is part of that operation's workload.
 
@@ -37,11 +38,12 @@ See ``Benchmark`` for fixture ownership and observation semantics, and
 ``BenchmarkRunner`` for selection and failure behavior. Choose explicit settings
 with ``BenchmarkConfiguration`` when the default run length is unsuitable.
 
-The result's ``BenchmarkResult/estimate`` provides the point estimate and
-bootstrap interval with explicit unavailable reasons. An unavailable interval
-does not discard an available point estimate. Use ``BenchmarkResult/statistics``
-for detailed regression and bootstrap diagnostics. Batch averages describe
-throughput. Individual-call latency requires per-call measurements.
+Read ``BenchmarkResult/estimate`` for the estimated time per operation and its
+confidence interval. The estimate comes from fitting a line to elapsed times
+at different batch sizes. The interval may be unavailable even when the estimate
+is available. Use ``BenchmarkResult/statistics`` to inspect the fit and the
+bootstrap used to estimate uncertainty. To study individual-call latency,
+measure each call separately.
 
 ## Reuse the definitions
 
@@ -76,10 +78,10 @@ let mix = Benchmark("mix", setup: { UInt64(49) }, operation: Mix())
 let results = try BenchmarkRunner.run([mix])
 ```
 
-This provides a route for specialization through registration. Compiler choices
-and the workload still determine the resulting code; a benchmark is not proof
-that its intended work survived optimization. Neither closure dispatch nor
-output observation cost is automatically subtracted from the reported slope.
+A concrete operation gives the compiler more opportunity to specialize the
+measurement loop. For very small operations, inspect the optimized code to see
+what was measured. The estimate includes the cost of invoking the operation and
+observing its result.
 
 For a direct library call with nonescaping setup, use
 `BenchmarkRunner.measure("mix", setup: { UInt64(49) }, operation: Mix())`.
@@ -100,6 +102,5 @@ struct CheckedMix: BenchmarkOperation {
 
 ``BenchmarkOperation/Failure`` is inferred from the method, including `Never`
 for a nonthrowing operation. The closure API also preserves a declared thrown
-type; annotate a closure literal with `throws(KernelFailure)` when that type
-must be fixed rather than inferred. ``BenchmarkExecutionError`` describes how
+type. Annotate a closure with `throws(KernelFailure)` to specify that type explicitly. ``BenchmarkExecutionError`` describes how
 the host runner adds context after a failed operation loop.

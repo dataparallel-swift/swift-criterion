@@ -19,7 +19,7 @@ criterion plot timing.json browser-plots --occurrence 1 --format html \
 The default format is SVG. Every export also saves editable `.vl.json`
 specifications, a standalone timing source document, and a manifest. For
 bundles, plots and source exports use the timing member. Rendering failure
-leaves specifications and completed outputs available; the manifest distinguishes
+leaves specifications and completed outputs available. The manifest distinguishes
 prepared, rendered and unavailable plots. The command prints its manifest path.
 
 Every invocation assigns a fresh export UUID. Files share a prefix such as
@@ -27,15 +27,14 @@ Every invocation assigns a fresh export UUID. Files share a prefix such as
 `criterion-<exportID>-1-ecdf.svg`. This export identity is separate from the
 recorded run and benchmark occurrence IDs, which remain in the manifest and
 specification metadata. Repeated exports can share a directory safely. All planned
-filenames are checked for conflicts and final files are created exclusively;
-existing unrelated files remain untouched.
+filenames are checked for conflicts, and export creates each output as a new file.
 
 Use `--help` for the generated option list. The last value wins for a repeated
 single-value option, such as `--format`. Repeat `--kind` with distinct kinds to
 choose views. Repeat `--filter` for literal name substrings, combined with OR.
 `--occurrence` uses the one-based position in the original result document,
 including unsupported records, before filtering. Repeated names remain separate
-occurrences; CLI plot filenames use export UUID, position and plot kind.
+occurrences. Plot filenames include the export UUID, position and plot kind.
 
 `--format spec` needs no renderer. For SVG and `--format html`, follow the
 renderer setup in <doc:ComposingReports>. `--format html` exports one bundled
@@ -50,7 +49,7 @@ to reach without enlarging the visible marks.
 - `residuals`: total batch residuals against operation count.
 - `residuals-fitted`: those residuals against fitted total batch time.
 - `order`: batch-average ns/op at each batch's actual position in the suite.
-  Gaps can contain other benchmarks; the axis is an index, not elapsed wall time.
+  The axis shows the batch index. Gaps can contain batches from other benchmarks.
 - `ecdf`: the empirical distribution of equally weighted batch averages.
 - `kde`: a Gaussian-smoothed view of those same averages.
 
@@ -65,9 +64,9 @@ include distinct colour/dash references for the batch-average mean and the
 positive OLS estimate. They are different estimators: batch averages
 include batch overhead divided by count, while OLS estimates the slope with a
 free intercept. Their positions can legitimately differ. An unavailable OLS
-estimate has no reference line; its diagnostic fit is not substituted. ECDFs
+estimate has no reference line. ECDFs
 extend to a reference outside the observed range with cumulative fraction zero
 or one. Reference lines do not imply new distribution confidence intervals.
 
 Each available plot displays the OLS estimate and its existing interval or
-unavailable reason; distributions do not introduce new confidence intervals.
+the reason it is unavailable. These intervals describe the slope estimate.

@@ -25,9 +25,17 @@ import Foundation
 
 /// Standalone command that collects timing and memory from one suite.
 public enum BenchmarkCommand {
-    /// Dispatches the command or an internal worker on the caller's isolation.
-    /// Each fresh process must reconstruct the same suite. On Linux, only the
-    /// allocation worker loads the embedded allocator library.
+    /// Runs the benchmark command with the process’s command-line arguments.
+    ///
+    /// Call this from the benchmark executable’s entry point. The executable is
+    /// also launched as a worker, so the factory must declare the same suite in
+    /// each process. Put data generation in each benchmark’s setup. The command
+    /// reports errors to stderr and exits with a nonzero status on failure.
+    ///
+    /// - Parameters:
+    ///   - makeSuite: Creates the suite and may throw if it cannot be defined.
+    ///   - metadata: Build and source information to record with the results.
+    ///   - isolation: The actor on which the suite runs. Defaults to the caller’s isolation.
     public static func main(
         _ makeSuite: () throws -> BenchmarkSuite,
         metadata: BenchmarkCommandMetadata = .init(),

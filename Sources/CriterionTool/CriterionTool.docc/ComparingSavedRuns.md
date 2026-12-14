@@ -72,9 +72,8 @@ workload declarations or two cases without a declaration. When only one run has
 a declaration, collect the other using the same metadata to establish compatibility.
 Check that your declarations describe what each benchmark actually measures.
 
-If you can collect both implementations in one suite, the
-[matched-round guide](../../Criterion/Criterion.docc/ComparingBenchmarks.md)
-describes how to interleave their measurements.
+If both implementations can run in one suite, use `BenchmarkComparison`
+to interleave their measurements in matched rounds.
 
 Use <doc:GatingRegressions> to evaluate explicit budgets in CI.
 

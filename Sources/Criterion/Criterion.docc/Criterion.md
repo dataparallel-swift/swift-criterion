@@ -4,13 +4,14 @@ Measure repeated operations and analyze calibrated batch timings.
 
 ## Overview
 
-Criterion provides synchronous and native async library runners, deferred benchmark definitions,
-calibration, deterministic sampling and statistical analysis. Your executable
-chooses when to run it and what to do with the returned evidence.
+Define the work in a ``Benchmark``, then use ``BenchmarkRunner`` to measure it
+from Swift. Criterion chooses how many times to repeat the operation, records
+the elapsed time of each batch, and estimates the time per operation. You can
+run synchronous and asynchronous benchmarks, compare implementations in
+matched rounds, and save results as JSON.
 
-Start with <doc:GettingStarted>. The current implementation collects calibrated
-batches with versioned result documents and explicit comparison evidence.
-CriterionCLI supplies the standalone executable interface.
+Start with <doc:GettingStarted>. Use the `CriterionCLI` product when you want a
+standalone benchmark executable with timing and memory collection.
 
 ## Topics
 
@@ -33,7 +34,7 @@ CriterionCLI supplies the standalone executable interface.
 - ``BenchmarkProgressEvent``
 - ``BenchmarkConfiguration``
 
-### Inspect evidence
+### Read timing results
 
 - ``BenchmarkResult``
 - ``BenchmarkThreadRole``
@@ -41,6 +42,7 @@ CriterionCLI supplies the standalone executable interface.
 - ``CalibrationRecord``
 - ``CalibrationTermination``
 - ``BatchObservation``
+- ``TimingDiagnostics``
 - ``BenchmarkStatistics``
 - ``TimingStatistics``
 - ``DescriptiveStatistics``
@@ -58,7 +60,7 @@ CriterionCLI supplies the standalone executable interface.
 - ``BenchmarkExecutionError``
 - ``BenchmarkPhase``
 
-### Persist and compare evidence
+### Read and write result files
 
 - <doc:PersistingResults>
 - ``BenchmarkResultFile``
@@ -78,6 +80,9 @@ CriterionCLI supplies the standalone executable interface.
 - ``BenchmarkComparisonOrdering``
 - ``BenchmarkComparisonRound``
 - ``BenchmarkComparisonEstimate``
+- ``MatchedRatioDiagnostics``
+- ``BenchmarkRepeatedUnit``
+- ``BenchmarkWorkerSummary``
 
 ### Register suites and comparisons
 
@@ -89,7 +94,7 @@ CriterionCLI supplies the standalone executable interface.
 - <doc:DefinitionsAndLifecycle>
 - ``BenchmarkCleanupError``
 
-### Memory evidence without instrumentation
+### Read memory results
 
 - ``MemoryDocument``
 - ``MemoryBenchmarkDescriptor``

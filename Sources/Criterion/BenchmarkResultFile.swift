@@ -32,8 +32,8 @@ public enum BenchmarkResultFile: Equatable, Sendable {
 
     /// Detects the document kind and validates its JSON.
     ///
-    /// Untagged documents use the standalone timing schema. Process diagnostics
-    /// and incomplete timing envelopes are supported by `criterion report`.
+    /// An untagged document is read as a standalone timing result. To inspect
+    /// process diagnostics or recovered timing results, use `criterion report`.
     ///
     /// - Throws: `DecodingError` for malformed JSON or fields,
     ///   ``BenchmarkDocumentError`` for unsupported kinds or invalid timing,

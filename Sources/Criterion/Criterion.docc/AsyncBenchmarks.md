@@ -25,17 +25,16 @@ for result in results {
 ```
 
 Build in release mode. The second operation intentionally includes yielding and
-resumption in its measured work. Both cases share the collection and analysis
-policy. ``BenchmarkResult/execution`` distinguishes their operation boundaries.
+resumption in its measured work. Both cases use the same timing and analysis methods. Read
+``BenchmarkResult/execution`` to distinguish synchronous and asynchronous results.
 
 ``BenchmarkRunner`` handles mixed cases sequentially, keeping each sync case on its ordinary path. Use
 `BenchmarkRunner.measureAsync` for a direct call or `BenchmarkRunner.smokeAsync`
 for fixed-count test-suite execution. A synchronous runner rejects selected async
-cases before any setup runs; filtering can still select only synchronous cases.
+cases before any setup runs. Use a filter to select just the synchronous cases.
 
 An async closure or concrete async operation selects the async initializer. To
-declare an async closure that never suspends, annotate it with `async`; an
-ordinary closure continues to declare synchronous work.
+declare an async closure that never suspends, annotate it with `async`.
 
 ## Match the production execution context
 
@@ -98,7 +97,7 @@ repetition and are wrapped at the host execution boundary on failure.
 
 Await the work whose completion you want to measure inside the operation. Returning
 a Task or device ticket does not implicitly wait for its underlying work. Explicit
-executor hops, suspension and output release contribute to elapsed operation time;
-they are not subtracted as a baseline. The harness's cancellation checks occur
+executor hops, suspension and releasing the output are part of the measured
+operation. The harness's cancellation checks occur
 between batches, so an operation awaiting long-running work must implement its
 own cooperative cancellation behavior.

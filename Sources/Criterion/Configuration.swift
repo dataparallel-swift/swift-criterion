@@ -17,8 +17,8 @@ import Foundation
 /// Invalid runtime configuration, benchmark definitions, selection or raw observations.
 ///
 /// Persisted evidence uses ``BenchmarkDocumentError`` instead. Execution errors
-/// carry benchmark/phase context in ``BenchmarkExecutionError``. Descriptions are
-/// readable diagnostics; match cases and fields rather than parsing their text.
+/// identify the benchmark and phase in ``BenchmarkExecutionError``. Match
+/// cases and fields when handling errors in code.
 public enum BenchmarkError: Error, Equatable, Sendable, CustomStringConvertible {
     /// A configuration field violates its stated requirement.
     case invalidConfiguration(field: ConfigurationField, value: String, requirement: String)
@@ -59,7 +59,7 @@ public enum BenchmarkError: Error, Equatable, Sendable, CustomStringConvertible 
         case smokeIterations
     }
 
-    /// A readable diagnostic; use cases and fields for programmatic handling.
+    /// A message suitable for displaying to the user.
     public var description: String {
         switch self {
         case let .invalidConfiguration(field, value, requirement):
@@ -148,8 +148,8 @@ public struct StatisticsConfiguration: Sendable, Codable, Equatable {
 
 /// Settings for calibrated synchronous and asynchronous timing.
 ///
-/// Counts describe whole
-/// declared operations, including any fixed-length loop inside the operation.
+/// Counts are in benchmark operations. A fixed-length loop inside the definition
+/// counts as one operation each time the runner invokes it.
 public struct BenchmarkConfiguration: Sendable, Codable, Equatable {
     /// The number of measured batches per benchmark.
     public let samples: Int

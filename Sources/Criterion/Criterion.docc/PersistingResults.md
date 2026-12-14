@@ -38,8 +38,8 @@ consume the JSON emitted by `--diagnostics`.
 
 ## Run and save a suite
 
-Ordinary measurement accepts arrays. Use a suite when you want its complete
-unsupported/comparison records and timeline:
+To save timing with unsupported cases, comparison records and the order of
+measured batches, run a ``BenchmarkSuite``:
 
 ```swift
 import Criterion
@@ -71,23 +71,20 @@ For regression gates, supply a known build compiler identifier as `toolchain`
 and set `toolchainSource: .buildStamp`.
 
 ``BenchmarkDocument/write(to:overwrite:)`` refuses an existing destination by
-default. Pass `overwrite: true` to atomically replace a regular file after encoding;
-symlinks and directories are rejected. Preflight never changes the old file, and
-failed publication preserves it. For CLI collection, use `--force` alongside
-`--output`. The timing reader replays the analysis to
-validate the evidence and retains the stored diagnostics.
-Readers reject other schema versions explicitly; no implicit migration or name-based
-pairing occurs. Seeds and raw nanosecond values are decimal JSON strings, preserving
-their full `UInt64` range through JSON tools. Counts and indices are numeric safe
-integers; statistical estimates remain floating point. Public Swift properties
-remain numeric. Outcomes and estimates use explicit status tags and named fields.
+default. Pass `overwrite: true` to replace a regular file atomically. For CLI
+collection, use `--force` alongside `--output`. The timing reader replays the
+analysis to validate the results and retains the stored diagnostics.
+
+Readers require the supported schema version. JSON encodes seeds and raw
+nanosecond values as decimal strings to preserve the full `UInt64` range.
+The corresponding Swift properties are numeric.
 
 ## Inspect evidence
 
 ``BenchmarkResult`` contains one measured occurrence. ``BenchmarkRecord`` also
 represents unsupported occurrences. ``BenchmarkSuiteResult`` retains their actual
-batch timeline and ``BenchmarkComparisonRecord`` evidence; adding provenance
-produces ``BenchmarkDocument``. Callers do not need to assemble these records for
+batch order and ``BenchmarkComparisonRecord`` values. Attach provenance to
+produce a ``BenchmarkDocument``. Callers do not need to assemble these records for
 normal execution. Occurrence IDs identify individual executions. An optional
 comparison key identifies the case across saved runs. When supplied, the key and
 declared workload are retained in timing records and memory descriptors, including
@@ -101,7 +98,7 @@ fit, samples and process identity.
 
 An explicitly declared ``BenchmarkComparison`` collects matched rounds when all
 members are selected. Ordinary groups and sequential arrays never imply pairing.
-The comparison estimator is a median of within-round ratios; absolute timing uses
-an OLS slope. One operation includes a complete invocation and any fixed loop
+Each comparison estimate is the median of the ratios from individual rounds.
+The time per operation comes from a linear fit to batch durations. One operation includes a complete invocation and any fixed loop
 inside it. Workload counts support derived rates while the saved timing evidence
 remains per operation.

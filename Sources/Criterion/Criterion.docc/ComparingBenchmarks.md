@@ -28,17 +28,18 @@ let result = try BenchmarkRunner.run(suite)
 ```
 
 Do not repeat comparison members in `benchmarks:` unless you also want independent
-runs. Each inclusion gets its own setup, samples and teardown. Repeated values and
-names are allowed without warnings or deduplication. Names are labels for selection;
-occurrence IDs distinguish results, and text output disambiguates repeated labels.
+measurements for those members. Each inclusion gets its own setup, samples and
+teardown. Multiple members can have the same display name. Occurrence IDs
+distinguish their results.
 
-Complete selected comparisons collect seeded shuffled rounds. The timing CLI
+When the entire comparison is selected, Criterion measures each member once per
+round. It shuffles the order using the configured seed. The timing CLI
 selects a whole comparison when `--filter` matches any member. With a library
 runner's `matching` closure, selecting only some members runs those occurrences
 independently. `BenchmarkGroup` provides optional name organization.
 A comparison with an unsupported member records that member and gives an
-unavailable estimate, with no matched rounds. The caller
-owns whether a comparison is meaningful, including across sync/async implementations.
+unavailable estimate, with no matched rounds. Check that the members perform comparable work,
+including when comparing a synchronous and an asynchronous implementation.
 
 ## Inspect the results
 

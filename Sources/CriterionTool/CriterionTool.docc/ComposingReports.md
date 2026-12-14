@@ -1,6 +1,6 @@
 # Compose an HTML report
 
-Turn saved timing and memory evidence into one portable, interactive HTML file.
+Combine saved timing and memory results in one HTML file you can open offline.
 
 Timing reports mark benchmarks whose batch times shifted or whose estimate
 is sensitive to one batch. Expand **Within-worker diagnostics** on a benchmark
@@ -29,12 +29,11 @@ single-value option, such as `--output`. Invalid JSON, unsupported schemas,
 inconsistent evidence or rendering failures return nonzero without publishing a
 partial report. No benchmarks execute during generation.
 
-Open `report.html` directly in a browser. It includes its data and JavaScript;
-viewing requires neither network access nor `vl-convert`. Charts render as they
-scroll into view or when their section expands; hover over points or lines for
-values. Source JSON and editable Vega-Lite specifications have download links;
-source downloads preserve the exact input bytes, and specifications download
-unchanged from `criterion plot`'s form. The page follows the system light or dark
+Open `report.html` directly in a browser. The file includes the data and the
+code that draws the charts, so recipients can view it offline. Charts render
+as you scroll to them or expand their section. Hover over points or lines to
+see values. Download the original input JSON or the same editable Vega-Lite
+specifications that `criterion plot` exports. The page follows the system light or dark
 appearance. Without JavaScript, tables, provenance and source downloads remain
 available.
 
@@ -85,10 +84,9 @@ criterion report --manifest groups.json --output report.html \
 ```
 
 Input paths resolve relative to the manifest and may point to standalone files
-or bundles. Group and input order are preserved; repeated labels, documents and
-benchmark names remain separate. Each document has its own tables, details and
-provenance. Group membership is a presentation choice, not an assertion that
-benchmarks correspond or that results are comparable.
+or bundles. The report follows the order of the manifest and gives each input
+its own tables, details and provenance. Use groups to organize results for
+readers. For a numerical comparison, use <doc:ComparingSavedRuns>.
 
 Each document starts with its provenance: date, OS, architecture, processor count,
 toolchain, build configuration and any stamped source revisions, with unrecorded

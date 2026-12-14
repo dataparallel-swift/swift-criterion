@@ -14,8 +14,11 @@
 
 import Foundation
 
-/// Analysis across fresh timing workers. Values are ns/op for a benchmark
-/// and dimensionless for a matched comparison.
+/// Timing estimates across fresh processes.
+///
+/// Benchmark estimates are in nanoseconds per operation. For a matched
+/// comparison the estimates are ratios, with values above one favoring the
+/// contender.
 public struct BenchmarkWorkerSummary: Codable, Sendable, Equatable {
     private static let unusualFactor = 1.25
 
@@ -29,7 +32,8 @@ public struct BenchmarkWorkerSummary: Codable, Sendable, Equatable {
     public let median: Double?
     /// Range of available worker estimates.
     public let range: ClosedRange<Double>?
-    /// Approximate 95% percentile bootstrap interval over whole workers.
+    /// Approximate 95% interval obtained by resampling workers.
+    /// At least ten workers must each have an estimate.
     public let interval: ClosedRange<Double>?
     /// One-based passes whose worker estimates were unavailable.
     public let unavailablePasses: [Int]

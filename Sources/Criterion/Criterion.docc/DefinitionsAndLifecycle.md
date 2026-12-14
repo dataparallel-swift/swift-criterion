@@ -7,9 +7,10 @@ Understand which parts of the definition API are optional and what is executed.
 A ``Benchmark`` pairs an optional deferred setup with a sync or async operation.
 Closures are the starting point. ``BenchmarkOperation`` and ``AsyncBenchmarkOperation``
 are optional concrete alternatives for reusable implementations and compiler-dependent
-specialization. Typed throws work with both forms. The harness owns repetition,
-input opacity and output observation/release. Unrelated captured constants are not
-made opaque; captured reference state remains caller-owned.
+specialization. Both forms support typed throws. Criterion chooses the batch
+sizes and observes the returned values during timing. Pass the data you want
+the optimizer to treat as unknown through setup. You still own any state
+captured by the operation.
 
 ``BenchmarkGroup`` qualifies names. ``BenchmarkSuite`` optionally combines independent
 benchmarks, groups and comparisons. A ``BenchmarkComparison`` contains its baseline
@@ -46,16 +47,15 @@ declarations appear in saved evidence.
 
 ## A definition can produce several results
 
-A definition describes work; an **occurrence** is one inclusion of that definition
-in a run. For example, using the same definition independently and as a comparison
+An **occurrence** is one use of a benchmark definition in a run. For example, using the same definition independently and as a comparison
 baseline requests two occurrences. Each receives its own result ID, setup and
 cleanup. This lets comparisons retain their own samples without silently sharing
 measurements with an independent run.
 
 Names are display labels, so two occurrences can have the same name while their
 IDs distinguish their results. Filtering selects every occurrence with a matching
-name. Captured reference state is not cloned when a definition is reused; the
-caller still owns that state's sharing and mutation.
+name. If a reused definition captures a reference, the occurrences share that
+reference. The caller manages access to the shared state.
 
 See <doc:SharingDefinitions> for sharing definitions between targets, and
 <doc:ComparingBenchmarks> for declaring comparisons.
@@ -73,8 +73,8 @@ let benchmark = Benchmark("resource", setup: { try openResource() },
 ```
 
 Keeping input alive across samples avoids introducing fixture generation into
-the timing boundary. It also means that teardown closes the run's resources;
-it does not reset mutable state between operations. For comparisons, all members'
+the timed work. Teardown runs once after measurement. If the operation mutates
+the fixture, its next invocation sees the mutated state. For comparisons, all members'
 inputs coexist so every round can use the same prepared state. This lifetime can
 matter for memory pressure and shared resources when choosing a comparison.
 
@@ -86,17 +86,13 @@ for combined failures. See <doc:AsyncBenchmarks> for isolation and cancellation.
 
 ## Errors distinguish execution from evidence
 
-The error categories reflect which part of the run needs attention.
-``BenchmarkError`` describes invalid definitions, selection or runtime settings;
-``BenchmarkExecutionError`` adds benchmark and phase context to a failure during
-execution. Their structured fields let a caller decide what to do without parsing
-a diagnostic string. The CLI can translate configuration field names into flags
-while the library retains the validation rules.
+``BenchmarkError`` reports invalid definitions, selections or settings.
+``BenchmarkExecutionError`` identifies the failing benchmark and phase, such
+as setup or a measured batch. Read the fields on these errors when handling
+failures in your own runner.
 
-Saved evidence introduces a different boundary: it can be syntactically valid
-JSON yet describe inconsistent measurements. ``BenchmarkDocumentError`` reports
-unsupported or inconsistent evidence; malformed JSON and field types retain
-Swift's `DecodingError` and coding path. ``BenchmarkPublicationError`` describes
-a failure to save a completed document, retaining both the destination and the
-original error. Separating publication from execution lets the caller recover
-measurements without treating a failed write as a failed benchmark.
+When reading results, `DecodingError` identifies malformed JSON or fields.
+``BenchmarkDocumentError`` identifies unsupported or inconsistent timing or
+bundle contents. When saving a result, ``BenchmarkPublicationError`` includes
+the destination and the underlying error so you can save the completed
+measurements elsewhere.

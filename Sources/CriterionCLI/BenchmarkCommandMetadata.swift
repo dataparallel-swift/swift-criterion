@@ -38,7 +38,7 @@ public struct BenchmarkCommandMetadata: Sendable {
 
     private let toolchainSource: BenchmarkToolchainSource?
 
-    /// Creates metadata to stamp into command result documents.
+    /// Creates build and source metadata to include in saved results.
     ///
     /// The command records host OS, architecture, processor count and model separately.
     /// The default toolchain value comes from the compiler that built Criterion.
@@ -50,7 +50,7 @@ public struct BenchmarkCommandMetadata: Sendable {
     ///   - toolchain: Explicit compiler build identifier or unavailable reason.
     ///     Nil records the compiler's own version information.
     ///   - buildConfiguration: Build settings or an explicit unavailable reason.
-    ///   - sources: Source revisions to record; identifiers must be unique.
+    ///   - sources: Source revisions to record. Use a unique identifier for each source.
     ///   - environment: Only settings intentionally recorded by the caller.
     public init(
         toolchain: BenchmarkEvidence? = nil,

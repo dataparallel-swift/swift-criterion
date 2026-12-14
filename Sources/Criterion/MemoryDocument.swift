@@ -102,7 +102,7 @@ public struct MemoryResidentWorker: Sendable, Equatable, Codable {
     public let processPeakResidentBytes: UInt64
     /// Platform source and conversion used for RSS.
     public let residentSource: String
-    /// RSS during the selected workload, or nil for a file recorded without window evidence.
+    /// The workload’s RSS window, or nil if the file did not record window availability.
     public let window: MemoryResidentWindowEvidence?
 
     package init(
@@ -160,7 +160,7 @@ public struct MemoryBenchmarkRecord: Sendable, Equatable, Codable {
     public let result: MemoryAllocationResult?
     /// Allocation worker provenance, with the same identity as its result.
     public let provenance: BenchmarkProvenance?
-    /// Separate RSS worker provenance; nil only for unsupported definitions.
+    /// Peak resident memory and its worker’s provenance. Nil for unsupported definitions.
     public let residentWorker: MemoryResidentWorker?
 
     /// Associates a selected occurrence with completed evidence. Unsupported
@@ -339,9 +339,11 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
         try decode(Data(contentsOf: url))
     }
 
-    /// Checks a destination before running workers; it is not reserved.
-    /// With `overwrite`, existing regular files are accepted; symlinks and other
-    /// file types are rejected. The destination is never changed by this check.
+    /// Checks whether a destination can be used without opening or reserving it.
+    ///
+    /// Pass `overwrite: true` to accept an existing regular file. Symlinks and
+    /// other file types are rejected.
+    /// - Throws: ``BenchmarkPublicationError`` if the destination cannot be used.
     public static func preflightWrite(to url: URL, overwrite: Bool = false) throws {
         try BenchmarkFilePublication.preflight(to: url, overwrite: overwrite)
     }
@@ -349,8 +351,10 @@ public struct MemoryDocument: Sendable, Equatable, Codable {
     /// Publishes evidence atomically; `overwrite` permits replacing regular files.
     /// Symlinks and other file types are rejected. Incomplete evidence cannot
     /// replace a destination: write it to a new file with the default policy.
-    /// A concurrent entry change may be replaced; symlink targets are never followed.
-    /// Failure preserves the destination and throws `BenchmarkPublicationError`.
+    /// The directory entry can change between the check and atomic replacement.
+    /// Publication never follows a symlink target.
+    /// - Throws: ``BenchmarkPublicationError`` on failure. The write preserves
+    ///   the existing destination if it fails.
     public func write(to url: URL, overwrite: Bool = false) throws {
         do {
             try memoryRequire(
