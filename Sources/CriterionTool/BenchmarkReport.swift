@@ -937,7 +937,10 @@ private struct ReportBuilder {
         for (index, descriptor) in document.selected.enumerated() {
             let record = document.records.indices.contains(index) ? document.records[index] : nil
             let workload = try workloadDetails(key: descriptor.comparisonKey, workload: descriptor.workload)
-            let lead = "<td class=\"num\">\(descriptor.occurrence)</td><td>\(escape(descriptor.name))\(workload)</td>"
+            // Revealed evidence spans the measurement columns instead of widening the name column.
+            let details = workload.isEmpty ? ""
+                : "<tr class=\"details\"><td></td><td colspan=\"\(headers.count - 1)\">\(workload)</td></tr>"
+            let lead = "<td class=\"num\">\(descriptor.occurrence)</td><td>\(escape(descriptor.name))</td>"
             guard let result = record?.result, let resident = record?.residentWorker else {
                 let status = if let reason = record?.descriptor.unsupportedReason {
                     "Unsupported: \(escape(reason))"
@@ -946,7 +949,7 @@ private struct ReportBuilder {
                 } else {
                     "Not attempted"
                 }
-                rows.append("<tr class=\"muted\">\(lead)<td colspan=\"\(headers.count - 2)\">\(status)</td></tr>")
+                rows.append("<tr class=\"muted\">\(lead)<td colspan=\"\(headers.count - 2)\">\(status)</td></tr>\(details)")
                 continue
             }
             let operations = Double(result.configuration.operations)
@@ -988,7 +991,7 @@ private struct ReportBuilder {
                     cells.append("<td colspan=\"3\">Unavailable: \(escape(reason))</td>")
                 }
             }
-            rows.append("<tr>\(lead)\(cells.joined())</tr>")
+            rows.append("<tr>\(lead)\(cells.joined())</tr>\(details)")
         }
         body += table(headers, numeric: Array([0] + Array(2 ..< headers.count)), rows)
 
@@ -1319,6 +1322,7 @@ th { text-align: left; font-weight: 600; font-size: .75rem; text-transform: uppe
   border-bottom: 1px solid var(--line); padding: .5rem .6rem; white-space: nowrap; }
 td { padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: baseline; }
 th.num, td.num { text-align: right; white-space: nowrap; } tr.muted td { color: var(--muted); } .sub { color: var(--muted); font-size: .85em; }
+tr:has(+ tr.details) > td { border-bottom: none; } tr.details > td { padding-top: 0; } tr.details details { margin-top: 0; }
 section.benchmark { border-top: 1px solid var(--line); margin-top: 1.4rem; padding-top: 1rem; }
 section.benchmark h4 { margin: 0; font-size: 1.05rem; }
 .headline { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem .8rem; margin: .4rem 0 .8rem; }

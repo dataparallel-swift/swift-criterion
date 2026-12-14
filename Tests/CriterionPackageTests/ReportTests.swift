@@ -473,6 +473,21 @@ private func bundle(timing: Data, memory: Data) throws -> [String: Any] {
     #expect(!html.contains("Unsupported: no backend")) // This definition was never attempted.
 }
 
+@Test func reportShowsMemoryWorkloadsAcrossTheMeasurementColumns() throws {
+    let document = try reportMemory(key: "allocation", workload: .init(settings: ["scratch": "reused"]))
+    let source = try BenchmarkReportSource(name: "memory.json", data: document.json())
+    let html = try String(
+        decoding: BenchmarkReport.html(groups: [.init(name: "memory", sources: [source])]),
+        as: UTF8.self
+    )
+
+    // The name cell stays narrow, and the revealed workload spans the seven columns after the index.
+    #expect(html.contains("<td>same</td>"))
+    #expect(html.contains(
+        "</tr><tr class=\"details\"><td></td><td colspan=\"7\"><details class=\"evidence\"><summary>Workload</summary>"
+    ))
+}
+
 @Test func reportShowsMeasuredAndUnavailableRSSWindows() throws {
     let window = try MemoryResidentWindow(baselineBytes: 600, peakBytes: 600, method: .linuxVmHWM)
     let sources = try [
