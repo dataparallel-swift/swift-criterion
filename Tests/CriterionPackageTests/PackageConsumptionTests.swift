@@ -224,10 +224,6 @@ private func verifyCommandConsumer(fixture: URL, scratch: URL) throws {
     let processIDs = Set(document.benchmarks.compactMap { $0.result?.identity.processID })
     #expect(processIDs.count == 2 && !processIDs.contains(document.provenance.identity.processID))
 
-    #if os(Linux)
-        let interposer = try invoke(build + ["--product", "CriterionMemoryInterposer"])
-        try #require(interposer.status == 0, "Command consumer interposer build failed: \(interposer.output)")
-    #endif
     let memoryOutput = scratch.appendingPathComponent("memory.json")
     let bundleOutput = scratch.appendingPathComponent("bundle.json")
     let measurement = [executable, "--filter", "first", "--operations", "2"]
@@ -686,10 +682,6 @@ func standaloneExampleChecksAnswersAndRunsMixedPairedSuite() throws {
         #expect(identities.contains(selectedDocument.provenance.identity) == flags.contains("--in-process"))
     }
 
-    #if os(Linux)
-        let interposer = try invoke(["swift", "build"] + common + ["--product", "CriterionMemoryInterposer"])
-        try #require(interposer.status == 0, "Example interposer build failed: \(interposer.output)")
-    #endif
     let combinedOutput = scratch.appendingPathComponent("combined.json")
     let combined = try invoke([
         executable, "--filter", contender, "--samples", "5", "--target-ms", "0.001", "--resamples", "10",

@@ -56,9 +56,8 @@ For shared definitions, concrete operations and matched comparisons, see
 
 Memory runs the same fixed workload in two workers. One measures allocation
 traffic, and the other measures peak RSS without allocator hooks. Allocation
-collection is experimental and uses allocator-private interfaces. On Linux,
-build the separate `CriterionMemoryInterposer` library for memory runs. The
-example script builds it for you. See the
+collection is experimental and uses allocator-private interfaces. On supported
+Linux builds, the executable carries its allocator library. See the
 [executable tutorial](Sources/CriterionCLI/CriterionCLI.docc/StandaloneBenchmarks.md#collect-timing-and-memory)
 for building your own package and the [memory backend guide](docs/MEMORY.md#backend-coverage)
 for platform coverage.

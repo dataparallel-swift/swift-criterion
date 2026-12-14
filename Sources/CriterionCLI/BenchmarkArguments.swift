@@ -27,8 +27,7 @@ struct BenchmarkArguments: ParsableCommand {
             Use --list to preview the selection or --smoke for a quick execution check.
 
             A filter matching a comparison member selects the whole group for timing
-            and combined runs. On Linux, memory requires libCriterionMemoryInterposer.so
-            beside the executable.
+            and combined runs.
             """
         )
     }

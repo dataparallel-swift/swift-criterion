@@ -282,7 +282,6 @@ package func definitions() throws -> BenchmarkSuite {
         return try BenchmarkSuite(benchmarks: [benchmark])
     }
 
-    let library = environment["MEMORY_ALLOCATOR_PATH"]
     let libraryReplacement = environment["MEMORY_REPLACE_ALLOCATOR"]
     let waitReady = isRSS == (environment["MEMORY_WAIT_RSS"] != nil) ? environment["MEMORY_WAIT_READY"] : nil
     let blank = ProcessInfo.processInfo.environment["MEMORY_BLANK_FAILURE"] != nil
@@ -337,7 +336,12 @@ package func definitions() throws -> BenchmarkSuite {
             if let replacement {
                 try check(rename(replacement, CommandLine.arguments[0]) == 0, "could not replace the executable")
             }
-            if let library, let libraryReplacement, !isRSS {
+            if let libraryReplacement, !isRSS {
+                let request = try Data(contentsOf: URL(fileURLWithPath: requestPath))
+                let payload = try JSONSerialization.jsonObject(with: request) as? [String: Any]
+                guard let library = payload?["allocatorPath"] as? String else {
+                    throw CheckFailure(message: "allocation request did not record its library")
+                }
                 try check(rename(libraryReplacement, library) == 0, "could not replace the allocator library")
             }
         }

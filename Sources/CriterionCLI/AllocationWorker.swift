@@ -77,8 +77,7 @@ extension MemoryCommand {
             if let table { return table.pointee }
         case CRITERION_PRELOAD_WRONG_REVISION:
             throw BenchmarkCommandError(
-                "allocator library revision mismatch at \(path). "
-                    + "Rebuild it with swift build -c release --product CriterionMemoryInterposer"
+                "embedded allocator library revision mismatch at \(path)"
             )
         case CRITERION_PRELOAD_CONFLICT:
             throw BenchmarkCommandError("expected allocator library does not own all allocation entry points")
@@ -107,9 +106,8 @@ extension MemoryCommand {
             nil as [String: String]?
         }
         let inheritedPreload = allocator != nil ? environment?["LD_PRELOAD"] : nil
-        if allocator != nil {
-            let preload = "$ORIGIN/\(interposerName)"
-            environment?["LD_PRELOAD"] = [preload, inheritedPreload].compactMap { $0 }.joined(separator: ":")
+        if let allocator {
+            environment?["LD_PRELOAD"] = [allocator.path, inheritedPreload].compactMap { $0 }.joined(separator: ":")
         }
         if let diagnosticProfile {
             environment?["CRITERION_HARDWARE_DIAGNOSTICS"] =

@@ -19,9 +19,6 @@ swiftc -print-target-info > "${results}/compiler.json"
 for side in baseline candidate; do
   build=(swift build -c release --package-path "${FIXTURE}" --scratch-path "${SCRATCH}/${side}")
   "${build[@]}" --product CommandConsumer
-  if [[ "$(uname -s)" == Linux ]]; then
-    "${build[@]}" --product CriterionMemoryInterposer
-  fi
   bin_dir="$("${build[@]}" --show-bin-path)"
   "${bin_dir}/CommandConsumer" --filter first --samples 10 --target-ms 1 --resamples 50 \
     --worker-repetitions 10 --operations 10 -o "${results}/${side}.json"

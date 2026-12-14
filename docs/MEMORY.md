@@ -7,10 +7,12 @@ result format are implemented. Public command contracts live in CriterionCLI. Se
 ## Process boundary
 
 Timing and memory use separate workers and result documents. On Linux the
-unified command preloads its sibling allocator library only for allocation
-workers. This keeps the glibc wrappers out of timing and RSS workers even
-before backend installation. On macOS the unified executable installs the
-system allocator logger only in the allocation worker.
+parent extracts the embedded allocator library into a private run directory
+and probes an executable mapping before either collection phase. It keeps
+the staged file for the run and preloads it only for allocation workers. This
+keeps glibc wrappers out of timing and RSS workers, including at startup. On
+macOS the unified executable installs the system allocator logger only in the
+allocation worker.
 
 The memory command launches two fresh workers for each supported occurrence.
 The command launches itself in both worker modes. Filters may select
@@ -108,9 +110,14 @@ Setup work can itself be measured by putting construction in the operation.
 
 ## Backend coverage
 
-The backend is in `Sources/CCriterionMemory`. On Linux it builds as the dynamic
-`CriterionMemoryInterposer` product. On macOS the command links the system logger
-backend. An isolated consumer package exercises both worker paths.
+The backend is in `Sources/CCriterionMemory`. On a glibc Linux build host,
+the `CriterionEmbeddedAllocator` build-tool plugin compiles the C source with
+Clang and generates Swift source containing the shared object's bytes. The
+shared object has no Swift runtime dependency. The plugin uses the host C
+toolchain and embeds only a matching ARM64 or x86-64 glibc payload. Use a
+container targeting the deployment architecture for relocated builds. On macOS
+the command links the system logger backend. An isolated consumer package
+exercises both worker paths.
 
 | Backend | Allocation traffic | Tracked usable heap |
 | --- | --- | --- |

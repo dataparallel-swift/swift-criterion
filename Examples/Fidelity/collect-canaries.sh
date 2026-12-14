@@ -28,10 +28,6 @@ mkdir "${output}"
 readonly package_path=Examples/Fidelity/Criterion
 readonly scratch_path="${SWIFT_SCRATCH_PATH:-.build/fidelity-canaries}"
 swift build --package-path "${package_path}" --scratch-path "${scratch_path}" -c release
-if [[ "$(uname -s)" == Linux ]]; then
-  swift build --package-path "${package_path}" --scratch-path "${scratch_path}" -c release \
-    --product CriterionMemoryInterposer
-fi
 bin="$(swift build --package-path "${package_path}" --scratch-path "${scratch_path}" -c release --show-bin-path)"
 swift --version > "${output}/toolchain.txt"
 uname -a > "${output}/host.txt"

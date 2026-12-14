@@ -90,8 +90,7 @@ dpkg -l libjemalloc2 2>/dev/null | tail -1 > "${OUTPUT}/environment/jemalloc.txt
 {
   for executable in \
     "${PLAIN}" \
-    "${BENCHMARKS}" \
-    "${SCRATCH}/criterion/release/libCriterionMemoryInterposer.so"; do
+    "${BENCHMARKS}"; do
     echo "== ${executable#"${SCRATCH}/"}"
     readelf -d "${executable}" | grep NEEDED | sed 's/.*Shared library: //'
     nm -D --defined-only "${executable}" | grep -E ' (malloc|free|calloc|realloc|posix_memalign|swift_retain|swift_release)$' || true

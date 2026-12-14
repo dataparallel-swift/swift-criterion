@@ -16,13 +16,23 @@
 
 import PackageDescription
 
+// The generator uses the Linux build host's C toolchain. macOS uses libmalloc.
+#if os(Linux)
+    let allocatorTargets: [Target] = [.plugin(name: "CriterionEmbeddedAllocator", capability: .buildTool())]
+    let allocatorPlugins: [Target.PluginUsage] = [.plugin(name: "CriterionEmbeddedAllocator")]
+    let allocatorSettings: [SwiftSetting] = [.define("CRITERION_EMBEDDED_ALLOCATOR", .when(platforms: [.linux]))]
+#else
+    let allocatorTargets: [Target] = []
+    let allocatorPlugins: [Target.PluginUsage] = []
+    let allocatorSettings: [SwiftSetting] = []
+#endif
+
 let package = Package(
     name: "swift-criterion",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "Criterion", targets: ["Criterion"]),
         .library(name: "CriterionCLI", targets: ["CriterionCLI"]),
-        .library(name: "CriterionMemoryInterposer", type: .dynamic, targets: ["CCriterionMemory"]),
         .plugin(name: "CriterionCompilerStamp", targets: ["CriterionCompilerStamp"]),
         .executable(name: "criterion", targets: ["CriterionTool"]),
     ],
@@ -43,7 +53,9 @@ let package = Package(
                 "CCriterionSupport",
                 .target(name: "CCriterionMemory", condition: .when(platforms: [.macOS])),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            ]
+            ],
+            swiftSettings: allocatorSettings,
+            plugins: allocatorPlugins
         ),
         .target(
             name: "CCriterionSupport"
@@ -80,6 +92,6 @@ let package = Package(
             ],
             resources: [.copy("Fixtures")]
         ),
-    ],
+    ] + allocatorTargets,
     swiftLanguageModes: [.v6]
 )

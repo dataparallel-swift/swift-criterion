@@ -49,6 +49,17 @@ enum MemoryCommand {
         let manifest: [MemoryBenchmarkDescriptor]
         let selected: [MemoryBenchmarkDescriptor]
         let executable: WorkerProcess.Executable
+        let workspace: Workspace?
+
+        func cleanUp() {
+            if let workspace {
+                try? FileManager.default.removeItem(at: workspace.directory)
+            }
+        }
+    }
+
+    struct Workspace {
+        let directory: URL
         let allocator: WorkerProcess.Executable?
     }
 
@@ -79,24 +90,106 @@ enum MemoryCommand {
     ) throws -> Plan {
         let manifest = MemoryBenchmarkDescriptor.manifest(suite)
         let selected = try selection(manifest, options: options)
-        var allocator: WorkerProcess.Executable?
-        #if os(Linux)
-            if selected.contains(where: { $0.execution != nil }) {
-                let library = URL(fileURLWithPath: executable.path).deletingLastPathComponent()
-                    .appendingPathComponent(interposerName)
-                let file = try? library.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey])
-                guard file?.isRegularFile == true else {
-                    let timingHint = options.mode == .both ? ", or rerun with --only-timing to skip memory" : ""
-                    throw BenchmarkCommandError(
-                        "missing allocator library at \(library.path). "
-                            + "Build it with swift build -c release --product CriterionMemoryInterposer\(timingHint)."
-                    )
-                }
-                allocator = try WorkerProcess.Executable(url: library, label: "allocator library")
-            }
-        #endif
-        return Plan(manifest: manifest, selected: selected, executable: executable, allocator: allocator)
+        let workspace = selected.contains(where: { $0.execution != nil })
+            ? try prepareWorkspace(for: executable, mode: options.mode)
+            : nil
+        return Plan(manifest: manifest, selected: selected, executable: executable, workspace: workspace)
     }
+
+    private static func prepareWorkspace(
+        for executable: WorkerProcess.Executable,
+        mode: BenchmarkArguments.Mode
+    ) throws -> Workspace {
+        let temporaryDirectory = FileManager.default.temporaryDirectory
+        #if os(Linux)
+            let timingHint = mode == .both ? " Or rerun with --only-timing to skip memory." : ""
+            #if CRITERION_EMBEDDED_ALLOCATOR
+                let payload = EmbeddedAllocator.base64
+            #else
+                let payload: String? = nil
+            #endif
+            guard let payload else {
+                throw BenchmarkCommandError(
+                    "no embedded allocator for this build. Build natively on ARM64 or x86-64 glibc Linux."
+                        + timingHint
+                )
+            }
+            guard let library = Data(base64Encoded: payload, options: .ignoreUnknownCharacters) else {
+                throw BenchmarkCommandError("could not decode the embedded allocator")
+            }
+
+            var failures: [String] = []
+            var candidates = [temporaryDirectory]
+            // The Linux loader separates preload paths on spaces and colons and expands dollar tokens.
+            if !isPreloadPath(temporaryDirectory) {
+                failures.append("\(temporaryDirectory.path): contains a space, colon, or dollar sign")
+                candidates = [URL(fileURLWithPath: "/tmp", isDirectory: true)]
+            }
+            let executableDirectory = executable.url.resolvingSymlinksInPath().deletingLastPathComponent()
+            if executableDirectory.path != candidates[0].path {
+                candidates.append(executableDirectory)
+            }
+            for candidate in candidates {
+                guard isPreloadPath(candidate) else {
+                    failures.append("\(candidate.path): contains a space, colon, or dollar sign")
+                    continue
+                }
+                do {
+                    return try stageAllocator(library, in: candidate)
+                } catch let error as BenchmarkCommandError {
+                    failures.append("\(candidate.path): \(error)")
+                } catch {
+                    failures.append("\(candidate.path): \(error.localizedDescription)")
+                }
+            }
+            throw BenchmarkCommandError(
+                "could not stage the embedded allocator (\(failures.joined(separator: "; "))). "
+                    + "Set TMPDIR to a writable directory on a filesystem that permits executable mappings. "
+                    + "Temporary paths containing a space, colon, or dollar sign fall back to /tmp."
+                    + timingHint
+            )
+        #else
+            return try Workspace(directory: createRunDirectory(in: temporaryDirectory), allocator: nil)
+        #endif
+    }
+
+    private static func createRunDirectory(in parent: URL) throws -> URL {
+        let directory = parent.appendingPathComponent("criterion-memory-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        return directory
+    }
+
+    #if os(Linux)
+        private static func isPreloadPath(_ directory: URL) -> Bool {
+            !directory.path.contains(where: { " :$".contains($0) })
+        }
+
+        private static func stageAllocator(_ library: Data, in parent: URL) throws -> Workspace {
+            let directory = try createRunDirectory(in: parent)
+            do {
+                let location = directory.appendingPathComponent(interposerName)
+                try library.write(to: location, options: .withoutOverwriting)
+                let file = try FileHandle(forReadingFrom: location)
+                defer { try? file.close() }
+                // Probe the staged file without loading allocator symbols into the parent.
+                let mapping = mmap(nil, 1, PROT_READ | PROT_EXEC, MAP_PRIVATE, file.fileDescriptor, 0)
+                guard mapping != MAP_FAILED else {
+                    let reason = String(cString: strerror(errno))
+                    throw BenchmarkCommandError("cannot map allocator as executable: \(reason)")
+                }
+                munmap(mapping, 1)
+                let allocator = try WorkerProcess.Executable(url: location, label: "allocator library")
+                return Workspace(directory: directory, allocator: allocator)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
+            }
+        }
+    #endif
 
     static func collect(
         _ plan: Plan,
@@ -121,20 +214,7 @@ enum MemoryCommand {
         let executable = plan.executable
         let manifest = plan.manifest
         let selected = plan.selected
-        let allocator = plan.allocator
         try executable.validate()
-        try allocator?.validate()
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "criterion-memory-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
-        defer { try? FileManager.default.removeItem(at: directory) }
-
         var records: [MemoryBenchmarkRecord] = []
         var failure: MemoryRunFailure?
         var processes: Set<UUID> = [provenance.identity.processID]
@@ -143,17 +223,20 @@ enum MemoryCommand {
             do {
                 let record: MemoryBenchmarkRecord
                 if let execution = descriptor.execution {
+                    guard let workspace = plan.workspace else {
+                        throw BenchmarkCommandError("memory worker workspace was not prepared")
+                    }
                     errorOutput?("Running \(descriptor.name) [occurrence \(descriptor.occurrence)]…")
                     let allocation = try await launch(
                         MemoryCollector.Allocation.self,
                         executable: executable,
                         flag: workerFlag,
                         pass: "allocation",
-                        allocator: allocator,
+                        allocator: workspace.allocator,
                         descriptor: descriptor,
                         manifest: manifest,
                         configuration: options.memoryConfiguration,
-                        directory: directory,
+                        directory: workspace.directory,
                         commandLine: commandLine,
                         timeout: options.timeout
                     )
@@ -165,11 +248,11 @@ enum MemoryCommand {
                         descriptor: descriptor,
                         manifest: manifest,
                         configuration: options.memoryConfiguration,
-                        directory: directory,
+                        directory: workspace.directory,
                         commandLine: commandLine,
                         timeout: options.timeout
                     )
-                    try allocator?.validate()
+                    try workspace.allocator?.validate()
                     for identity in [allocation.provenance.identity, rss.provenance.identity] {
                         guard processes.insert(identity.processID).inserted, runs.insert(identity.runID).inserted else {
                             throw BenchmarkCommandError("worker did not provide a fresh process identity and run")
@@ -223,13 +306,6 @@ enum MemoryCommand {
             outputURL: outputURL,
             overwrite: options.overwrite
         )
-    }
-
-    static func finish(_ result: Result) {
-        let published = publish(result)
-        if !result.succeeded || !published {
-            exit(1)
-        }
     }
 
     static func render(_ record: MemoryBenchmarkRecord) -> String {

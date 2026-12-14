@@ -36,19 +36,18 @@ describes worker policy, output views and publication recovery.
 
 ## Collect timing and memory
 
-On Linux with glibc, build the allocator library from the same package and
-into the same release build directory as the executable.
-
-```sh
-swift build -c release --product CriterionMemoryInterposer
-```
-
-Subsequent runs reuse `libCriterionMemoryInterposer.so`. Build it again for a
-new toolchain or build directory, or after updating Criterion. If you deploy
-the executable separately, copy the library beside it. In CI, run both build
-commands with the same configuration and scratch path. On macOS the allocation
-worker enables the built-in system allocator logger. Allocation collection is
-experimental and relies on private interfaces in glibc and macOS libmalloc.
+On glibc Linux (ARM64 or x86-64), SwiftPM builds and embeds the allocator library
+when it builds the executable. You can copy the executable to a host with a
+compatible architecture and system libraries. Use
+`swift build -c release --static-swift-stdlib` to link the Swift runtime into
+the executable for deployment to a host without Swift. Check for any other
+shared libraries your benchmarks require. On Linux, the allocation worker
+needs a writable staging directory that permits executable mappings. Criterion
+tries the system temporary directory first, then the directory containing the
+executable. Set `TMPDIR` to choose a temporary directory. Temporary paths
+containing spaces, colons, or dollar signs fall back to `/tmp`.
+On macOS, the allocation worker enables the system allocator logger. Both
+backends use experimental private interfaces.
 
 ```sh
 .build/release/Benchmarks --filter sum -o run.json

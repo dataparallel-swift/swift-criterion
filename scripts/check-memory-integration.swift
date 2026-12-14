@@ -605,91 +605,70 @@ func checkUnifiedCommand(at root: URL) throws {
                 "mixed executable reached benchmark dispatch"
             )
         }
-        let name = "libCriterionMemoryInterposer.so"
         let deployed = root.appendingPathComponent("deployment with spaces:and colon")
         try FileManager.default.createDirectory(at: deployed, withIntermediateDirectories: false)
         let standalone = deployed.appendingPathComponent("bench")
         try FileManager.default.copyItem(at: benchmarkBinary, to: standalone)
-        let library = deployed.appendingPathComponent(name)
-        let missingAllocator = root.appendingPathComponent("missing-allocator.json")
-        let timingOnly = root.appendingPathComponent("timing-without-allocator.json")
-        _ = try invoke(["--only-timing", "--smoke", "--filter", "async"], executable: standalone.path)
-        _ = try invoke(["--only-memory", "--list"], executable: standalone.path)
-        _ = try invoke(
-            quickTiming + ["--only-timing", "--filter", "async", "-o", timingOnly.path], executable: standalone.path
-        )
-        let timingWithoutAllocator = try object(timingOnly)["benchmarks"] as! [[String: Any]]
-        try require(
-            timingWithoutAllocator.count == 1 && timingWithoutAllocator[0]["name"] as? String == "async"
-                && (timingWithoutAllocator[0]["outcome"] as? [String: Any])?["result"] != nil,
-            "missing timing result"
-        )
-        let missing = try invoke(
-            ["--only-memory", "--occurrence", "1", "-o", missingAllocator.path], executable: standalone.path, status: 1
-        )
-        try require(
-            missing.errors.contains("missing allocator library")
-                && missing.errors.contains(library.path)
-                && missing.errors.contains("swift build -c release --product CriterionMemoryInterposer")
-                && !missing.errors.contains("--only-timing")
-                && !FileManager.default.fileExists(atPath: missingAllocator.path),
-            "missing allocator reached collection"
-        )
-        let missingCombined = try invoke(
-            quickTiming + ["--filter", "allocate", "-o", missingAllocator.path], executable: standalone.path, status: 1
-        )
-        try require(
-            missingCombined.errors.contains("missing allocator library")
-                && missingCombined.errors.contains("--only-timing to skip memory")
-                && !missingCombined.errors.contains("Running")
-                && !FileManager.default.fileExists(atPath: missingAllocator.path),
-            "combined run measured timing before checking the memory prerequisite"
-        )
-        try Data("invalid shared library".utf8).write(to: library)
-        let invalid = root.appendingPathComponent("invalid-allocator.json")
-        let invalidSetup = root.appendingPathComponent("invalid-allocator-setup.txt")
-        try Data().write(to: invalidSetup)
-        let rejected = try invoke(
-            ["--only-memory", "--occurrence", "1", "-o", invalid.path],
-            executable: standalone.path,
-            environment: ["MEMORY_SETUP_LOG": invalidSetup.path],
-            status: 1
-        )
-        try require(
-            rejected.errors.contains("expected allocator library is missing")
-                && records(object(invalid)).isEmpty && Data(contentsOf: invalidSetup).isEmpty,
-            "an invalid allocator reached setup or produced a result"
-        )
-        try FileManager.default.removeItem(at: library)
-        let stale = benchmarkBinary.deletingLastPathComponent().appendingPathComponent("libStaleCriterionMemoryInterposer.so")
-        try FileManager.default.copyItem(at: stale, to: library)
-        let staleOutput = root.appendingPathComponent("stale-allocator.json")
-        let mismatch = try invoke(
-            ["--only-memory", "--occurrence", "1", "-o", staleOutput.path],
-            executable: standalone.path,
-            environment: ["MEMORY_SETUP_LOG": invalidSetup.path],
-            status: 1
-        )
-        try require(
-            mismatch.errors.contains("allocator library revision mismatch")
-                && mismatch.errors.contains("Rebuild it with swift build -c release --product CriterionMemoryInterposer")
-                && records(object(staleOutput)).isEmpty && Data(contentsOf: invalidSetup).isEmpty,
-            "an outdated allocator reached setup or produced a result"
-        )
-        try FileManager.default.removeItem(at: library)
-        let provider = benchmarkBinary.deletingLastPathComponent().appendingPathComponent(name)
-        try FileManager.default.copyItem(at: provider, to: library)
         let portable = root.appendingPathComponent("portable.json")
-        _ = try invoke(["--only-memory", "--occurrence", "1", "-o", portable.path], executable: standalone.path)
-        try require(results(object(portable))[0]["allocationEvents"] as? String == "1", "relocated interposer")
+        _ = try invoke(
+            quickTiming + ["--filter", "allocate", "--operations", "1", "--warmup", "0", "-o", portable.path],
+            executable: standalone.path
+        )
+        let bundle = try object(portable)
+        let portableTiming = bundle["timing"] as! [String: Any]
+        let portableMemory = bundle["memory"] as! [String: Any]
+        let timings = portableTiming["benchmarks"] as! [[String: Any]]
+        try require(
+            timings.contains {
+                $0["name"] as? String == "allocate" && ($0["outcome"] as? [String: Any])?["result"] != nil
+            }
+                && results(portableMemory)[0]["allocationEvents"] as? String == "1"
+                && results(portableMemory)[0]["requestedBytes"] as? String == "128",
+            "copied executable did not collect both timing and exact allocation evidence"
+        )
 
+        let fallbackDirectory = root.appendingPathComponent("fallback")
+        try FileManager.default.createDirectory(at: fallbackDirectory, withIntermediateDirectories: false)
+        let fallbackBinary = fallbackDirectory.appendingPathComponent("bench")
+        try FileManager.default.copyItem(at: benchmarkBinary, to: fallbackBinary)
+        let fallbackResult = root.appendingPathComponent("fallback.json")
+        _ = try invoke(
+            ["--only-memory", "--occurrence", "1", "--operations", "1", "--warmup", "0", "-o", fallbackResult.path],
+            executable: fallbackBinary.path,
+            environment: ["TMPDIR": "/proc"]
+        )
+        try require(
+            results(object(fallbackResult))[0]["allocationEvents"] as? String == "1"
+                && FileManager.default.contentsOfDirectory(atPath: fallbackDirectory.path) == ["bench"],
+            "allocator fallback beside the executable did not collect or clean up"
+        )
+
+        let unstageableOutput = root.appendingPathComponent("unstageable.json")
+        let unstageable = try invoke(
+            quickTiming + ["--filter", "allocate", "-o", unstageableOutput.path],
+            executable: standalone.path,
+            environment: ["TMPDIR": "/proc"],
+            status: 1
+        )
+        try require(
+            unstageable.output.isEmpty
+                && unstageable.errors.contains("could not stage the embedded allocator")
+                && unstageable.errors.contains("/proc:") && unstageable.errors.contains(deployed.path)
+                && unstageable.errors.contains("Set TMPDIR") && unstageable.errors.contains("--only-timing")
+                && !FileManager.default.fileExists(atPath: unstageableOutput.path),
+            "combined collection started without a usable allocator directory"
+        )
+
+        let provider = benchmarkBinary.deletingLastPathComponent().appendingPathComponent(
+            "libTestCriterionMemoryInterposer.so"
+        )
         let replacement = deployed.appendingPathComponent("replacement.so")
         try FileManager.default.copyItem(at: provider, to: replacement)
         let changed = root.appendingPathComponent("changed-allocator.json")
         let rebuild = try invoke(
             ["--only-memory", "--occurrence", "2", "-o", changed.path],
             executable: standalone.path,
-            environment: ["MEMORY_ALLOCATOR_PATH": library.path, "MEMORY_REPLACE_ALLOCATOR": replacement.path],
+            environment: ["MEMORY_REPLACE_ALLOCATOR": replacement.path],
             status: 1
         )
         try require(
@@ -1387,13 +1366,6 @@ func runChecks() throws {
     let replacementOutput = root.appendingPathComponent("replaced-memory.json")
     let rebuildLog = root.appendingPathComponent("rebuild-setup.log")
     let destination = ["--output", replacementOutput.path]
-    #if os(Linux)
-        let interposer = "libCriterionMemoryInterposer.so"
-        try FileManager.default.copyItem(
-            at: benchmarkBinary.deletingLastPathComponent().appendingPathComponent(interposer),
-            to: root.appendingPathComponent(interposer)
-        )
-    #endif
     let duringWorker = ["MEMORY_REPLACEMENT_EXECUTABLE": replacement.path, "MEMORY_SETUP_LOG": rebuildLog.path]
     for (destination, environment, expectedSetup) in [
         ([], duringWorker, "allocate\nallocate\nasync\n"),

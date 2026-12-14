@@ -23,8 +23,3 @@ swift build \
   --configuration release \
   --package-path "${EXAMPLE_DIR}/Criterion" \
   --scratch-path "${SCRATCH}/criterion"
-swift build \
-  --configuration release \
-  --package-path "${EXAMPLE_DIR}/Criterion" \
-  --scratch-path "${SCRATCH}/criterion" \
-  --product CriterionMemoryInterposer

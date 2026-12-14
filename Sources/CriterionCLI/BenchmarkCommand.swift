@@ -26,9 +26,8 @@ import Foundation
 /// Standalone command that collects timing and memory from one suite.
 public enum BenchmarkCommand {
     /// Dispatches the command or an internal worker on the caller's isolation.
-    /// Each fresh process must reconstruct the same suite. On Linux the allocation
-    /// worker loads the separately built `CriterionMemoryInterposer` product
-    /// from beside the executable for allocation collection.
+    /// Each fresh process must reconstruct the same suite. On Linux, only the
+    /// allocation worker loads the embedded allocator library.
     public static func main(
         _ makeSuite: () throws -> BenchmarkSuite,
         metadata: BenchmarkCommandMetadata = .init(),
@@ -150,19 +149,22 @@ public enum BenchmarkCommand {
         }
 
         let executable = try WorkerProcess.Executable(url: WorkerProcess.currentExecutable())
-        let memory = try MemoryCommand.prepare(suite, options: options, executable: executable)
         // Keep one signal handler scope through both phases and publication.
         let command = Task {
+            let memory = try MemoryCommand.prepare(suite, options: options, executable: executable)
+            defer { memory.cleanUp() }
             if options.mode == .memory {
-                try await MemoryCommand.finish(collectMemory(
+                let result = try await collectMemory(
                     memory,
                     options: options,
                     commandLine: commandLine,
                     metadata: metadata,
                     isolation: isolation
-                ))
+                )
+                let published = MemoryCommand.publish(result)
+                return result.succeeded && published
             } else {
-                try await collectBoth(
+                return try await collectBoth(
                     suite,
                     memory: memory,
                     executable: executable,
@@ -173,7 +175,10 @@ public enum BenchmarkCommand {
                 )
             }
         }
-        try await WorkerProcess.waitForCommand(command)
+        let succeeded = try await WorkerProcess.waitForCommand(command)
+        if !succeeded {
+            exit(1)
+        }
     }
 
     private static func collectMemory(
@@ -202,7 +207,7 @@ public enum BenchmarkCommand {
         commandLine: [String],
         metadata: BenchmarkCommandMetadata,
         isolation: isolated (any Actor)?
-    ) async throws {
+    ) async throws -> Bool {
         let destination = options.output.map { URL(fileURLWithPath: $0) }
         if let destination {
             try BenchmarkFilePublication.preflight(to: destination, overwrite: options.overwrite)
@@ -241,7 +246,7 @@ public enum BenchmarkCommand {
             TimingCommand.recover(timingDocument, outputURL: destination, errorOutput: CommandOutput.standardError)
             throw error
         }
-        finishCombined(timingDocument, memory: memory, destination: destination, overwrite: options.overwrite)
+        return finishCombined(timingDocument, memory: memory, destination: destination, overwrite: options.overwrite)
     }
 
     private static func finishCombined(
@@ -249,8 +254,8 @@ public enum BenchmarkCommand {
         memory: MemoryCommand.Result,
         destination: URL?,
         overwrite: Bool
-    ) {
-        guard !memory.succeeded || destination != nil else { return }
+    ) -> Bool {
+        guard !memory.succeeded || destination != nil else { return true }
         let bundle = BenchmarkResultBundle(timing: timing, memory: memory.document)
         let json: Data
         do {
@@ -258,19 +263,19 @@ public enum BenchmarkCommand {
         } catch {
             CommandOutput.standardError("error: benchmark bundle could not be encoded: \(error)")
             TimingCommand.recover(timing, outputURL: destination, errorOutput: CommandOutput.standardError)
-            exit(1)
+            return false
         }
         if memory.succeeded, let destination {
             do {
                 try BenchmarkFilePublication.write(json, to: destination, overwrite: overwrite)
                 CommandOutput.standardOutput("JSON: \(destination.path)")
-                return
+                return true
             } catch {
                 CommandOutput.standardError("error: \(BenchmarkPublicationError(destination: destination, underlying: error))")
             }
         }
         ResultRecovery.write(json, label: "Benchmark bundle JSON", adjacentTo: destination)
-        exit(1)
+        return false
     }
 
     /// Runs the command with an existing suite. The factory overload can defer
