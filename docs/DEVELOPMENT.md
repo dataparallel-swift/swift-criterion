@@ -40,8 +40,8 @@ pull requests to `main` and can also be started manually.
 | --- | --- | --- |
 | Ubuntu 24.04 x86-64 | Swift 6.2.4 on Noble | Release build and tests, compiler stamps |
 | Ubuntu 24.04 x86-64 | Swift 6.3.3 on Noble | Release build and tests, compiler stamps, preflight, DocC, memory backend and integration, plots and reports with the pinned renderer |
-| Ubuntu 24.04 x86-64 | Swift 6.4.3 on Noble | Release build and tests, compiler stamps |
-| macOS 26 x86-64 | Xcode 26.6, Apple Swift 6.3.3 and macOS 26.5 SDK | Native release build and tests, memory backend and integration, compiler stamps |
+| Ubuntu 24.04 x86-64 | Swift 6.4.3 on Noble | Release build and tests, compiler stamps, DocC |
+| macOS 26 x86-64 | Xcode 26.6, Apple Swift 6.3.3 and macOS 26.5 SDK | Native release build and tests, DocC, memory backend and integration, compiler stamps |
 
 Each compiler uses a fresh checkout and its own build directory. The workflow
 uses the local validation scripts listed below. Its result checks use small
@@ -161,11 +161,12 @@ sync/async typed repetition helpers.
 scripts/build-docs.sh
 ```
 
-This builds the public library products, extracts their symbol graphs and
-converts their DocC catalogs with warnings treated as errors. Archives include
-the LMDB navigator index used by Xcode as well as static HTML for browser
-viewing. Open a `.doccarchive` in Xcode's documentation viewer, or serve it
-locally:
+This builds the public library modules in release mode, extracts their
+symbol graphs from the compiled modules, checks the async closure
+declarations, and converts the DocC catalogs with warnings treated as
+errors. Archives include the LMDB navigator index used by Xcode and static
+HTML for browser viewing. Open a `.doccarchive` in Xcode's documentation
+viewer, or serve it locally:
 
 ```sh
 scripts/build-docs.sh --serve
@@ -183,8 +184,9 @@ without container port forwarding. `scripts/build-docs.sh --native` selects the
 host toolchain instead, which must satisfy the package's Swift 6.2 floor.
 Default artifacts are separate per build OS under `.build/docs/`, and an
 optional path selects another directory. Container builds require that
-directory to be within the repository. A suitable toolchain must include `docc`
-and `swift symbolgraph-extract`.
+directory to be within the repository. Use Swift 6.3 or newer on Linux
+because the Swift 6.2 DocC converter fails with file-not-found errors.
+The toolchain must include `docc` and `swift symbolgraph-extract`.
 
 The `CriterionTool` archive documents the `criterion` subcommands. Preview it
 with `scripts/build-docs.sh --serve --module CriterionTool`. The library and

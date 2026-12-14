@@ -49,7 +49,7 @@ jobs:
           SWIFT_SCRATCH_PATH: .build/ci/compiler-stamp-${{ matrix.swift }}
         run: scripts/check-compiler-stamp.sh
       - name: Build DocC archives
-        if: matrix.swift == '6.3.3'
+        if: matrix.swift == '6.3.3' || matrix.swift == '6.4.3'
         run: scripts/build-docs.sh
       - name: Check memory collection
         if: matrix.swift == '6.3.3'
@@ -87,6 +87,8 @@ jobs:
         run: |
           swift build --configuration release --scratch-path "$SWIFT_SCRATCH_PATH"
           swift test --configuration release --scratch-path "$SWIFT_SCRATCH_PATH"
+      - name: Build DocC archives
+        run: scripts/build-docs.sh --native
       - name: Check memory collection
         run: |
           scripts/check-memory-backend.sh

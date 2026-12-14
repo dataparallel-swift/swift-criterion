@@ -52,6 +52,42 @@ build_os="$(uname -s)"
 if [[ "${build_os}" == Darwin && "${native}" == false ]]; then build_os=Linux; fi
 readonly OUTPUT="${output:-.build/docs/${build_os}}"
 
+build_archives() (
+  mkdir -p "${OUTPUT}"
+  output_dir="$(cd "${OUTPUT}" && pwd)"
+  scratch="$(mktemp -d "${output_dir}/.docc-build.XXXXXXXX")"
+  trap 'rm -rf -- "${scratch}"' EXIT
+  build_args=(--configuration release --scratch-path "${scratch}/package")
+  swift build "${build_args[@]}" --target CriterionCLI
+  bin_path="$(swift build "${build_args[@]}" --show-bin-path)"
+  target="$(swift -print-target-info | awk -F '"' '/"triple"/ {print $4; exit}')"
+  extract_args=(-target "${target}" -minimum-access-level public -I "${bin_path}"
+    -Xcc "-I${ROOT_DIR}/Sources/CCriterionSupport/include")
+  if [[ -d "${bin_path}/Modules" ]]; then extract_args+=(-I "${bin_path}/Modules"); fi
+  if [[ "${build_os}" == Darwin ]]; then
+    extract_args+=(-sdk "${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
+      -Xcc "-I${ROOT_DIR}/Sources/CCriterionMemory/include")
+  fi
+
+  for product in Criterion CriterionCLI CriterionTool; do
+    catalog_args=(--fallback-bundle-identifier "swift-criterion.${product}")
+    if [[ "${product}" != CriterionTool ]]; then
+      product_graphs="${scratch}/${product}"
+      mkdir -p "${product_graphs}"
+      # Extract from the module so async closure types appear in declarations.
+      swift symbolgraph-extract "${extract_args[@]}" -module-name "${product}" -output-dir "${product_graphs}"
+      for graph in "${product_graphs}"/*.symbols.json; do
+        swift scripts/check-doc-symbols.swift "${graph}"
+      done
+      catalog_args+=(--additional-symbol-graph-dir "${product_graphs}")
+    fi
+    docc convert "Sources/${product}/${product}.docc" "${catalog_args[@]}" \
+      --output-path "${output_dir}/${product}.doccarchive" \
+      --emit-lmdb-index --transform-for-static-hosting --warnings-as-errors
+    echo "DocC archive: ${OUTPUT}/${product}.doccarchive"
+  done
+)
+
 if [[ "$(uname -s)" == Darwin && "${native}" == false ]]; then
   # Build in the container, but keep the server on the host's loopback interface.
   container_output="${OUTPUT}"
@@ -63,28 +99,7 @@ if [[ "$(uname -s)" == Darwin && "${native}" == false ]]; then
   fi
   scripts/run-linux.sh bash scripts/build-docs.sh "${container_output}"
 else
-  swift build --configuration release --scratch-path "${OUTPUT}/package"
-  bin_path="$(swift build --configuration release --scratch-path "${OUTPUT}/package" --show-bin-path)"
-  target="$(swift -print-target-info | awk -F '"' '/"triple"/ {print $4; exit}')"
-  for product in Criterion CriterionCLI CriterionTool; do
-    catalog_args=(--fallback-bundle-identifier "swift-criterion.${product}")
-    if [[ "${product}" != CriterionTool ]]; then
-      mkdir -p "${OUTPUT}/symbols/${product}"
-      extract_args=(-module-name "${product}" -target "${target}"
-        -I "${bin_path}/Modules" -I "${bin_path}/CCriterionSupport.build" -I "${bin_path}/CCriterionMemory.build"
-        -Xcc "-I${ROOT_DIR}/Sources/CCriterionSupport/include"
-        -minimum-access-level public -output-dir "${OUTPUT}/symbols/${product}")
-      if [[ "$(uname -s)" == Darwin ]]; then
-        extract_args+=(-sdk "$(xcrun --show-sdk-path)")
-      fi
-      swift symbolgraph-extract "${extract_args[@]}"
-      catalog_args+=(--additional-symbol-graph-dir "${OUTPUT}/symbols/${product}")
-    fi
-    docc convert "Sources/${product}/${product}.docc" "${catalog_args[@]}" \
-      --output-path "${OUTPUT}/${product}.doccarchive" \
-      --emit-lmdb-index --transform-for-static-hosting --warnings-as-errors
-    echo "DocC archive: ${OUTPUT}/${product}.doccarchive"
-  done
+  build_archives
 fi
 
 if [[ "${serve}" == true ]]; then
