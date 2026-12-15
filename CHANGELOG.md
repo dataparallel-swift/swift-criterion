@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0
+## 0.1.0 - 2026-12-15
 
 First release. Requires Swift 6.2 or later on Linux or macOS 14 or later.
 
